@@ -256,3 +256,4 @@ time_t ikbd_clock_now(void);
 uint8_t acia_read(uint32_t address);
 void acia_write(uint32_t address, uint8_t value);
 void acia_advance(int cpu_cycles);
+void acia_frame(void);                  /* once a frame: typing */

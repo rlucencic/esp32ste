@@ -88,7 +88,12 @@ the LCD's recovery: "LCD output was out of step" in the log); the ST's own
 (in `main/main.c`): `k <hex>`
 tap a key, `m dx dy btn` mouse, `j <hex>` the joystick in port 1 (held until the next
 `j`: 1 up, 2 down, 4 left, 8 right, 80 fire), `R <tos 0|1> <ram KB>`
-restart with that TOS/RAM, `C <0|1>` CPU 8 MHz / 16 MHz (live, Tab5 only). Touches
+restart with that TOS/RAM, `C <0|1>` CPU 8 MHz / 16 MHz (live, Tab5 only),
+`T <text>` type (`\n` Return; `st_type()`: the keys TOS's own tables, found
+in the ROM by their Esc and digits, give each character, with Left Shift
+where the shifted table has it; a key every 4 frames, after what's still
+being typed; TOS 2.06 takes the first key after its memory test, 1.62
+doesn't; the host script's `type`). Touches
 are in the board's picture pixels: Start is `t 850 532` on the MaTouch,
 `t 1065 637` on the Tab5; the Tab5's CPU row buttons about `t 440|795 403`
 (worked out from the three-button row's 380|618|855: not measured since

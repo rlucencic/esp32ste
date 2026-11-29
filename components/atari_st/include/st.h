@@ -305,6 +305,15 @@ const char *st_hd_last_file(char *path, size_t len);
 /* ST keyboard scancode (make code, $01-$72) */
 void st_ikbd_key(uint8_t scancode, bool pressed);
 
+/* Type text, a key every 4 frames, after what's still being typed (1024
+ * characters waiting at most: the rest left out): the keys TOS's tables
+ * give each character, with Shift where needed; '\n' Return, '\b'
+ * Backspace, '\t' Tab
+ */
+void st_type(const char *text);
+/* Whether a key of typed text is still to come or still down */
+bool st_typing(void);
+
 /* Relative mouse motion and button state */
 void st_ikbd_mouse(int dx, int dy, bool left, bool right);
 

@@ -451,6 +451,7 @@ static void run_cycles(int cycles)
 
 void st_run_frame(void)
 {
+    acia_frame();
     video_start_frame();
     st.cpu_line_cycles = (int)(((uint64_t)st.line_cycles * st.cpu_speed + ST_CPU_SPEED_8MHZ / 2) /
                                ST_CPU_SPEED_8MHZ);

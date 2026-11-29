@@ -393,6 +393,116 @@ void acia_advance(int cpu_cycles)
     update_irq_line();
 }
 
+/* ---- Typing ----
+ *
+ * st_type() adds at type_in, the emulation types from type_out (counts that
+ * run on): a character's key (with Left Shift if TOS's shifted table has it)
+ * down for 2 frames, up for 2, its make and break codes as the IKBD sends
+ * them. The keys come from TOS's own tables (Keytbl's unshifted one, the
+ * shifted one 128 bytes on: the ROM's language), found in the ROM by their
+ * Esc and digits; US ones if a ROM has none so.
+ */
+#define TYPE_MAX    1024            /* power of two */
+#define KEY_LSHIFT  0x2A
+
+static char type_text[TYPE_MAX];
+static uint32_t type_in, type_out;
+static int type_phase, type_code = -1;
+static bool type_shift;
+static int32_t keytab = -2;         /* the ROM's unshifted table (-1: none, -2: not looked yet) */
+
+static const char us_plain[] =
+    "\0\x1b" "1234567890-=\b\t" "qwertyuiop[]\r\0" "asdfghjkl;'`\0\\" "zxcvbnm,./\0\0\0 ";
+static const char us_shifted[] =
+    "\0\x1b" "!@#$%^&*()_+\b\t" "QWERTYUIOP{}\r\0" "ASDFGHJKL:\"~\0|" "ZXCVBNM<>?\0\0\0 ";
+
+static uint8_t rom_byte(uint32_t i)
+{
+    return st.rom[i ^ 1];
+}
+
+static void find_keytab(void)
+{
+    static const char digits[] = "\x1b" "1234567890";
+    keytab = -1;
+    for (uint32_t i = 1; st.rom && i + sizeof(digits) + 256 < st.rom_size; i++) {
+        uint32_t k = 0;
+        while (k < sizeof(digits) - 1 && rom_byte(i + k) == (uint8_t)digits[k]) {
+            k++;
+        }
+        if (k == sizeof(digits) - 1 && rom_byte(i - 1) == 0) {
+            keytab = (int32_t)i - 1;
+            return;
+        }
+    }
+}
+
+/* The scancode typing c, and whether with Shift; false if none */
+static bool char_key(char c, int *code, bool *shift)
+{
+    if (keytab == -2) {
+        find_keytab();
+    }
+    uint8_t want = c == '\n' ? '\r' : (uint8_t)c;
+    int n = keytab >= 0 ? 0x60 : (int)sizeof(us_plain) - 1;
+    for (int s = 0; s < 2; s++) {
+        for (int k = 1; k < n; k++) {
+            uint8_t got = keytab >= 0 ? rom_byte(keytab + s * 128 + k)
+                                      : (uint8_t)(s ? us_shifted : us_plain)[k];
+            if (got == want && want != 0) {
+                *code = k;
+                *shift = s;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void st_type(const char *text)
+{
+    LOCK();
+    uint32_t in = type_in;
+    for (; *text && in - __atomic_load_n(&type_out, __ATOMIC_ACQUIRE) < TYPE_MAX; text++) {
+        type_text[in++ % TYPE_MAX] = *text;
+    }
+    __atomic_store_n(&type_in, in, __ATOMIC_RELEASE);
+    UNLOCK();
+}
+
+bool st_typing(void)
+{
+    return __atomic_load_n(&type_in, __ATOMIC_ACQUIRE) != __atomic_load_n(&type_out, __ATOMIC_ACQUIRE);
+}
+
+void acia_frame(void)
+{
+    uint32_t out = type_out;
+    if (out == __atomic_load_n(&type_in, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    if (type_phase == 0) {
+        if (!char_key(type_text[out % TYPE_MAX], &type_code, &type_shift)) {
+            __atomic_store_n(&type_out, out + 1, __ATOMIC_RELEASE);    /* no key types it */
+            return;
+        }
+        if (type_shift) {
+            out_byte(KEY_LSHIFT);
+        }
+        out_byte((uint8_t)type_code);
+    } else if (type_phase == 2) {
+        out_byte((uint8_t)type_code | 0x80);
+        if (type_shift) {
+            out_byte(KEY_LSHIFT | 0x80);
+        }
+    }
+    if (++type_phase >= 4) {
+        type_phase = 0;
+        type_code = -1;
+        __atomic_store_n(&type_out, out + 1, __ATOMIC_RELEASE);
+    }
+}
+
 void acia_reset(void)
 {
     struct tm boot_epoch = { .tm_year = 80, .tm_mday = 1, .tm_isdst = -1 };
@@ -407,6 +517,10 @@ void acia_reset(void)
     ikbd.out_delay = 0;
     ikbd_reset();
     update_irq_line();
+    __atomic_store_n(&type_out, __atomic_load_n(&type_in, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    type_phase = 0;
+    type_code = -1;
+    keytab = -2;                    /* (another TOS, after a restart) */
 }
 
 uint8_t acia_read(uint32_t address)

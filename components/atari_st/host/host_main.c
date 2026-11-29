@@ -305,11 +305,13 @@ static void key_check(int frame)
  *   <frame> joy <port> <hex bits>        bit 0 up, 1 down, 2 left, 3 right, 7 fire
  *   <frame> shot <file.ppm>
  *   <frame> dump <file>                  RAM as big-endian bytes
+ *   <frame> type <text>                  typed by the core (st_type(); \n Return)
  */
 typedef struct {
     int frame;
     char cmd[8];
     char arg[3][64];
+    char text[128];
 } script_line_t;
 
 static script_line_t script[4096];
@@ -328,6 +330,19 @@ static void load_script(const char *path)
         script_line_t *l = &script[script_len];
         if (sscanf(line, "%d %7s %63s %63s %63s", &l->frame, l->cmd, l->arg[0], l->arg[1],
                    l->arg[2]) >= 2) {
+            const char *t = strstr(line, " type ");
+            if (strcmp(l->cmd, "type") == 0 && t) {
+                size_t n = 0;
+                for (t += 6; *t && *t != '\n' && n < sizeof(l->text) - 1; t++) {
+                    if (t[0] == '\\' && t[1] == 'n') {
+                        l->text[n++] = '\n';
+                        t++;
+                    } else {
+                        l->text[n++] = *t;
+                    }
+                }
+                l->text[n] = 0;
+            }
             script_len++;
         }
     }
@@ -346,6 +361,8 @@ static void run_script(int frame)
             st_ikbd_mouse(atoi(l->arg[0]), atoi(l->arg[1]), b & 1, b & 2);
         } else if (strcmp(l->cmd, "key") == 0) {
             st_ikbd_key(strtoul(l->arg[0], NULL, 16), atoi(l->arg[1]));
+        } else if (strcmp(l->cmd, "type") == 0) {
+            st_type(l->text);
         } else if (strcmp(l->cmd, "joy") == 0) {
             st_ikbd_joystick(atoi(l->arg[0]), strtoul(l->arg[1], NULL, 16));
         } else if (strcmp(l->cmd, "shot") == 0) {
