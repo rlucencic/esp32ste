@@ -434,6 +434,11 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   Revenge of the Mutant Camels at 18-21 instead of 12-13.5, Genocide at
   its own rate (12.5, 17 at 16 MHz) either way; GEM's pointer on the panel
   25 ms after a move instead of 51; the emulation at 100% throughout.
+  Since the PPA turns a strip while the presenter makes the next
+  (esp32emu, 2026-11-29): the scroll at ~24 pictures a second (every second
+  frame, the presenter's budget; 49 ms a picture became 29), Revenge of the
+  Mutant Camels at its own ~17 (8 MHz) with core 0 37% busy instead of
+  45%.
 - **On the board:** status via the web API, screenshots via the console,
   the setup screen via `t x y` touches. Things that only the user can see
   (the panel itself, touch feel, audio) need them to check.
