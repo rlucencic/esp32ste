@@ -17,7 +17,7 @@ typedef enum {
     ST_MONITOR_MONO,        /* SM124: high resolution */
 } st_monitor_t;
 
-#define ST_OPCODE_TABLES_SIZE   0x50000
+#define ST_OPCODE_TABLES_SIZE   (0x10000 * sizeof(void *) + 0x10000)
 
 typedef struct {
     uint8_t *ram;           /* ram_size bytes */
@@ -44,9 +44,10 @@ typedef struct {
 
     bool no_blitter;        /* leave out the blitter (TOS then draws in software) */
 
-    /* ST_OPCODE_TABLES_SIZE bytes for copies of the CPU core's opcode tables,
-     * or NULL: on a host where the built-in ones are slow to read (ESP32
-     * with read-only data in flash, this in PSRAM)
+    /* ST_OPCODE_TABLES_SIZE bytes for copies of the CPU core's opcode tables
+     * (ESP32 with read-only data in flash: this in PSRAM, faster to read),
+     * or NULL: st_init() allocates them. The ST's cycle counts go into the
+     * copy (st.c, slot_gaps())
      */
     void *opcode_tables;
 

@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""The 68000's speed as programs see it: a floppy whose AUTO program times
+instructions in unrolled loops on TOS's 200 Hz clock, register work, RAM
+and ROM accesses and the I/O chips, for comparing an emulator with a
+reference (Hatari, cycle exact) or a real ST.
+
+  cpuprobe.py make out.st        a 720 KB floppy, AUTO\\CPUPROBE.PRG
+  cpuprobe.py show dump.bin [ref.bin]
+                                 the cycles each instruction took (RAM from
+                                 $78000: a whole-RAM dump, 256 bytes from
+                                 there, or the floppy), beside a reference's
+
+Each test runs about half a second with VBL masked (the MFP's interrupts
+on: _hz_200 counts). A NOP takes 4 cycles on any 68000, so the NOP test
+gives the clock the program saw (less the interrupts' share) and the
+DBRA-only test the loop's own cost; the rest is in cycles an instruction.
+When done the probe writes $600DF00D at $780FC, then the results to
+A:\\CPURES.BIN, and loops (fdcprobe.py's Hatari breakpoint fits it).
+"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fdcprobe import Asm, mtool  # noqa: E402
+
+RES = 0x78000
+BUF = 0x79000
+DONE = RES + 0xFC
+MARK = 0x600DF00D
+TARGET = 4000000            # cycles a test, about half a second
+TIMER_A = 'Timer A interrupt, handler, rte'
+HBL = 'HBL interrupt, rte'
+LONG_NOP = 'nop (the interrupts\' baseline)'
+
+# (what, body words, unroll, the 68000's own cycles, setup words): before
+# each test d0 = d2 = 0, d1 = 0, d3 = $FFFF, a0 = a RAM buffer, a2 = the ROM,
+# d6 = colour 0
+TESTS = [
+    ('dbra alone (loop)', [], 0, 10, []),
+    ('nop', [0x4E71], 64, 4, []),
+    ('exg d0,d1', [0xC141], 64, 6, []),
+    ('add.l d0,d1', [0xD280], 64, 8, []),
+    ('lsl.w #1,d1', [0xE349], 64, 8, []),
+    ('lsl.l #1,d1', [0xE389], 64, 10, []),
+    ('lsl.l #2,d1', [0xE589], 64, 12, []),
+    ('asr.w #3,d1', [0xE641], 64, 12, []),
+    ('move.w (a0),d1', [0x3210], 64, 8, []),
+    ('move.w d1,(a0)', [0x3081], 64, 8, []),
+    ('move.l (a0),d1', [0x2210], 64, 12, []),
+    ('move.w 2(a0),d1', [0x3228, 0x0002], 32, 12, []),
+    ('move.w 0(a0,d0.w),d1', [0x3230, 0x0000], 32, 14, []),
+    ('lea 0(a0,d0.w),a1', [0x43F0, 0x0000], 32, 12, []),
+    ('move.w 0(a0,d0.w),0(a0,d0.w)', [0x31B0, 0x0000, 0x0000], 16, 24, []),
+    ('pea 0(a0,d0.w) + addq.l #4,sp', [0x4870, 0x0000, 0x588F], 16, 28, []),
+    ('add.l -(a0),d1', [0xD2A0], 8, 16, [0x207C, 0x000F, 0x0000]),    # (a0 = $f0000)
+    ('lsl.l d3,d1 (63)', [0xE7A9], 16, 134, []),
+    ('move.w (a2),d1 (ROM)', [0x3212], 64, 8, []),
+    ('movem.l (a0),d1/a1/a3/a4', [0x4CD0, 0x1A02], 16, 44, []),
+    ('bra.w to the next', [0x6000, 0x0002], 32, 10, []),
+    ('mulu d2,d1 (0)', [0xC2C2], 16, 38, []),
+    ('mulu d3,d1 ($FFFF)', [0xC2C3], 16, 70, []),
+    ('divu d3,d1 (0 / $FFFF)', [0x82C3], 8, 140, [0x7200]),
+    ('divs d3,d1 (0 / -1)', [0x83C3], 8, 158, [0x7200]),
+    # move.l a3,d1 (4) before each: the same operands every time
+    ('move.l a3,d1 + divu d3,d1 (100000 / 7)', [0x220B, 0x82C3], 8, 144,
+     [0x267C, 0x0001, 0x86A0, 0x263C, 0x0000, 0x0007]),
+    ('move.l a3,d1 + divs d3,d1 (-100000 / 7)', [0x220B, 0x83C3], 8, 162,
+     [0x267C, 0xFFFE, 0x7960, 0x263C, 0x0000, 0x0007]),
+    ('move.l a3,d1 + divs d3,d1 (100000 / 1)', [0x220B, 0x83C3], 8, 162,
+     [0x267C, 0x0001, 0x86A0, 0x263C, 0x0000, 0x0001]),
+    ('trap #15 + rte', [0x4E4F], 8, 54, []),
+    ('move.b $fa01.w,d1 (MFP)', [0x1238, 0xFA01], 16, 12, []),
+    ('move.b $8800.w,d1 (YM)', [0x1238, 0x8800], 16, 12, []),
+    ('move.b d2,$8800.w (YM select)', [0x11C2, 0x8800], 16, 12, []),
+    ('move.b $fc00.w,d1 (ACIA)', [0x1238, 0xFC00], 16, 12, []),
+    ('move.b $8209.w,d1 (video counter)', [0x1238, 0x8209], 16, 12, []),
+    ('move.w $8240.w,d1 (palette)', [0x3238, 0x8240], 16, 12, []),
+    ('move.w d6,$8240.w (palette)', [0x31C6, 0x8240], 16, 12, []),
+    ('move.w $8606.w,d1 (DMA status)', [0x3238, 0x8606], 16, 12, []),
+    ('move.w $8604.w,d1 (FDC status)', [0x3238, 0x8604], 16, 12, []),
+    ('move.w $8a00.w,d1 (blitter)', [0x3238, 0x8A00], 16, 12, []),
+    ('move.b $8901.w,d1 (DMA sound)', [0x1238, 0x8901], 16, 12, []),
+    # nop ten times as long, then again with MFP Timer A interrupting at 9600 Hz (its handler
+    # move.b #$df,$fffffa0f.w / rte): the cycles an interrupt takes
+    (LONG_NOP, [0x4E71], 64, 4, []),
+    (TIMER_A, [0x4E71], 64, 4,
+     [0x11FC, 0x0040, 0xFA1F,               # move.b #64,TADR
+      0x11FC, 0x0001, 0xFA19,               # move.b #1,TACR: delay, /4
+      0x08F8, 0x0005, 0xFA07, 0x08F8, 0x0005, 0xFA13]),   # bset #5,IERA/IMRA
+    # and with HBL (every line) and VBL taken by a bare rte
+    (HBL, [0x4E71], 64, 4, []),
+]
+TIMER_A_STOP = [0x4238, 0xFA19, 0x08B8, 0x0005, 0xFA07, 0x08B8, 0x0005, 0xFA13]
+TIMER_A_HZ = 2457600 / 4 / 64
+HBL_HZ = 8016000 / 512             # (PAL lines a second, within 0.1%)
+IRQ = {TIMER_A: (TIMER_A_HZ, 80), HBL: (HBL_HZ, 64)}     # (rate, a 68000's cycles)
+assert 4 * len(TESTS) <= 0xF0
+
+
+def sizes(unroll, cycles, what=''):
+    """(inner, outer) loop counts for about TARGET cycles (ten times that
+    for an interrupt's: its share is a difference of two times)"""
+    per = unroll * ((cycles + 3) & ~3) + 12
+    total = max(1, TARGET * (10 if what in IRQ or what == LONG_NOP else 1) // per)
+    outer = (total + 64999) // 65000
+    return total // outer, outer
+
+
+def program():
+    a = Asm()
+    w = a.w
+    w(0x42A7, 0x3F3C, 0x0020, 0x4E41, 0x5C8F)   # Super(0)
+    w(0x4BF9); a.l(RES)                     # lea RES,a5
+    w(0x41F9); a.l(BUF)                     # lea BUF,a0
+    w(0x45F9); a.l(0xE00000)                # lea $e00000,a2
+    a.pea_pc('rte'); w(0x21DF, 0x00BC)      # move.l (sp)+,$bc.w: trap #15
+    a.pea_pc('ta'); w(0x21DF, 0x0134)       # move.l (sp)+,$134.w: Timer A
+    w(0x3C38, 0x8240)                       # move.w $8240.w,d6
+    w(0x46FC, 0x2500)                       # move.w #$2500,sr: VBL masked
+    for i, (what, body, unroll, cycles, setup) in enumerate(TESTS):
+        inner, outer = sizes(unroll, cycles, what)
+        w(0x7000, 0x7200, 0x7400)           # moveq #0,d0/d1/d2
+        w(0x41F9); a.l(BUF)                 # lea BUF,a0
+        w(0x263C); a.l(0xFFFF)              # move.l #$ffff,d3
+        w(*setup)
+        if what == HBL:                     # TOS's HBL and VBL vectors kept at RES+$F0
+            w(0x23F8, 0x0068); a.l(RES + 0xF0)
+            w(0x23F8, 0x0070); a.l(RES + 0xF4)
+            a.pea_pc('rte'); w(0x21DF, 0x0068)
+            a.pea_pc('rte'); w(0x21DF, 0x0070)
+            w(0x46FC, 0x2100)               # move.w #$2100,sr
+        a.bsr('sync')
+        w(0x383C, outer - 1)                # move.w #outer-1,d4
+        a.label('o%d' % i)
+        w(0x3E3C, inner - 1)                # move.w #inner-1,d7
+        a.label('i%d' % i)
+        for _ in range(unroll):
+            w(*body)
+        a.branch(0x51CF, 'i%d' % i)         # dbra d7
+        a.branch(0x51CC, 'o%d' % i)         # dbra d4
+        a.bsr('store')
+        if what == TIMER_A:
+            w(*TIMER_A_STOP)
+        if what == HBL:
+            w(0x46FC, 0x2500)
+            w(0x21F9); a.l(RES + 0xF0); w(0x0068)
+            w(0x21F9); a.l(RES + 0xF4); w(0x0070)
+    w(0x46FC, 0x2300)                       # move.w #$2300,sr
+    w(0x23FC); a.l(MARK); a.l(DONE)
+    w(0x4267); a.pea_pc('name'); w(0x3F3C, 0x003C, 0x4E41, 0x508F)   # Fcreate
+    w(0x3E00)                               # move.w d0,d7
+    w(0x4879); a.l(RES)
+    w(0x2F3C); a.l(0x100)
+    w(0x3F07, 0x3F3C, 0x0040, 0x4E41, 0x4FEF, 0x000C)   # Fwrite
+    w(0x3F07, 0x3F3C, 0x003E, 0x4E41, 0x588F)           # Fclose
+    a.label('done'); a.branch(0x6000, 'done')
+    a.label('sync')                         # d5: _hz_200 just after it moved
+    w(0x2A38, 0x04BA)
+    a.label('s1'); w(0xBAB8, 0x04BA); a.branch(0x6700, 's1')
+    w(0x2A38, 0x04BA, 0x4E75)
+    a.label('store')
+    w(0x2038, 0x04BA, 0x9085, 0x2AC0, 0x4E75)
+    a.label('rte'); w(0x4E73)
+    a.label('ta'); w(0x11FC, 0x00DF, 0xFA0F, 0x4E73)
+    a.label('name')
+    w(*struct.unpack('>8H', b'A:\\CPURES.BIN\0\0\0'))
+    text = a.text()
+    return struct.pack('>HIIIIIIH', 0x601A, len(text), 0, 0, 0, 0, 0, 0) + text + b'\0\0\0\0'
+
+
+def make(out):
+    env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+    with tempfile.TemporaryDirectory() as d:
+        prg = os.path.join(d, 'CPUPROBE.PRG')
+        open(prg, 'wb').write(program())
+        if os.path.exists(out):
+            os.remove(out)
+        subprocess.run([mtool('mformat'), '-i', out, '-C', '-f', '720', '::'], check=True, env=env)
+        subprocess.run([mtool('mmd'), '-i', out, '::AUTO'], check=True, env=env)
+        subprocess.run([mtool('mcopy'), '-i', out, prg, '::AUTO/'], check=True, env=env)
+
+
+def results(path):
+    raw = open(path, 'rb').read()
+    if len(raw) == 737280:
+        env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+        raw = subprocess.run([mtool('mcopy'), '-i', path, '::CPURES.BIN', '-'], check=True, env=env,
+                             capture_output=True).stdout
+    elif len(raw) > RES:
+        raw = raw[RES:RES + 256]
+    if struct.unpack_from('>I', raw, DONE - RES)[0] != MARK:
+        sys.exit('%s: the probe didn\'t finish' % path)
+    return struct.unpack_from('>%dI' % len(TESTS), raw, 0)
+
+
+def cycles(ticks):
+    """Each test's cycles an instruction (the loop's for the first), and the
+    clock the program saw in MHz"""
+    loops = [sizes(u, c, what) for what, _, u, c, _ in TESTS]
+    t_dbra, t_nop = ticks[0] * 0.005, ticks[1] * 0.005
+    n0 = loops[0][0] * loops[0][1]
+    n1 = loops[1][0] * loops[1][1]
+    # n1 (4 x 64 + D) / f = t_nop, n0 D / f = t_dbra
+    d = 256 * n1 * t_dbra / (n0 * t_nop - n1 * t_dbra)
+    f = n0 * d / t_dbra
+    out = [d]
+    for (what, body, unroll, c, _), (inner, outer), t in zip(TESTS[1:], loops[1:], ticks[1:]):
+        if what in IRQ:                     # the time over the nop test's
+            t_nop = ticks[[x[0] for x in TESTS].index(LONG_NOP)]
+            out.append((t - t_nop) * 0.005 * f / (IRQ[what][0] * t * 0.005))
+        else:
+            out.append((f * t * 0.005 / (inner * outer) - d) / unroll)
+    return out, f / 1e6
+
+
+def show(path, ref=None):
+    mine, f = cycles(results(path))
+    theirs, rf = cycles(results(ref)) if ref else (None, None)
+    print('%-36s %6s %8s %7s %8s' % ('', '68000', 'cycles', 'ref', 'ref/this' if ref else ''))
+    for i, (what, _, _, c, _) in enumerate(TESTS):
+        line = '%-36s %6s %8.1f' % (what, IRQ[what][1] if what in IRQ else c, mine[i])
+        if ref:
+            line += ' %7.1f %8.2f' % (theirs[i], theirs[i] / mine[i])
+        print(line)
+    print('%-36s %6s %8.3f %7s' % ('clock seen (MHz)', '', f, '%.3f' % rf if ref else ''))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) >= 3 and sys.argv[1] == 'make':
+        make(sys.argv[2])
+    elif len(sys.argv) >= 3 and sys.argv[1] == 'show':
+        show(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+    else:
+        sys.exit(__doc__)

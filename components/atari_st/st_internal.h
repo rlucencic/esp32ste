@@ -97,6 +97,7 @@ typedef struct {
     int first_visible_line;
     int visible_lines;
     int cycle_in_line;              /* CPU cycles run in the current line */
+    int e_phase;                    /* bus cycles since the E clock's last edge as the line began */
     bool cpu_running;               /* inside m68k_execute() */
     uint32_t frames;
     uint32_t bus_errors;
@@ -110,6 +111,8 @@ extern st_machine_t st;
 void st_update_irq(void);
 void st_bus_error(uint32_t address, bool write);
 int st_bus_cycle_in_line(void);     /* where the current line is, in bus cycles */
+void st_cpu_wait(int bus_cycles);   /* the 68000 waits (I/O, interrupt acknowledge) */
+int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
 bool st_supervisor(void);
 
 /* mem.c: ST memory access for the emulator itself (no side effects; writes
@@ -148,6 +151,7 @@ uint8_t st_io_read8(uint32_t address);
 void st_io_write8(uint32_t address, uint8_t value);
 void st_io_write16(uint32_t address, uint16_t value);
 void st_io_reset(void);
+void st_io_wait(uint32_t address);  /* the wait states of an access there */
 
 /* mfp.c */
 void mfp_reset(void);

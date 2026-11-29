@@ -132,6 +132,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `clock_test.c` the wall clock through any TOS image |
 | `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
 | `tools/fdcprobe.py` | A floppy whose AUTO program times the WD1772 directly (spin-up, index, steps, sectors, read address/track, not found, writes) and its results beside a reference's (see Testing, "Floppy timing") |
+| `tools/cpuprobe.py` | A floppy whose AUTO program times instructions, I/O accesses and interrupts on the 200 Hz clock, and its results in cycles beside a reference's (see Testing, "The 68000's timing") |
 | `tools/clockprobe.py` | A floppy whose AUTO program checks the clock through GEMDOS, XBIOS and both disks' file dates, and its results' check (see Clock) |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
@@ -174,8 +175,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   `cpu_line_cycles` (`line_cycles` x speed) per scanline, everything else
   keeps bus time (`line_cycles`, 8 MHz). The three places that read the
   position within a line (video counter, audio clock) go through
-  `st_bus_cycle_in_line()`; the blitter's bus time is charged x speed. At
-  256 all of it is the old arithmetic exactly (GEMBench 107%, same scores).
+  `st_bus_cycle_in_line()`; the blitter's bus time is charged x speed, the
+  I/O and interrupt waits too (`st_cpu_wait()`). At 256 all of it is the
+  plain arithmetic.
   `main.c`: 8 or 16 MHz: before each frame the emulation task sets the
   speed. The setting is `live` (no restart). Console: `C <0|1>`. A third
   choice, Fastest (as fast as the frames still came in time, 8 to 256 MHz),
@@ -185,6 +187,27 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   no CPU row or `C` command, ignores the NVS `cpu` key and runs at 8 MHz.
   It has no time to spare: 16 MHz ran at ~45% of real time (6.7 vs 7.2 MHz
   worth of 68000 work per second, for half-speed timers, sound and input).
+- **The 68000's timing** (2026-11-29, TODO 4), as Hatari's cycle-exact
+  68000 has it, measured with `tools/cpuprobe.py` (Testing): every
+  instruction a whole number of 4-cycle bus slots (the video takes the
+  other half of each: DBRA 12, EXG 8, LSL.L #1 12, MULU 40/72; Musashi's
+  `CONFIG_M68K_BUS_SLOTS`, the remaining cycles rounded down after each
+  instruction); 4 more for LEA/PEA with an index and MOVE with an index on
+  both sides, whose two internal 2-cycle gaps are each padded
+  (`slot_gaps()` in `st.c`, on the table copy: `st_init()` makes one when
+  the caller gives none); DIVU/DIVS at their real, data-dependent time
+  (`CONFIG_M68K_DIVIDE_TIMING`: 0/$FFFF 136, 100000/7 120 on the ST, not
+  the table's 140/158); the MFP, YM2149 and $FF8604 (the floppy/hard disk
+  register) 4 more an access, the ACIAs 6 and then the E clock's next
+  edge (`io.c`'s `st_io_wait()`, from `mem.c`'s I/O paths; the E clock's
+  phase is `st.e_phase`, a line's start, bus time / 10); the interrupt
+  acknowledge: the MFP's 12 more (56 an interrupt; Musashi charged 4
+  through a user vector, see Lessons), HBL's and VBL's 10 then E's edge
+  (56, 60 or 64). The host build sets the two Musashi options in its
+  Makefile (`-DM68K_BUS_SLOTS -DM68K_DIVIDE_TIMING`; `make clean` after
+  changing them), the boards in `sdkconfig.defaults`. Before it the 68000
+  ran ~20% fast on typical code (Highly Side's parts 248 frames apart
+  instead of Hatari's 309, now 305-310).
 - `mem.c` memory map, `io.c` I/O map (unmapped I/O raises bus errors; TOS
   probes hardware that way), `mfp.c`, `acia.c` (IKBD, clock from `time()`; its input queue is fed by several
   tasks, Bluetooth, USB, the Tab5 Keyboard, the touchpad, the console:
@@ -325,6 +348,28 @@ longest).
 Board-level ones (core 0 interrupts and the LCD, internal RAM, mDNS, SD
 buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
 
+- **Musashi charged 4 cycles for an interrupt through a user vector**
+  (2026-11-29): its exception table has 4 for vectors 48-255, and it
+  charged the table's entry for the vector the device gave, so every MFP
+  interrupt (Timer B's rasters, Timer C's 200 Hz, the keyboard) cost 4
+  instead of 44 (56 with the MFP's acknowledge). The other machines
+  autovector and never saw it. `tools/cpuprobe.py`'s Timer A test showed
+  40 cycles where entry, handler and RTE alone are 80. Fixed in Musashi for
+  all (the level's autovector time); its test checks it.
+
+- **A rounded cycle table doesn't round an instruction** (2026-11-29):
+  Musashi adds the shifts' 2n, MULU's bits and the branches' not-taken
+  differences in the handlers, so rounding the table (the Amiga's way)
+  leaves LSL.L #1 at 10 and a Bcc.S not taken at 10, not 8. The ST rounds
+  the remaining cycles after each instruction instead.
+
+- **Compare GEMBench in its reference's mode** (2026-11-29): its
+  reference is an STE with TOS 2.06 and the blitter in medium resolution.
+  In high resolution the display tests measure another amount of work
+  (one plane, not two): 116-149%, and the average hid a CPU running 5%
+  slow in division and ~20% fast elsewhere. TOS 2.06 starts with the
+  blitter off: the desktop's Options -> Blitter first.
+
 - **A YM2149 register number of 16 or more deselects the chip**
   (2026-11-29): reads then see the idle bus ($FF), writes go nowhere. The
   Highly Side demo's loader writes 7, selects $FF and waits to read $FF;
@@ -408,11 +453,39 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   test`: the blitter's fast loops against the generic one; `make ...
   clock-test [TOS_IMAGES="a.img b.img"] [AHDI=...]`: the wall clock through
   each TOS image (see Clock).
+- **The 68000's timing** (`tools/cpuprobe.py make out.st`, 2026-11-29):
+  boot TOS 1.62 from it (A:), ~40 s; it writes A:\CPURES.BIN (on a board:
+  eject, download the image), `cpuprobe.py show <image> [ref.bin]` gives
+  each test's cycles: 38 instructions and I/O accesses in unrolled loops
+  of ~0.5 s with VBL masked (a NOP test and a DBRA one give the clock seen
+  and the loop's cost), an MFP Timer A interrupt at 9600 Hz and HBL
+  against a NOP baseline of their own length (5 s each: the difference of
+  two times). In Hatari (2.6.1, its flatpak; `--machine ste --tos <1.62>
+  --memsize 1024 --fastfdc false --run-vbls 8000 --fast-forward true`,
+  `SDL_VIDEODRIVER=dummy`) a debugger breakpoint saves the results: from
+  `b VBL = 20 :once :file a.ini`, a.ini sets `b ($780fc).l = $600df00d
+  :file b.ini`, b.ini `savebin out.bin 0x78000 256` and `quit` (memory
+  addresses aren't valid as the debugger starts; Hatari's first run after
+  a new floppy sometimes ends without them: run it again). The host and
+  the Tab5 at 8 MHz agree with Hatari to within 1% on every line (the
+  Tab5 at 98-102% of real time, 2026-11-29; the MaTouch built, not run);
+  at 16 MHz the CPU's own cycles are the same and the I/O and interrupt
+  waits, bus time, twice as many.
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
-  "Delta Labs 165" disk at downloads.atari-home.de) runs in the host build
-  from C: or A:. GEMBench 6.31, TOS 1.62, high res, 1 MB: 107% average at
-  8 MHz (host, MaTouch, Tab5: the same emulated machine), 205% at 16 MHz,
-  385% at 32 MHz (host). Its timer is emulated time:
+  "Delta Labs 165" disk at downloads.atari-home.de; the card's
+  `st/GEMBENCH.ST`) runs in the host build from C: or A:. Like for like
+  with its reference (TOS 2.06, medium, blitter on, 1 MB; `ST_ANYRES=1
+  ST_REZ=1`, TOS 2.06's 80 s spin-up wait first): 99% average at 8 MHz
+  (CPU 99%, display 100%: integer division, RAM and ROM 99%, text and
+  graphics 97-100%, Blitting 107% and VDI Scroll 106%: TODO 5), 190% at
+  16 MHz (CPU 200%). Before the timing work: 99% (CPU 95%: division 87%;
+  display 104%), 188%. Script for the host (frames at 50 Hz): 4500
+  `mouse -285 -78 0` and a double click (A:), 4600 `mouse 160 -23 0`,
+  4640 `mouse 8 110 0` and a click (Options -> Blitter), 4700 `mouse 62
+  -17 0` and a double click (GB608B31.PRG), 5100 `mouse -97 -93 0`, 5145
+  `mouse 27 32 0` and a click (Test -> All Tests), the result at 30000. In
+  high resolution (TOS 1.62) it says 107% both before and after (see
+  Lessons). Its timer is emulated time:
   a slower board gives the same scores, only later. On the board: a 720 KB
   image with GEMBench 6.31 (folders BIN, SETS) uploaded to `floppies/`,
   inserted in A:, run through the console's `m` mouse moves (double-clicks
@@ -621,7 +694,8 @@ by hand and Fdatime's dates kept on both drives.
 - README images: `setup.png` (the MaTouch's setup screen: two rows, no CPU
   choice there; checked identical to a capture on 2026-10-17; the old
   `setup-cpu.png` with a MaTouch CPU row is gone), `gembench.png` (8 MHz,
-  host), `gembench-16mhz.png` (Tab5),
+  host, TOS 2.06 medium: 99%), `gembench-16mhz.png` (16 MHz, host: 190%;
+  both 2026-11-29),
   `tab5-setup.png`, `tab5-desktop.png` (the Tab5's whole 1280x720 picture).
 - The floppy is Auto by default: a program's own loader at a real
   drive's speed (Highly Side's load ~66 s, as on Hatari, not 15), TOS's

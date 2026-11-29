@@ -66,6 +66,7 @@ static uint8_t slow_read8(uint32_t a)
         if (!st_supervisor()) {
             st_bus_error(a, false);
         }
+        st_io_wait(a);
         return st_io_read8(a);
     }
     st_bus_error(a, false);
@@ -99,6 +100,7 @@ static uint16_t slow_read16(uint32_t a)
         if (!st_supervisor()) {
             st_bus_error(a, false);
         }
+        st_io_wait(a);
         uint16_t hi = st_io_read8(a);
         return (hi << 8) | st_io_read8(a + 1);
     }
@@ -128,6 +130,7 @@ static void slow_write8(uint32_t a, uint8_t v)
         if (!st_supervisor()) {
             st_bus_error(a, true);
         }
+        st_io_wait(a);
         st_io_write8(a, v);
         return;
     }
@@ -156,6 +159,7 @@ static void slow_write16(uint32_t a, uint16_t v)
         if (!st_supervisor()) {
             st_bus_error(a, true);
         }
+        st_io_wait(a);
         st_io_write16(a, v);
         return;
     }

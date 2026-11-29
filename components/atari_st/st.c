@@ -1,6 +1,7 @@
 /*
  * STE machine: reset, frame loop and the GLUE interrupt logic.
  */
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include "m68k.h"
@@ -161,19 +162,70 @@ void st_update_irq(void)
     }
 }
 
+/* The 68000's waits, in bus cycles: taken from Musashi's remaining cycles,
+ * in its own at its speed
+ */
+void st_cpu_wait(int bus)
+{
+    extern int m68ki_remaining_cycles;
+    if (st.cpu_line_cycles != st.line_cycles && st.cpu_line_cycles != 0) {
+        bus = bus * st.cpu_line_cycles / st.line_cycles;
+    }
+    m68ki_remaining_cycles -= bus;
+}
+
+/* A 6800-style access (VPA: the ACIAs, HBL's and VBL's acknowledge) waits
+ * for the E clock (the bus clock / 10): `fixed` bus cycles, then to E's
+ * next edge
+ */
+int st_e_wait(int fixed)
+{
+    int now = st.e_phase + st_bus_cycle_in_line();
+    return fixed + (10 - now % 10) % 10;
+}
+
+/* The ST's 68000 pads each internal gap of 2 cycles to a bus slot (4).
+ * Rounding an instruction's time up (M68K_BUS_SLOTS) covers one gap; one
+ * with two loses 4 more: LEA and PEA with an index ((d8,An,Xn),
+ * (d8,PC,Xn): LEA 16, not 12) and MOVE with an index on both sides
+ * (MOVE.W 28, not 24), as Hatari's cycle-exact 68000 has them
+ * (tools/cpuprobe.py)
+ */
+static void slot_gaps(uint8_t *cycles)
+{
+    for (int op = 0; op < 0x10000; op++) {
+        int mode = (op >> 3) & 7, reg = op & 7;
+        bool index = mode == 6 || (mode == 7 && reg == 3);
+        bool lea = (op & 0xF1C0) == 0x41C0;
+        bool pea = (op & 0xFFC0) == 0x4840;
+        bool move_to_index = (op & 0xC000) == 0 && (op & 0x3000) != 0 && ((op >> 6) & 7) == 6;
+        if (index && (lea || pea || move_to_index)) {
+            cycles[op] += 4;
+        }
+    }
+}
+
 static int int_ack(int level)
 {
     int vector = M68K_INT_ACK_AUTOVECTOR;
 
+    /* The acknowledge's own time (Hatari's, tools/cpuprobe.py): the MFP
+     * puts its vector on the bus 12 cycles late (56 an interrupt);
+     * HBL and VBL are autovectored through VPA, so E-clock synced
+     * (56, 60 or 64)
+     */
     switch (level) {
     case ST_IRQ_MFP:
         vector = mfp_ack();
+        st_cpu_wait(12);
         break;
     case ST_IRQ_VBL:
         st.vbl_pending = false;
+        st_cpu_wait(st_e_wait(10));
         break;
     case ST_IRQ_HBL:
         st.hbl_pending = false;
+        st_cpu_wait(st_e_wait(10));
         break;
     default:
         vector = M68K_INT_ACK_SPURIOUS;
@@ -269,8 +321,17 @@ bool st_init(const st_config_t *config)
 
     m68k_init();
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
-    if (config->opcode_tables != NULL) {
-        m68k_use_table_copies(config->opcode_tables);
+    static void *own_tables;
+    void *tables = config->opcode_tables;
+    if (tables == NULL) {
+        if (own_tables == NULL) {
+            own_tables = malloc(ST_OPCODE_TABLES_SIZE);
+        }
+        tables = own_tables;
+    }
+    if (tables != NULL) {
+        m68k_use_table_copies(tables);
+        slot_gaps((uint8_t *)tables + 0x10000 * sizeof(void *));
     }
     m68k_set_int_ack_callback(int_ack);
     m68k_set_reset_instr_callback(reset_instruction);
@@ -405,6 +466,7 @@ void st_run_frame(void)
             video_line_end(visible);
             mfp_timer_event(MFP_TIMER_B);
         }
+        st.e_phase = (st.e_phase + st.line_cycles) % 10;
         mfp_advance(st.line_cycles);
         acia_advance(st.line_cycles);
         fdc_advance(st.line_cycles);

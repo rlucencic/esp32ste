@@ -22,6 +22,25 @@ void st_io_reset(void)
     st_update_irq();
 }
 
+/* The 68000's wait states in the I/O area, an access (a word one included):
+ * the MFP, the YM2149 and the DMA chip's floppy/hard disk register 4 more
+ * cycles; the ACIAs, 6800-style, 6 and then to the E clock's next edge
+ * (6-15). The video, palette, DMA sound and blitter registers none.
+ * Hatari's, measured with tools/cpuprobe.py
+ */
+void st_io_wait(uint32_t a)
+{
+    if (!st.cpu_running) {
+        return;
+    }
+    if (in_range(a, 0xFFFC00, 0xFFFC07)) {
+        st_cpu_wait(st_e_wait(6));
+    } else if (in_range(a, 0xFFFA00, 0xFFFA3F) || in_range(a, 0xFF8800, 0xFF88FF) ||
+               in_range(a, 0xFF8604, 0xFF8605)) {
+        st_cpu_wait(4);
+    }
+}
+
 uint8_t st_io_read8(uint32_t a)
 {
     if (in_range(a, 0xFF8000, 0xFF8001)) {

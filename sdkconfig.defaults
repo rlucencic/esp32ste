@@ -115,3 +115,8 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # The board runtime (../esp32emu): network name
 CONFIG_EMU_HOSTNAME="atari-ste"
+
+# The ST's 68000 timing (esp32emu's Musashi): whole 4-cycle bus slots, the
+# divisions' real time
+CONFIG_M68K_BUS_SLOTS=y
+CONFIG_M68K_DIVIDE_TIMING=y
