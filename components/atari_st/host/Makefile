@@ -51,7 +51,18 @@ $(BUILD)/blit_test: blit_test.c $(ST)/blitter.c $(wildcard $(ST)/*.h $(ST)/inclu
 test: $(BUILD)/blit_test
 	./$(BUILD)/blit_test 100000
 
+# The wall clock through TOS (clock_test.c): make clock-test TOS_IMAGES="a.img b.img"
+# (local TOS 1.62 and 2.06 images, any language) AHDI=roms/ahdi.img
+TOS_IMAGES ?= $(ROOT)/roms/tos162.img $(ROOT)/roms/tos206.img
+AHDI       ?= $(ROOT)/roms/ahdi.img
+
+$(BUILD)/clock_test: clock_test.c $(ST_OBJS) $(M68K_OBJS) $(DS_OBJS)
+	$(CC) $(CFLAGS) $^ -lm -lpthread -Wl,--wrap=time -Wl,--wrap=clock_gettime -o $@
+
+clock-test: $(BUILD)/clock_test
+	@for t in $(TOS_IMAGES); do echo "== $$t"; ./$(BUILD)/clock_test $$t $(AHDI) || exit 1; done
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: run test clean
+.PHONY: run test clock-test clean

@@ -5,12 +5,6 @@ how, how it's checked, and roughly how big it is. Done items leave this
 list (what they taught goes into CLAUDE.md); the others keep their
 numbers. Smaller open points are in CLAUDE.md, "Open items".
 
-1. **Extend the wall-clock regression across ROM variants.** Medium. Use the
-   existing clock probe and `components/atari_st/tos_patch.c` with local non-US
-   TOS 1.62 and 2.06 images. Verify patch signature handling, GEMDOS/XBIOS
-   agreement, manual set across time sync and guest file timestamps under AHDI
-   and the SD-folder drive.
-
 2. **Define the ACSI image size boundary.** Small. Use sparse images around the
    board’s signed `off_t` limit to test the seek paths in
    `components/atari_st/acsi.c` and `components/atari_st/ahdi.c`. Verify clean

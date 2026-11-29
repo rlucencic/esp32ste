@@ -129,8 +129,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `main/main.c` | The STE as an `emu_machine_t`: memory, TOS, settings, key map, floppies, status, console commands |
 | `main/settings.c`, `tos_rom.c` | NVS settings, TOS partitions |
 | `components/atari_st/` | The STE itself, platform independent (`include/st.h`) |
-| `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops |
+| `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `clock_test.c` the wall clock through any TOS image |
 | `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
+| `tools/clockprobe.py` | A floppy whose AUTO program checks the clock through GEMDOS, XBIOS and both disks' file dates, and its results' check (see Clock) |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
 | `../esp32emu/tools/emu_console.py` | Console client |
@@ -394,7 +395,9 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   `ST_KEYCHECK`: every line rendered after each frame, a change under an
   unchanged line key reported. Script `<frame> joy <port> <hex>` (bit 0
   up, 1 down, 2 left, 3 right, 7 fire). `make -C components/atari_st/host
-  test`: the blitter's fast loops against the generic one.
+  test`: the blitter's fast loops against the generic one; `make ...
+  clock-test [TOS_IMAGES="a.img b.img"] [AHDI=...]`: the wall clock through
+  each TOS image (see Clock).
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
   "Delta Labs 165" disk at downloads.atari-home.de) runs in the host build
   from C: or A:. GEMBench 6.31, TOS 1.62, high res, 1 MB: 107% average at
@@ -514,7 +517,14 @@ alone. The GEMDOS timer patch for TOS 1.62 and 2.06 keeps its scheduler
 counter and reads the IKBD clock for the GEMDOS date, time and disk
 timestamps. The XBIOS patches convert correctly between the IKBD's
 two-digit BCD year and the DOS year for 1980–2079. ROM signatures guard
-the patches and the host tested the US versions.
+the patches: they find their code in every TOS 1.62 and 2.06 language
+TOSEC has (below). The folder drive (`gemdos.c`) dates the files the ST
+writes by the same clock (since 2026-11-29): a created or written file
+gets the IKBD clock's time as it closes (`utime()`, which the board's FAT
+honours), one given a date by Fdatime keeps it, as TOS keeps it on its
+own disks, and Dcreate's folders get the clock's time. Before, they had
+the board's own time (a clock set on the ST, or not yet synced, didn't
+show) and Fdatime's setting was ignored.
 
 The host reproduced a boot before time sync and ran TOS at half its
 usual frame rate. Both automatic clocks picked up the time change
@@ -524,6 +534,27 @@ same simulated sync. An AHDI-booted guest probe checked GEMDOS and XBIOS
 against each other while the guest's 200 Hz timer advanced.
 The MaTouch with TOS 2.06 and the Tab5 with TOS 1.62 both passed the
 guest probe against network-synchronized board time.
+
+Every language (2026-11-29, TODO's first item): `host/clock_test.c`
+(`make -C components/atari_st/host clock-test TOS_IMAGES="..."`) boots a
+TOS with an AHDI disk on C: and a folder on D:, the board's time unset
+until frame 1300 and the emulation at half the wall clock's pace, and
+five times takes the CPU over (where no interrupt is being handled: TOS's
+mask is 3) for GEMDOS's and XBIOS's date and time and a file written on
+each drive, read back with Fsfirst: before the sync, after it, after
+Tsetdate/Tsettime to 2066, after the board's time moved an hour, and
+with Fdatime before Fclose. Every value must be the IKBD clock's (and
+the IKBD clock where it should be). TOS 1.x's GEMDOS isn't reentrant: a
+take-over while the desktop was inside a call finishes that call and
+returns to the AES, so a probe that doesn't finish goes again. TOSEC's
+TOS 1.62 DE, FR (three dumps), GB (two), SE and US and TOS 2.06 DE, FR,
+GB (two), SE, RU (country 7), Swiss German (country 8) and US: all 25
+checks right in each; before the folder drive's fix its file's date was
+wrong in every probe of every image (this PC's time). On the Tab5 (`tools/clockprobe.py`, a
+floppy whose AUTO folder runs the same rounds against A:, TOS's FAT, and
+the SD folder as C:): German TOS 1.62 and French TOS 2.06 in the TOS
+partitions, every value right against the board's synced time, 2066 set
+by hand and Fdatime's dates kept on both drives.
 
 ## Open items
 
@@ -538,6 +569,9 @@ guest probe against network-synchronized board time.
   host), `gembench-16mhz.png` (Tab5),
   `tab5-setup.png`, `tab5-desktop.png` (the Tab5's whole 1280x720 picture).
 - Floppy timing is about 10x faster than a real drive (2 ms per sector).
+- TOSEC's TOS 2.06 RU (country 7): "no hard disk spin-up wait" doesn't
+  find its bytes (every other 1.62 and 2.06 language does; the clock's
+  patches do there too), so it waits as a real one would. Not looked into.
 - Public on GitHub (`github.com/rlucencic/esp32ste`, pushed to `main`).
   Licence: MIT (`LICENSE`), like Musashi.
 

@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 #include "m68k.h"
 #include "st_internal.h"
 
@@ -146,9 +147,18 @@ static const uint8_t cart_code[] = {
     0x4E, 0x73,                         /* 84        rte */
 };
 
+/* A file's date and time are the ST's clock's (acia.c), as GEMDOS dates
+ * the files it writes on a disk: set as it closes if it was created or
+ * written, or to what Fdatime gave it (the host's own would be the board's
+ * time, which a clock set on the ST doesn't follow)
+ */
 typedef struct {
     FILE *f;
     uint32_t owner;                     /* basepage of the opening process */
+    char *path;                         /* the host file (its time set at close) */
+    bool written;                       /* created, or written since it opened */
+    bool dated;                         /* Fdatime set its time and date: */
+    uint16_t time, date;
 } hd_file_t;
 
 typedef struct {
@@ -463,7 +473,7 @@ static bool is_our_handle(int handle)
     return handle >= BASE_HANDLE && handle < BASE_HANDLE + MAX_FILES;
 }
 
-static int32_t open_file(const char *host, const char *mode)
+static int32_t open_file(const char *host, const char *mode, bool created)
 {
     for (int i = 0; i < MAX_FILES; i++) {
         if (hd.files[i].f == NULL) {
@@ -471,20 +481,50 @@ static int32_t open_file(const char *host, const char *mode)
             if (f == NULL) {
                 return errno == EACCES ? EACCDN : EFILNF;
             }
-            hd.files[i].f = f;
-            hd.files[i].owner = current_basepage();
+            hd.files[i] = (hd_file_t){
+                .f = f, .owner = current_basepage(), .path = strdup(host), .written = created,
+            };
             return BASE_HANDLE + i;
         }
     }
     return ENHNDL;
 }
 
+/* A GEMDOS date and time (the ST's local time) as the host's time */
+static time_t from_dos(uint16_t time, uint16_t date)
+{
+    struct tm tm = {
+        .tm_year = 80 + (date >> 9), .tm_mon = ((date >> 5) & 15) - 1, .tm_mday = date & 31,
+        .tm_hour = time >> 11, .tm_min = (time >> 5) & 63, .tm_sec = (time & 31) * 2,
+        .tm_isdst = -1,
+    };
+    return mktime(&tm);
+}
+
+static void set_file_time(const char *host, time_t t)
+{
+    struct utimbuf u = { .actime = t, .modtime = t };
+    if (t != (time_t)-1) {
+        utime(host, &u);
+    }
+}
+
+static void close_file(hd_file_t *hf)
+{
+    fclose(hf->f);
+    hf->f = NULL;
+    if (hf->path && (hf->dated || hf->written)) {
+        set_file_time(hf->path, hf->dated ? from_dos(hf->time, hf->date) : ikbd_clock_now());
+    }
+    free(hf->path);
+    hf->path = NULL;
+}
+
 static void close_files_of(uint32_t basepage)
 {
     for (int i = 0; i < MAX_FILES; i++) {
         if (hd.files[i].f && hd.files[i].owner == basepage) {
-            fclose(hd.files[i].f);
-            hd.files[i].f = NULL;
+            close_file(&hd.files[i]);
         }
     }
 }
@@ -517,6 +557,7 @@ static int32_t file_transfer(int handle, uint32_t count, uint32_t buf, bool writ
     }
     if (write) {
         fflush(hf->f);
+        hf->written |= done > 0;
     }
     return done;
 }
@@ -759,6 +800,9 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
         }
         if (fn == 0x39) {
             *ret = mkdir(host, 0777) == 0 ? E_OK : EACCDN;
+            if (*ret == E_OK) {
+                set_file_time(host, ikbd_clock_now());
+            }
         } else {
             *ret = rmdir(host) == 0 ? E_OK : EACCDN;
         }
@@ -814,10 +858,10 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
             return DONE;
         }
         if (fn == 0x3C) {
-            *ret = open_file(host, "w+b");
+            *ret = open_file(host, "w+b", true);
         } else {
             static const char *const modes[] = { "rb", "r+b", "r+b", "rb" };
-            *ret = open_file(host, modes[arg16(args, 6) & 3]);
+            *ret = open_file(host, modes[arg16(args, 6) & 3], false);
         }
         if (*ret >= 0) {
             note_file(fn == 0x3C ? "created" : "opened", host);
@@ -831,8 +875,7 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
         }
         hd_file_t *hf = file_from_handle(h);
         if (hf) {
-            fclose(hf->f);
-            hf->f = NULL;
+            close_file(hf);
             *ret = E_OK;
         } else {
             *ret = EIHNDL;
@@ -989,17 +1032,27 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
             *ret = EIHNDL;
             return DONE;
         }
-        if (arg16(args, 8) == 0) {
+        uint32_t ptr = arg32(args, 2);
+        if (!st_ram_range(ptr, 4)) {
+            *ret = EIMBA;
+        } else if (arg16(args, 8) == 0) {
+            /* What it will have as it closes */
+            uint16_t t = hf->time, d = hf->date;
             struct stat sb;
-            uint16_t t = 0, d = 0;
-            if (fstat(fileno(hf->f), &sb) == 0) {
+            if (!hf->dated && hf->written) {
+                dos_datetime(ikbd_clock_now(), &t, &d);
+            } else if (!hf->dated && fstat(fileno(hf->f), &sb) == 0) {
                 dos_datetime(sb.st_mtime, &t, &d);
             }
-            uint32_t ptr = arg32(args, 2);
             st_poke16(ptr, t);
             st_poke16(ptr + 2, d);
+            *ret = E_OK;
+        } else {
+            hf->time = st_peek16(ptr);
+            hf->date = st_peek16(ptr + 2);
+            hf->dated = true;
+            *ret = E_OK;
         }
-        *ret = E_OK;
         return DONE;
     }
 
@@ -1211,8 +1264,7 @@ void gemdos_reset(void)
     clock_sample = 0;
     for (int i = 0; i < MAX_FILES; i++) {
         if (hd.files[i].f) {
-            fclose(hd.files[i].f);
-            hd.files[i].f = NULL;
+            close_file(&hd.files[i]);
         }
     }
     for (int i = 0; i < MAX_SEARCHES; i++) {
