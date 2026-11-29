@@ -396,9 +396,13 @@ void st_run_frame(void)
 
         run_cycles(st.cpu_line_cycles);
 
-        /* Display enable falls at the end of each visible line: Timer B event */
+        /* Display enable falls at the end of each visible line: Timer B
+         * event. The line's colours are the palette as its CPU time ends
+         * (after a Timer B handler from the line before has run)
+         */
         int visible = st.line - st.first_visible_line;
         if (visible >= 0 && visible < st.visible_lines) {
+            video_line_end(visible);
             mfp_timer_event(MFP_TIMER_B);
         }
         mfp_advance(st.line_cycles);

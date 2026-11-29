@@ -257,9 +257,52 @@ static void write_ppm(const char *path)
            mode.planes, mode.hz, path);
 }
 
+/* ST_KEYCHECK: after each frame every line rendered and compared with the
+ * last time; a line whose picture changed while its key (st_line_key(),
+ * the presenter's) didn't is a key that missed a change
+ */
+static struct {
+    int w, h;
+    uint32_t keys[400];
+    uint16_t lines[400][640];
+    unsigned long checked, changed, missed;
+} s_keys;
+
+static void key_check(int frame)
+{
+    st_screen_mode_t mode;
+    st_get_screen_mode(&mode);
+    if (mode.width != s_keys.w || mode.height != s_keys.h) {
+        s_keys.w = mode.width;
+        s_keys.h = mode.height;
+        for (int y = 0; y < mode.height; y++) {
+            s_keys.keys[y] = st_line_key(y);
+            st_render_line_rgb565(y, s_keys.lines[y]);
+        }
+        return;
+    }
+    uint16_t line[640];
+    for (int y = 0; y < mode.height; y++) {
+        uint32_t key = st_line_key(y);
+        st_render_line_rgb565(y, line);
+        bool differs = memcmp(line, s_keys.lines[y], mode.width * sizeof(uint16_t)) != 0;
+        s_keys.checked++;
+        s_keys.changed += differs;
+        if (differs && key == s_keys.keys[y]) {
+            if (s_keys.missed++ < 10) {
+                printf("keycheck: frame %d, line %d changed, its key $%08lx didn't\n", frame, y,
+                       (unsigned long)key);
+            }
+        }
+        s_keys.keys[y] = key;
+        memcpy(s_keys.lines[y], line, mode.width * sizeof(uint16_t));
+    }
+}
+
 /* ST_SCRIPT=<file>: one command per line, run before the given frame:
  *   <frame> mouse <dx> <dy> <buttons>   buttons bit 0 left, bit 1 right
  *   <frame> key <hex scancode> <0|1>
+ *   <frame> joy <port> <hex bits>        bit 0 up, 1 down, 2 left, 3 right, 7 fire
  *   <frame> shot <file.ppm>
  *   <frame> dump <file>                  RAM as big-endian bytes
  */
@@ -303,6 +346,8 @@ static void run_script(int frame)
             st_ikbd_mouse(atoi(l->arg[0]), atoi(l->arg[1]), b & 1, b & 2);
         } else if (strcmp(l->cmd, "key") == 0) {
             st_ikbd_key(strtoul(l->arg[0], NULL, 16), atoi(l->arg[1]));
+        } else if (strcmp(l->cmd, "joy") == 0) {
+            st_ikbd_joystick(atoi(l->arg[0]), strtoul(l->arg[1], NULL, 16));
         } else if (strcmp(l->cmd, "shot") == 0) {
             write_ppm(l->arg[0]);
         } else if (strcmp(l->cmd, "insert") == 0) {
@@ -461,6 +506,7 @@ int main(int argc, char **argv)
     }
 
     clock_t start = clock();
+    bool keycheck = getenv("ST_KEYCHECK") != NULL;
     for (int i = 1; i <= frames; i++) {
         if (i == key_frame) {
             st_ikbd_key(0x39, true);
@@ -471,6 +517,9 @@ int main(int argc, char **argv)
         vec_frame_now = i;
         st_run_frame();
         drain_audio();
+        if (keycheck) {
+            key_check(i);
+        }
         if ((!quiet && i % 60 == 0) || i == frames) {
             st_status_t s;
             st_get_status(&s);
@@ -479,6 +528,10 @@ int main(int argc, char **argv)
                    (unsigned long)s.hz_200, (unsigned long)s.vbclock,
                    (unsigned long)s.bus_errors);
         }
+    }
+    if (keycheck) {
+        printf("keycheck: %lu lines checked, %lu changed, %lu missed\n", s_keys.checked,
+               s_keys.changed, s_keys.missed);
     }
     if (wav) {
         wav_write_header();

@@ -13,13 +13,18 @@ bool ahdi_partition_space(const diskspace_disk_t *disk, uint64_t base, uint64_t 
 
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #define ST_HOT              IRAM_ATTR
+/* Tables that needn't be in the (MaTouch's tight) internal RAM */
+#define ST_PSRAM_CALLOC(n)  heap_caps_calloc(1, (n), MALLOC_CAP_SPIRAM)
 #define ST_LOGI(...)        ESP_LOGI("st", __VA_ARGS__)
 #define ST_LOGW(...)        ESP_LOGW("st", __VA_ARGS__)
 #else
 #include <stdio.h>
+#include <stdlib.h>
 #define ST_HOT
+#define ST_PSRAM_CALLOC(n)  calloc(1, (n))
 #define ST_LOGI(fmt, ...)   printf("I st: " fmt "\n", ##__VA_ARGS__)
 #define ST_LOGW(fmt, ...)   printf("W st: " fmt "\n", ##__VA_ARGS__)
 #endif
@@ -157,6 +162,30 @@ int mfp_ack(void);
 /* video.c */
 void video_reset(void);
 void video_start_frame(void);
+void video_line_end(int visible);       /* a visible line's colours: as its CPU time ends */
+
+/* Writes into the screen memory the frame shows, counted per 512 bytes for
+ * the presenter's line keys: video_wrote() after every store to RAM
+ */
+#define VIDEO_PIECE_SHIFT   9
+#define VIDEO_PIECES        512         /* 256 KB: 400 lines of the widest stride */
+typedef struct {
+    uint32_t lo, len;                   /* the displayed frame's screen memory */
+    uint32_t total;
+    uint32_t written[VIDEO_PIECES];
+} video_window_t;
+extern video_window_t video_window;
+
+static inline void video_wrote(uint32_t a)
+{
+    uint32_t off = a - video_window.lo;
+    if (off < video_window.len) {
+        __atomic_signal_fence(__ATOMIC_RELEASE);    /* (the store first) */
+        video_window.written[off >> VIDEO_PIECE_SHIFT]++;
+        video_window.total++;
+    }
+}
+void video_wrote_range(uint32_t a, uint32_t len);
 uint8_t video_read(uint32_t address);
 void video_write(uint32_t address, uint8_t value);
 

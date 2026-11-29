@@ -845,6 +845,8 @@ static void console_info(char *buf, size_t len)
 
 /*   k <hex scancode>   tap a key
  *   m <dx> <dy> <btn>  move the mouse, btn bit 0 left, bit 1 right
+ *   j <hex>            joystick in port 1, held until the next j: bit 0 up, 1 down,
+ *                      2 left, 3 right, 7 fire
  *   R <tos> <ram KB>   restart with TOS 0 = 1.62, 1 = 2.06 and that much RAM
  *   C <cpu>            68000 speed: 0 = 8 MHz, 1 = 16 MHz (Tab5)
  */
@@ -864,6 +866,9 @@ static bool console_command(const char *line)
         st_ikbd_mouse(dx, dy, buttons & 1, buttons & 2);
         return true;
     }
+    case 'j':
+        st_ikbd_joystick(1, strtoul(line + 1, NULL, 16));
+        return true;
 #if SETTINGS_CPU_CHOICE
     case 'C':
         cpu_set(atoi(line + 1));
@@ -901,6 +906,7 @@ static const emu_machine_t machine = {
     .screen_mode = screen_mode,
     .screen_signature = st_screen_signature,
     .render_line = st_render_line_rgb565,
+    .line_key = st_line_key,
     .audio_hz = ST_AUDIO_HZ,
     .audio_enable = st_audio_enable,
     .audio_render = st_audio_render,

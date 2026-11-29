@@ -70,6 +70,9 @@ all are built on the shared runtime
 - Low, medium and high resolution on one screen, like a multisync monitor;
   Set Preferences offers all three, and the last one is remembered
 - Blitter, YM2149 and STE DMA sound, MFP 68901, IKBD with the clock set from the internet
+- The STE's hardware scrolling (video base, fine scroll, line offset) and
+  colours changed from line to line (raster effects); the panel follows a
+  scrolling screen at about 21 pictures a second on the Tab5
 
 **Disks**
 - **Hard disk C:** the SD card, at file level: copy programs onto the card

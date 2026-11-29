@@ -163,10 +163,16 @@ void st_render_rgb565(uint16_t *dst, int stride);
 /* Render screen line y (0 .. mode->height - 1), mode->width pixels */
 void st_render_line_rgb565(int y, uint16_t *dst);
 
-/* Hash of the visible screen memory, palette and mode: changes when the
- * picture changes
+/* Changes when the picture does: the screen memory's writes, the lines'
+ * colours, the frame's base, mode, line offset and fine scroll
  */
 uint32_t st_screen_signature(void);
+
+/* A key for screen line y that changes whenever the line's picture does
+ * (esp32emu's line_key): its screen memory's writes, its colours, the
+ * frame's geometry; changed after what it describes
+ */
+uint32_t st_line_key(int y);
 
 /* Read ST memory without side effects (RAM and ROM only, else 0) */
 uint16_t st_peek16(uint32_t address);

@@ -113,10 +113,12 @@ static void slow_write8(uint32_t a, uint8_t v)
             st_bus_error(a, true);
         }
         st.ram[a ^ 1] = v;
+        video_wrote(a);
         return;
     }
     if (a < st.ram_size) {
         st.ram[a ^ 1] = v;
+        video_wrote(a);
         return;
     }
     if (a < RAM_SPACE_END) {
@@ -139,10 +141,12 @@ static void slow_write16(uint32_t a, uint16_t v)
             st_bus_error(a, true);
         }
         wr16(st.ram, a, v);
+        video_wrote(a);
         return;
     }
     if (a < st.ram_size) {
         wr16(st.ram, a, v);
+        video_wrote(a);
         return;
     }
     if (a < RAM_SPACE_END) {
@@ -189,6 +193,7 @@ void ST_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
 {
     if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END) {
         st.ram[a ^ 1] = v;
+        video_wrote(a);
         return;
     }
     slow_write8(a, v);
@@ -198,6 +203,7 @@ void ST_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
 {
     if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END) {
         wr16(st.ram, a, v);
+        video_wrote(a);
         return;
     }
     slow_write16(a, v);
@@ -208,6 +214,8 @@ void ST_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
     if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END - 2) {
         wr16(st.ram, a, v >> 16);
         wr16(st.ram, a + 2, v & 0xFFFF);
+        video_wrote(a);
+        video_wrote(a + 2);
         return;
     }
     slow_write16(a, v >> 16);
@@ -252,6 +260,7 @@ void st_poke8(uint32_t a, uint8_t v)
 {
     if (a < st.ram_size) {
         st.ram[a ^ 1] = v;
+        video_wrote(a);
     }
 }
 
@@ -259,6 +268,7 @@ void st_poke16(uint32_t a, uint16_t v)
 {
     if (a + 1 < st.ram_size) {
         wr16(st.ram, a & ~1u, v);
+        video_wrote(a & ~1u);
     }
 }
 
@@ -273,6 +283,7 @@ void st_ram_write(uint32_t a, const uint8_t *src, uint32_t len)
     for (uint32_t i = 0; i < len; i++) {
         st.ram[(a + i) ^ 1] = src[i];
     }
+    video_wrote_range(a, len);
 }
 
 void st_ram_read(uint32_t a, uint8_t *dst, uint32_t len)

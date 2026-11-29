@@ -86,8 +86,9 @@ simulated touch (use it to drive the setup screen remotely; one tap per
 `send` call), `i` machine state, `x <ms>` hold off core 0's interrupts (tests
 the LCD's recovery: "LCD output was out of step" in the log); the ST's own
 (in `main/main.c`): `k <hex>`
-tap a key, `m dx dy btn` mouse, `R <tos 0|1> <ram KB>` restart with that
-TOS/RAM, `C <0|1>` CPU 8 MHz / 16 MHz (live, Tab5 only). Touches
+tap a key, `m dx dy btn` mouse, `j <hex>` the joystick in port 1 (held until the next
+`j`: 1 up, 2 down, 4 left, 8 right, 80 fire), `R <tos 0|1> <ram KB>`
+restart with that TOS/RAM, `C <0|1>` CPU 8 MHz / 16 MHz (live, Tab5 only). Touches
 are in the board's picture pixels: Start is `t 850 532` on the MaTouch,
 `t 1065 637` on the Tab5; the Tab5's CPU row buttons about `t 440|795 403`
 (worked out from the three-button row's 380|618|855: not measured since
@@ -128,7 +129,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `main/main.c` | The STE as an `emu_machine_t`: memory, TOS, settings, key map, floppies, status, console commands |
 | `main/settings.c`, `tos_rom.c` | NVS settings, TOS partitions |
 | `components/atari_st/` | The STE itself, platform independent (`include/st.h`) |
-| `components/atari_st/host/` | Host build of the STE core for testing on the Mac |
+| `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops |
+| `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
 | `../esp32emu/tools/emu_console.py` | Console client |
@@ -140,8 +142,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 - The runtime in `../esp32emu` (`emu_run()`) owns the tasks: emulation on
   core 1 (`st_run_frame()` per frame, paced by `esp_timer` or the speaker),
   presenter (ST screen scaled to 960x600 at x=32 on the MaTouch, 1152x720
-  at x=64 on the Tab5, nearest pixel, only when `st_screen_signature()`
-  changes), console, stats, supervisor, WiFi,
+  at x=64 on the Tab5, nearest pixel, the lines whose `st_line_key()`
+  changed, looked at after every frame: esp32emu's line keys), console,
+  stats, supervisor, WiFi,
   NimBLE and HTTP on core 0. See its CLAUDE.md.
 - `main/main.c` plugs the ST in: `reserve_memory()` (settings, ST RAM + ROM
   copy + opcode tables, first thing), `storage()` (C: on the SD card),
@@ -184,12 +187,39 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   probes hardware that way), `mfp.c`, `acia.c` (IKBD, clock from `time()`; its input queue is fed by several
   tasks, Bluetooth, USB, the Tab5 Keyboard, the touchpad, the console:
   under a lock),
-  `video.c` (multisync: the monitor follows the mode), `blitter.c`,
+  `video.c` (multisync: the monitor follows the mode; below), `blitter.c`
+  (below),
   `psg.c` + `audio.c` (YM and DMA sound, rendered on another task),
   `fdc.c` (WD1772 + DMA, timed commands, write track for formatting,
   disk-change via the write-protect sensor), `floppy.c` (images),
   `acsi.c` (ACSI hard disk images behind the same DMA chip and GPIP 5),
   `gemdos.c` (C: drive), `tos_patch.c`.
+- **The picture** (`video.c`): the frame's base, mode, line offset and
+  STE fine scroll (`$FF8265`) latched as the frame begins (written in a
+  VBL handler: the next frame, all four alike). With fine scroll the
+  shifter reads one 16-pixel group more a line (8 bytes in low
+  resolution, 4 in medium, 2 in high; programs take those words off the
+  line offset) and each plane's word moves left, the next group's bits
+  coming in (until 2026-11-28 fine scroll was stored and not shown: STE
+  hardware scrolling sheared). Each visible line's colours are the
+  palette as its CPU time ends (`video_line_end()`, after a Timer B
+  handler from the line before), so raster colours show; lines were drawn
+  with the palette of the moment the presenter looked (3D Scroller's text
+  was invisible, Sleepwalker's intro magenta, Revenge of the Mutant
+  Camels' horizon flat). The tables (16 KB) are in PSRAM on the boards.
+  **Line keys** (esp32emu's `line_key`): writes into the displayed frame's
+  screen memory counted per 512 bytes (`video_wrote()` after every RAM
+  store: the CPU's, the blitter's, DMA's and the C: drive's; outside that
+  memory one compare), a line's key their sum with its colours' changes
+  and the frame's geometry changes; the signature the sum of all (it
+  hashed the 32 KB screen every 40 ms). A new way into RAM must call
+  `video_wrote()`; `ST_KEYCHECK` finds a missed one.
+- **Blitter** (`blitter.c`): a blit runs whole when BUSY is set. Without
+  smudge or NFSR (GEM's, and games' clears and sprites) a loop per logic
+  op does the words (the halftone word the line's, HOP a mask): Genocide's
+  blits (67% clears, then OR and AND sprites with a skew) cost core 1 3-5
+  points less on the Tab5 (30% -> 27% at 8 MHz, 41% -> 36% at 16 MHz), the
+  host 20% less time. `host/blit_test.c` runs random blits both ways.
 - **TOS patches** (`tos_patch.c`, on the RAM copy, each checked against the
   expected bytes first): all resolutions in Set Preferences (TOS 1.62 and
   2.06, with an AES routine using native opcodes to report and adjust the
@@ -361,6 +391,10 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   movement. `ST_CPU=<MHz>`: the 68000's speed; `ST_PCLOG=<pc>:<frame>`
   (+ `ST_PCLOG_MEM=a,b`): registers, stack and memory each time pc runs;
   `ST_AES=<frame>`: AES calls through TRAP #2 (not the ROM desktop's).
+  `ST_KEYCHECK`: every line rendered after each frame, a change under an
+  unchanged line key reported. Script `<frame> joy <port> <hex>` (bit 0
+  up, 1 down, 2 left, 3 right, 7 fire). `make -C components/atari_st/host
+  test`: the blitter's fast loops against the generic one.
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
   "Delta Labs 165" disk at downloads.atari-home.de) runs in the host build
   from C: or A:. GEMBench 6.31, TOS 1.62, high res, 1 MB: 107% average at
@@ -375,6 +409,31 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   to 93%, ~2 3/4 min.
   MaTouch 8 MHz 51-101% (~78% average), core 1 ~90%, ~6 1/2 min; 16 MHz
   ~45% on the desktop (why its build is now 8 MHz only).
+- **Scrolling** (`tools/scrollboot.py <cpu|blit|hw> out.st`, 2026-11-28):
+  boot disks that scroll the low resolution screen every VBL: a line up
+  by the 68000's MOVEM (one step every 2 frames at 8 MHz), by the blitter
+  (every frame), and STE hardware scrolling over a 640 x 400 picture
+  (base, fine scroll, line offset: a pixel right and a line down a frame).
+  `scrollboot.py check <kind> shot.ppm` names the step or position a host
+  picture shows: all three exact (hw at every fine scroll value), the
+  68000's bottom line excepted (the picture taken at the frame's end may
+  catch its copy). A board screenshot can't be checked: `s` sends 12 rows
+  at a time and the scroll moves on meanwhile.
+  Titles (TOSEC's STE games and demos; a disk's program put in an AUTO
+  folder with mtools, `LOWREZ.PRG` first when TOS starts in high
+  resolution; an ACSI image that boots makes C: the boot drive and AUTO
+  on A: isn't run): Genocide (blitter, base low byte), Revenge of the
+  Mutant Camels (the 68000, raster colours), 3D Scroller, Sleepwalker,
+  Highly Side, Superscroller, Blitter Mania, Utopos, Zaptastic: none sets
+  the fine scroll in the parts reached; 15 runs of 5000 frames with
+  `ST_KEYCHECK`: no missed line. mtools reads ST disks once their boot
+  sector has a PC jump, 1 reserved sector and a media byte (a copy).
+  **The Tab5** (TOS 1.62, 1 MB, 2026-11-28): the presenter with line keys
+  shows a full screen scroll at ~21 pictures a second instead of ~11 (the
+  PPA turning 1152-pixel strips is the limit, core 0 51% instead of 34%),
+  Revenge of the Mutant Camels at 18-21 instead of 12-13.5, Genocide at
+  its own rate (12.5, 17 at 16 MHz) either way; GEM's pointer on the panel
+  25 ms after a move instead of 51; the emulation at 100% throughout.
 - **On the board:** status via the web API, screenshots via the console,
   the setup screen via `t x y` touches. Things that only the user can see
   (the panel itself, touch feel, audio) need them to check.

@@ -43,7 +43,15 @@ $(BUILD)/diskspace_fat.o: $(DISKSPACE)/fat.c $(DISKSPACE)/include/diskspace.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# The blitter's fast loops against its generic one (blit_test.c)
+$(BUILD)/blit_test: blit_test.c $(ST)/blitter.c $(wildcard $(ST)/*.h $(ST)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< -o $@
+
+test: $(BUILD)/blit_test
+	./$(BUILD)/blit_test 100000
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: run clean
+.PHONY: run test clean

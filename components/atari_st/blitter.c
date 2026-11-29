@@ -28,6 +28,7 @@ extern int m68ki_remaining_cycles;
 
 static uint8_t regs[0x40];
 bool st_debug_blitter;
+bool st_blit_generic;                       /* (host/blit_test.c: no fast loops) */
 
 static uint16_t reg16(int off)
 {
@@ -68,6 +69,7 @@ static inline void bus_write(uint32_t a, uint16_t v)
     a &= 0xFFFFFE;
     if (a < st.ram_size) {
         *(uint16_t *)(st.ram + a) = v;
+        video_wrote(a);
     }
 }
 
@@ -128,6 +130,67 @@ static void blit(void)
                 dst_xinc, dst_yinc, (unsigned long)src, (unsigned long)dst, em1, em2, em3, ctrl);
     }
     mfp_set_gpip(MFP_GPIP_BLITTER, false);
+
+    /* Without smudge or NFSR (most blits: GEM's, games' clears and sprites)
+     * a loop for each logic op: the halftone word is the line's, the HOP a
+     * mask, and no word leans on the bus's last one. The same reads, writes
+     * and accesses as the loop below (host/blit_test.c compares them).
+     */
+    if (!smudge && !nfsr && !st_blit_generic) {
+        uint16_t hmask = (hop & 2) ? 0 : 0xFFFF;    /* HOP 0, 1: no source */
+        bool halftone = hop & 1;
+        #define FAST(EXPR)                                                          \
+            for (; ycount; ycount--) {                                              \
+                uint16_t ht = halftone ? reg16(line * 2) : 0xFFFF;                  \
+                if (use_src && fxsr) {                                              \
+                    SRC_SHIFT();                                                    \
+                    SRC_ENTER(bus_read(src));                                       \
+                    src += src_xinc;                                                \
+                    accesses++;                                                     \
+                }                                                                   \
+                for (uint32_t x = xcount; x; x--) {                                 \
+                    bool last = x == 1;                                             \
+                    if (use_src) {                                                  \
+                        SRC_SHIFT();                                                \
+                        SRC_ENTER(bus_read(src));                                   \
+                        src += last ? src_yinc : src_xinc;                          \
+                        accesses++;                                                 \
+                    }                                                               \
+                    uint16_t mask = x == xcount ? em1 : last ? em3 : em2;           \
+                    uint16_t h = ((uint16_t)(buffer >> skew) | hmask) & ht;         \
+                    uint16_t d = 0;                                                 \
+                    if (use_dst || mask != 0xFFFF) {                                \
+                        d = bus_read(dst);                                          \
+                        accesses++;                                                 \
+                    }                                                               \
+                    uint16_t r = (EXPR);                                            \
+                    (void)h;                        /* (ops 0, 5, 10, 15) */        \
+                    bus_write(dst, (r & mask) | (d & ~mask));                       \
+                    accesses++;                                                     \
+                    dst += last ? dst_yinc : dst_xinc;                              \
+                }                                                                   \
+                line = (line + (dst_yinc < 0 ? -1 : 1)) & 15;                       \
+            }
+        switch (op) {
+        case 0:  FAST(0); break;
+        case 1:  FAST(h & d); break;
+        case 2:  FAST(h & ~d); break;
+        case 3:  FAST(h); break;
+        case 4:  FAST(~h & d); break;
+        case 5:  FAST(d); break;
+        case 6:  FAST(h ^ d); break;
+        case 7:  FAST(h | d); break;
+        case 8:  FAST(~h & ~d); break;
+        case 9:  FAST(~h ^ d); break;
+        case 10: FAST(~d); break;
+        case 11: FAST(h | ~d); break;
+        case 12: FAST(~h); break;
+        case 13: FAST(~h | d); break;
+        case 14: FAST(~h | ~d); break;
+        default: FAST(0xFFFF); break;
+        }
+        #undef FAST
+    }
     for (; ycount; ycount--) {
         bool skip_final = false;    /* NFSR: no read for the last word */
         if (use_src && fxsr) {

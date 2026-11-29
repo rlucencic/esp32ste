@@ -17,20 +17,59 @@ static struct {
     uint32_t frame_base;
     uint8_t frame_mode;
     uint8_t frame_line_offset;
+    uint8_t frame_hscroll;
     int hz;
+
+    uint32_t pal_version;                   /* bumped by a palette write that changes it */
 } vid;
+
+/* Each visible line's colours as it was shown (raster colours change them
+ * between lines), and how often they changed (16 KB: PSRAM on the boards)
+ */
+#define MAX_LINES   400
+static struct lines {
+    uint16_t pal[MAX_LINES][16];
+    uint32_t seen[MAX_LINES];               /* the palette version copied */
+    uint32_t changes[MAX_LINES];
+} *s_lines;
+static uint32_t s_pal_changes;              /* all lines' */
+
+/* The frame's base, mode, line offset, fine scroll and memory: changes */
+static uint32_t s_geometry;
+static uint32_t s_last_geometry[4];
+
+video_window_t video_window;
 
 void video_reset(void)
 {
     memset(&vid, 0, sizeof(vid));
+    if (s_lines == NULL) {
+        s_lines = ST_PSRAM_CALLOC(sizeof(*s_lines));
+    }
+    if (s_lines != NULL) {
+        memset(s_lines->seen, 0xFF, sizeof(s_lines->seen));    /* (copied at the next frame) */
+    }
     vid.shift_mode = st.monitor == ST_MONITOR_MONO ? 2 : 0;
     vid.sync = 0x02;
     video_start_frame();
 }
 
+static void update_window(void);
+
 static int bytes_per_line(uint8_t mode)
 {
     return mode == 2 ? 80 : 160;
+}
+
+/* The bytes from one line's start to the next's. With fine scroll the
+ * shifter reads one 16-pixel group more (a word a plane: 8 bytes in low
+ * resolution, 4 in medium, 2 in high); the line offset (words) skips the rest
+ * of a wider picture, so programs take those words off it.
+ */
+static int line_stride(void)
+{
+    int extra = vid.frame_hscroll ? (vid.frame_mode == 0 ? 8 : vid.frame_mode == 1 ? 4 : 2) : 0;
+    return bytes_per_line(vid.frame_mode) + extra + vid.frame_line_offset * 2;
 }
 
 void video_start_frame(void)
@@ -38,6 +77,8 @@ void video_start_frame(void)
     vid.frame_base = ((uint32_t)vid.base_hi << 16) | (vid.base_mid << 8) | (vid.base_lo & 0xFE);
     vid.frame_mode = vid.shift_mode & 3;
     vid.frame_line_offset = vid.line_offset;
+    vid.frame_hscroll = vid.hscroll;
+    update_window();
 
     if (st.monitor == ST_MONITOR_MONO) {
         /* SM124: 71.2 Hz, 400 lines */
@@ -65,7 +106,7 @@ void video_start_frame(void)
 static uint32_t video_counter(void)
 {
     int visible = st.line - st.first_visible_line;
-    int stride = bytes_per_line(vid.frame_mode) + vid.frame_line_offset * 2;
+    int stride = line_stride();
     if (visible < 0) {
         return vid.frame_base;
     }
@@ -102,10 +143,15 @@ void video_write(uint32_t a, uint8_t v)
 {
     if (a >= 0xFF8240 && a < 0xFF8260) {
         uint16_t *c = &vid.palette[(a - 0xFF8240) >> 1];
+        uint16_t was = *c;
         if (a & 1) {
             *c = (*c & 0xFF00) | v;
         } else {
             *c = (*c & 0x00FF) | ((v & 0x0F) << 8);
+        }
+        vid.pal_version += *c != was;
+        if (s_lines == NULL && *c != was) {
+            s_geometry++;           /* (no lines' colours: every line drawn again) */
         }
         return;
     }
@@ -159,6 +205,55 @@ void st_get_screen_mode(st_screen_mode_t *mode)
     }
 }
 
+/* The screen memory the frame shows (the line keys count writes there) and
+ * whether its geometry changed
+ */
+static void update_window(void)
+{
+    st_screen_mode_t mode;
+    st_get_screen_mode(&mode);
+    uint32_t lo = vid.frame_base, len = 0;
+    if (lo < st.ram_size) {
+        /* (the last line's group read ahead for fine scroll included) */
+        len = mode.height * line_stride() + 8;
+        len = len > st.ram_size - lo ? st.ram_size - lo : len;
+        len = len > (VIDEO_PIECES << VIDEO_PIECE_SHIFT) ? VIDEO_PIECES << VIDEO_PIECE_SHIFT : len;
+    }
+    uint32_t g[4] = { lo, len, vid.frame_mode | vid.frame_hscroll << 8 | vid.frame_line_offset << 16,
+                      (uint32_t)st.visible_lines };
+    if (memcmp(g, s_last_geometry, sizeof(g)) != 0) {
+        memcpy(s_last_geometry, g, sizeof(g));
+        video_window.lo = lo;
+        video_window.len = len;
+        __atomic_signal_fence(__ATOMIC_RELEASE);
+        s_geometry++;
+    }
+}
+
+void video_wrote_range(uint32_t a, uint32_t len)
+{
+    for (uint32_t i = 0; i < len; i += 1 << VIDEO_PIECE_SHIFT) {
+        video_wrote(a + i);
+    }
+    if (len) {
+        video_wrote(a + len - 1);
+    }
+}
+
+void video_line_end(int y)
+{
+    if (s_lines == NULL || y >= MAX_LINES || s_lines->seen[y] == vid.pal_version) {
+        return;
+    }
+    s_lines->seen[y] = vid.pal_version;
+    if (memcmp(s_lines->pal[y], vid.palette, sizeof(vid.palette)) != 0) {
+        memcpy(s_lines->pal[y], vid.palette, sizeof(vid.palette));
+        __atomic_signal_fence(__ATOMIC_RELEASE);
+        s_lines->changes[y]++;
+        s_pal_changes++;
+    }
+}
+
 void st_get_video_status(st_video_status_t *status)
 {
     status->mode = vid.frame_mode;
@@ -183,17 +278,17 @@ static inline uint16_t screen_word(uint32_t a)
     return a < st.ram_size ? *(const uint16_t *)(st.ram + a) : 0;
 }
 
-/* Palette as RGB565 for the current mode */
-static void current_colors(uint16_t colors[16], int planes)
+/* A line's palette as RGB565 for the current mode */
+static void line_colors(uint16_t colors[16], int planes, const uint16_t *palette)
 {
     if (planes == 1) {
         /* Mono: palette 0 bit 0 selects normal (white paper) or inverted */
-        bool white_paper = vid.palette[0] & 1;
+        bool white_paper = palette[0] & 1;
         colors[0] = white_paper ? 0xFFFF : 0x0000;
         colors[1] = white_paper ? 0x0000 : 0xFFFF;
     } else {
         for (int i = 0; i < 16; i++) {
-            colors[i] = ste_to_rgb565(vid.palette[i]);
+            colors[i] = ste_to_rgb565(palette[i]);
         }
     }
 }
@@ -206,18 +301,30 @@ static const uint16_t spread[16] = {
     0x0011, 0x1011, 0x0111, 0x1111,
 };
 
+/* A plane's word for the 16 pixels from group's: with fine scroll the
+ * word moved left by hs pixels, the next group's word filling in
+ */
+static inline uint16_t plane_word(uint32_t group, int plane, int group_bytes, int hs)
+{
+    uint16_t w = screen_word(group + plane * 2);
+    if (hs) {
+        w = (uint16_t)(w << hs) | (screen_word(group + group_bytes + plane * 2) >> (16 - hs));
+    }
+    return w;
+}
+
 static void render_line(int y, uint16_t *out, const uint16_t colors[16], const st_screen_mode_t *mode)
 {
-    int line_stride = bytes_per_line(vid.frame_mode) + vid.frame_line_offset * 2;
     int planes = mode->planes;
-    uint32_t addr = vid.frame_base + y * line_stride;
+    int hs = vid.frame_hscroll;
+    uint32_t addr = vid.frame_base + y * line_stride();
 
     if (planes == 4) {
         for (int x = 0; x < mode->width; x += 16) {
             uint32_t group = addr + (x / 16) * 8;
             uint16_t p[4];
             for (int i = 0; i < 4; i++) {
-                p[i] = screen_word(group + i * 2);
+                p[i] = plane_word(group, i, 8, hs);
             }
             for (int shift = 12; shift >= 0; shift -= 4) {
                 unsigned indexes = spread[(p[0] >> shift) & 15] |
@@ -236,8 +343,8 @@ static void render_line(int y, uint16_t *out, const uint16_t colors[16], const s
     if (planes == 2) {
         for (int x = 0; x < mode->width; x += 16) {
             uint32_t group = addr + (x / 16) * 4;
-            uint16_t p0 = screen_word(group);
-            uint16_t p1 = screen_word(group + 2);
+            uint16_t p0 = plane_word(group, 0, 4, hs);
+            uint16_t p1 = plane_word(group, 1, 4, hs);
             for (int shift = 12; shift >= 0; shift -= 4) {
                 unsigned indexes = spread[(p0 >> shift) & 15] |
                                    (spread[(p1 >> shift) & 15] << 1);
@@ -251,11 +358,17 @@ static void render_line(int y, uint16_t *out, const uint16_t colors[16], const s
     }
 
     for (int x = 0; x < mode->width; x += 16) {
-        uint16_t word = screen_word(addr + (x / 16) * 2);
+        uint16_t word = plane_word(addr + (x / 16) * 2, 0, 2, hs);
         for (int bit = 15; bit >= 0; bit--) {
             *out++ = colors[(word >> bit) & 1];
         }
     }
+}
+
+/* Line y's colours: as it was shown (the palette now without the tables) */
+static const uint16_t *line_palette(int y)
+{
+    return s_lines != NULL ? s_lines->pal[y < MAX_LINES ? y : MAX_LINES - 1] : vid.palette;
 }
 
 void st_render_line_rgb565(int y, uint16_t *dst)
@@ -263,7 +376,7 @@ void st_render_line_rgb565(int y, uint16_t *dst)
     st_screen_mode_t mode;
     uint16_t colors[16];
     st_get_screen_mode(&mode);
-    current_colors(colors, mode.planes);
+    line_colors(colors, mode.planes, line_palette(y));
     render_line(y, dst, colors, &mode);
 }
 
@@ -272,29 +385,33 @@ void st_render_rgb565(uint16_t *dst, int stride)
     st_screen_mode_t mode;
     uint16_t colors[16];
     st_get_screen_mode(&mode);
-    current_colors(colors, mode.planes);
     for (int y = 0; y < mode.height; y++, dst += stride) {
+        line_colors(colors, mode.planes, line_palette(y));
         render_line(y, dst, colors, &mode);
     }
 }
 
+/* Every term only grows: a change anywhere gives another value */
 uint32_t st_screen_signature(void)
+{
+    return s_geometry + s_pal_changes + video_window.total;
+}
+
+uint32_t st_line_key(int y)
 {
     st_screen_mode_t mode;
     st_get_screen_mode(&mode);
-    int line_stride = bytes_per_line(vid.frame_mode) + vid.frame_line_offset * 2;
-    uint32_t end = vid.frame_base + mode.height * line_stride;
-    if (end > st.ram_size) {
-        end = st.ram_size;
+    uint32_t key = s_geometry;
+    if (y < 0 || y >= mode.height || y >= MAX_LINES) {
+        return key;
     }
-
-    /* FNV-1a over the screen memory, palette and mode */
-    uint32_t h = 2166136261u ^ vid.frame_base ^ (vid.frame_mode << 24);
-    for (int i = 0; i < 16; i++) {
-        h = (h ^ vid.palette[i]) * 16777619u;
+    key += s_lines != NULL ? s_lines->changes[y] : 0;
+    int extra = vid.frame_hscroll ? mode.planes * 2 : 0;
+    uint32_t start = y * line_stride(), end = start + bytes_per_line(vid.frame_mode) + extra;
+    uint32_t len = video_window.len;
+    end = end > len ? len : end;
+    for (uint32_t p = start >> VIDEO_PIECE_SHIFT; start < end && p <= (end - 1) >> VIDEO_PIECE_SHIFT; p++) {
+        key += video_window.written[p];
     }
-    for (uint32_t a = vid.frame_base; a < end; a += 4) {
-        h = (h ^ *(const uint32_t *)(st.ram + a)) * 16777619u;
-    }
-    return h;
+    return key;
 }
