@@ -41,6 +41,9 @@ static inline bool in_cart(uint32_t a)
 
 static uint8_t slow_read8(uint32_t a)
 {
+    if (st.counting) {
+        blitter_cpu_access(a, false);
+    }
     if (a < LOW_MEM_END) {
         if (!st_supervisor()) {
             st_bus_error(a, false);
@@ -75,6 +78,9 @@ static uint8_t slow_read8(uint32_t a)
 
 static uint16_t slow_read16(uint32_t a)
 {
+    if (st.counting) {
+        blitter_cpu_access(a, true);
+    }
     if (a < LOW_MEM_END) {
         if (!st_supervisor()) {
             st_bus_error(a, false);
@@ -110,6 +116,9 @@ static uint16_t slow_read16(uint32_t a)
 
 static void slow_write8(uint32_t a, uint8_t v)
 {
+    if (st.counting) {
+        blitter_cpu_access(a, false);
+    }
     if (a < LOW_MEM_END) {
         if (a < 8 || !st_supervisor()) {
             st_bus_error(a, true);
@@ -139,6 +148,9 @@ static void slow_write8(uint32_t a, uint8_t v)
 
 static void slow_write16(uint32_t a, uint16_t v)
 {
+    if (st.counting) {
+        blitter_cpu_access(a, false);
+    }
     if (a < LOW_MEM_END) {
         if (a < 8 || !st_supervisor()) {
             st_bus_error(a, true);
@@ -166,11 +178,23 @@ static void slow_write16(uint32_t a, uint16_t v)
     st_bus_error(a, true);
 }
 
+/* The 68000's bus accesses counted (a shared blit: the blitter takes the
+ * bus back after 64 of them, blitter.c): the fast paths below take none, so
+ * each comes through the slow ones above. Off, the fast paths take all RAM
+ * above the protected low memory
+ */
+void st_count_accesses(bool on)
+{
+    st.counting = on;
+    st.fast_span = on ? 0 : st.ram_size - LOW_MEM_END;
+    st.fast_span32 = on ? 0 : st.ram_size - LOW_MEM_END - 2;
+}
+
 /* ---- Musashi callbacks: fast path for plain RAM ---- */
 
 unsigned int ST_HOT m68k_read_memory_8(unsigned int a)
 {
-    if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END) {
+    if (a - LOW_MEM_END < st.fast_span) {
         return st.ram[a ^ 1];
     }
     return slow_read8(a);
@@ -178,7 +202,7 @@ unsigned int ST_HOT m68k_read_memory_8(unsigned int a)
 
 unsigned int ST_HOT m68k_read_memory_16(unsigned int a)
 {
-    if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END) {
+    if (a - LOW_MEM_END < st.fast_span) {
         return rd16(st.ram, a);
     }
     return slow_read16(a);
@@ -186,7 +210,7 @@ unsigned int ST_HOT m68k_read_memory_16(unsigned int a)
 
 unsigned int ST_HOT m68k_read_memory_32(unsigned int a)
 {
-    if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END - 2) {
+    if (a - LOW_MEM_END < st.fast_span32) {
         return ((uint32_t)rd16(st.ram, a) << 16) | rd16(st.ram, a + 2);
     }
     uint32_t hi = slow_read16(a);
@@ -195,7 +219,7 @@ unsigned int ST_HOT m68k_read_memory_32(unsigned int a)
 
 void ST_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
 {
-    if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END) {
+    if (a - LOW_MEM_END < st.fast_span) {
         st.ram[a ^ 1] = v;
         video_wrote(a);
         return;
@@ -205,7 +229,7 @@ void ST_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
 
 void ST_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
 {
-    if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END) {
+    if (a - LOW_MEM_END < st.fast_span) {
         wr16(st.ram, a, v);
         video_wrote(a);
         return;
@@ -215,7 +239,7 @@ void ST_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
 
 void ST_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
 {
-    if (a - LOW_MEM_END < st.ram_size - LOW_MEM_END - 2) {
+    if (a - LOW_MEM_END < st.fast_span32) {
         wr16(st.ram, a, v >> 16);
         wr16(st.ram, a + 2, v & 0xFFFF);
         video_wrote(a);

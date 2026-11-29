@@ -23,11 +23,11 @@
   <img src="docs/images/setup.png" width="49%" alt="Setup screen: TOS and memory choice, WiFi, Bluetooth and floppy buttons">
   <img src="docs/images/gembench.png" width="49%" alt="GEMBench 6.31 at 8 MHz: 99% of a real STE">
   <br>
-  <img src="docs/images/gembench-16mhz.png" width="49%" alt="GEMBench 6.31 with the 68000 at 16 MHz: 190% of a real STE">
+  <img src="docs/images/gembench-16mhz.png" width="49%" alt="GEMBench 6.31 with the 68000 at 16 MHz: 189% of a real STE">
   <br>
   <sub>GEMBench 6.31 against its reference STE (TOS 2.06, medium resolution, blitter on,
-  1 MB): 99% at 8 MHz, the 68000 timed as on a real ST, and 190% at 16 MHz (the Tab5 runs
-  both in real time).</sub>
+  1 MB): 99% at 8 MHz, the 68000 and the blitter timed as on a real ST, and 189% at 16 MHz
+  (the Tab5 runs both in real time).</sub>
 </p>
 
 esp32ste turns the Makerfabs MaTouch ESP32-S3 Parallel TFT with Touch 7", or an

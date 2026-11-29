@@ -61,6 +61,9 @@ typedef struct {
      */
     uint8_t *ram;
     uint32_t ram_size;
+    uint32_t fast_span;             /* the RAM the fast paths take, past low memory (mem.c) */
+    uint32_t fast_span32;           /* (the same for a long: 2 less) */
+    bool counting;                  /* the 68000's accesses counted: a shared blit (blitter.c) */
     uint8_t *rom;
     uint32_t rom_base;
     uint32_t rom_size;
@@ -152,6 +155,7 @@ void st_io_write8(uint32_t address, uint8_t value);
 void st_io_write16(uint32_t address, uint16_t value);
 void st_io_reset(void);
 void st_io_wait(uint32_t address);  /* the wait states of an access there */
+void st_count_accesses(bool on);    /* mem.c: every 68000 access through blitter_cpu_access() */
 
 /* mfp.c */
 void mfp_reset(void);
@@ -243,6 +247,8 @@ void blitter_reset(void);
 uint8_t blitter_read(uint32_t address);
 void blitter_write(uint32_t address, uint8_t value);
 void blitter_write16(uint32_t address, uint16_t value);
+void blitter_cpu_access(uint32_t address, bool word_read);  /* a 68000 access in its turn */
+void blitter_line_end(void);
 
 /* acia.c */
 void acia_reset(void);

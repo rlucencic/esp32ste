@@ -133,6 +133,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
 | `tools/fdcprobe.py` | A floppy whose AUTO program times the WD1772 directly (spin-up, index, steps, sectors, read address/track, not found, writes) and its results beside a reference's (see Testing, "Floppy timing") |
 | `tools/cpuprobe.py` | A floppy whose AUTO program times instructions, I/O accesses and interrupts on the 200 Hz clock, and its results in cycles beside a reference's (see Testing, "The 68000's timing") |
+| `tools/blitprobe.py` | A floppy whose AUTO program times blits in HOG and the shared mode on the 200 Hz clock, and the cycles a line beside a reference's (see Testing, "The blitter's timing") |
 | `tools/clockprobe.py` | A floppy whose AUTO program checks the clock through GEMDOS, XBIOS and both disks' file dates, and its results' check (see Clock) |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
@@ -240,7 +241,18 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   and the frame's geometry changes; the signature the sum of all (it
   hashed the 32 KB screen every 40 ms). A new way into RAM must call
   `video_wrote()`; `ST_KEYCHECK` finds a missed one.
-- **Blitter** (`blitter.c`): a blit runs whole when BUSY is set. Without
+- **Blitter** (`blitter.c`): a blit's data is done whole when BUSY is
+  set, its time charged to the 68000, 4 cycles a bus access. HOG mode: all
+  at once. The shared mode (TOS's VDI: 158000 of a GEMBench run's 250000
+  blits; the games seen use HOG) takes turns on the bus, 64 accesses each
+  (2026-11-29, as Hatari has it, `tools/blitprobe.py`): BUSY stays set
+  while its time runs; after each of the blitter's turns the 68000's,
+  until 64 of its accesses (mem.c's fast paths off meanwhile, so the slow
+  ones count each, `st_count_accesses()`; a jump's prefetch refill one
+  more, Musashi reading only the opcode) or its write of BUSY (TOS waits
+  with `tas (a5) / nop / bmi`: the bus straight back); a 68000 that makes
+  no access for two line ends gives the bus back too (STOP). A Y count
+  written while the time runs is a new blit. Without
   smudge or NFSR (GEM's, and games' clears and sprites) a loop per logic
   op does the words (the halftone word the line's, HOP a mask): Genocide's
   blits (67% clears, then OR and AND sprites with a skew) cost core 1 3-5
@@ -465,21 +477,30 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   `SDL_VIDEODRIVER=dummy`) a debugger breakpoint saves the results: from
   `b VBL = 20 :once :file a.ini`, a.ini sets `b ($780fc).l = $600df00d
   :file b.ini`, b.ini `savebin out.bin 0x78000 256` and `quit` (memory
-  addresses aren't valid as the debugger starts; Hatari's first run after
-  a new floppy sometimes ends without them: run it again). The host and
+  addresses aren't valid as the debugger starts; give Hatari stdin from
+  `/dev/null`: under `timeout` it runs in a background process group, and
+  its debugger reading the terminal stops it, no results). The host and
   the Tab5 at 8 MHz agree with Hatari to within 1% on every line (the
   Tab5 at 98-102% of real time, 2026-11-29; the MaTouch built, not run);
   at 16 MHz the CPU's own cycles are the same and the I/O and interrupt
   waits, bus time, twice as many.
+- **The blitter's timing** (`tools/blitprobe.py make out.st`, `show
+  <image> [ref.bin]`, the CPU probe's way, 2026-11-29): five blits (a copy,
+  an XOR with the destination, a fill, a copy with FXSR and a skew, one
+  word a line through a mask) in HOG mode, in the shared mode with TOS's
+  TAS wait and with BTST polls (plain, with 4 NOPs, with a MULU: the
+  68000's turn is 64 of its accesses, not a time), each at 40 and 80
+  lines: the cycles a line, and the rest. Against Hatari: HOG the same,
+  the TAS wait within 3% (the copy exactly), the polls within 1-5%.
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
   "Delta Labs 165" disk at downloads.atari-home.de; the card's
   `st/GEMBENCH.ST`) runs in the host build from C: or A:. Like for like
   with its reference (TOS 2.06, medium, blitter on, 1 MB; `ST_ANYRES=1
   ST_REZ=1`, TOS 2.06's 80 s spin-up wait first): 99% average at 8 MHz
-  (CPU 99%, display 100%: integer division, RAM and ROM 99%, text and
-  graphics 97-100%, Blitting 107% and VDI Scroll 106%: TODO 5), 190% at
-  16 MHz (CPU 200%). Before the timing work: 99% (CPU 95%: division 87%;
-  display 104%), 188%. Script for the host (frames at 50 Hz): 4500
+  (CPU 99%, display 99%: every test 97-100%; Blitting 107% and VDI Scroll
+  106% until the blitter's shared mode took turns, 100% and 99% since),
+  189% at 16 MHz (CPU 200%; the blitter's turns are bus time). Before the
+  timing work: 99% (CPU 95%: division 87%; display 104%), 188%. Script for the host (frames at 50 Hz): 4500
   `mouse -285 -78 0` and a double click (A:), 4600 `mouse 160 -23 0`,
   4640 `mouse 8 110 0` and a click (Options -> Blitter), 4700 `mouse 62
   -17 0` and a double click (GB608B31.PRG), 5100 `mouse -97 -93 0`, 5145
@@ -502,7 +523,9 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   (base, fine scroll, line offset: a pixel right and a line down a frame).
   `scrollboot.py check <kind> shot.ppm` names the step or position a host
   picture shows: all three exact (hw at every fine scroll value), the
-  68000's bottom line excepted (the picture taken at the frame's end may
+  68000's picture every other frame excepted since its timing (2026-11-29:
+  its copy now runs on into the second frame) and its bottom line before
+  (the picture taken at the frame's end may
   catch its copy). A board screenshot can't be checked: `s` sends 12 rows
   at a time and the scroll moves on meanwhile.
   Titles (TOSEC's STE games and demos; a disk's program put in an AUTO
@@ -694,8 +717,8 @@ by hand and Fdatime's dates kept on both drives.
 - README images: `setup.png` (the MaTouch's setup screen: two rows, no CPU
   choice there; checked identical to a capture on 2026-10-17; the old
   `setup-cpu.png` with a MaTouch CPU row is gone), `gembench.png` (8 MHz,
-  host, TOS 2.06 medium: 99%), `gembench-16mhz.png` (16 MHz, host: 190%;
-  both 2026-11-29),
+  host, TOS 2.06 medium: 99%), `gembench-16mhz.png` (16 MHz, host: 189%;
+  both 2026-11-29, with the blitter's turns),
   `tab5-setup.png`, `tab5-desktop.png` (the Tab5's whole 1280x720 picture).
 - The floppy is Auto by default: a program's own loader at a real
   drive's speed (Highly Side's load ~66 s, as on Hatari, not 15), TOS's

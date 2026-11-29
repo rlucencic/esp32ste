@@ -1,8 +1,14 @@
 /*
  * STE blitter ($FF8A00-$FF8A3D).
  *
- * A blit runs to completion as soon as BUSY is set; the CPU is charged
- * 4 cycles per bus access the blitter makes (as in HOG mode).
+ * A blit's data is done as soon as BUSY is set; its time is charged to the
+ * CPU, 4 cycles a bus access the blitter makes. In HOG mode all at once. In
+ * the shared mode the blitter and the 68000 take turns on the bus, 64
+ * accesses each (Hatari's, measured with tools/blitprobe.py: the 68000's
+ * turn ends after 64 of its own accesses, however long it takes for them):
+ * BUSY stays set while the time runs, the 68000's turns in between; its
+ * write of BUSY (TOS's VDI waits with TAS: NOP: BMI) hands the bus straight
+ * back to the blitter.
  *
  *   $00-$1F  halftone RAM, 16 words      $2E  destination X increment
  *   $20      source X increment          $30  destination Y increment
@@ -14,19 +20,23 @@
  *   $3D      FXSR, NFSR, skew
  */
 #include <string.h>
+#include "m68k.h"
 #include "st_internal.h"
 
 #define CTRL_BUSY       0x80
+#define CTRL_HOG        0x40
 #define CTRL_SMUDGE     0x20
 #define SKEW_FXSR       0x80
 #define SKEW_NFSR       0x40
 
 #define ACCESS_CYCLES   4
-
-/* Musashi's cycle counter: blitter bus time is taken from the CPU */
-extern int m68ki_remaining_cycles;
+#define TURN_ACCESSES   64          /* shared mode: a turn on the bus, each */
 
 static uint8_t regs[0x40];
+static uint32_t s_left;             /* shared mode: the blit's accesses still to come */
+static int s_cpu_left;              /* the 68000's accesses left in its turn */
+static int s_idle;                  /* line ends since the 68000's last access */
+static uint32_t s_fetch;            /* the 68000's last instruction word read */
 bool st_debug_blitter;
 bool st_blit_generic;                       /* (host/blit_test.c: no fast loops) */
 
@@ -92,6 +102,67 @@ static inline uint16_t logic_op(int op, uint16_t s, uint16_t d)
     case 13: return ~s | d;
     case 14: return ~s | ~d;
     default: return 0xFFFF;
+    }
+}
+
+/* The blitter's time is done: BUSY off, the done line (MFP GPIP 3) up */
+static void finish(void)
+{
+    s_left = 0;
+    st_count_accesses(false);
+    regs[0x3C] &= ~CTRL_BUSY;
+    mfp_set_gpip(MFP_GPIP_BLITTER, true);
+}
+
+/* The blitter's turn on the bus: 64 accesses, all that are left in HOG
+ * mode; the 68000's turn after it. (In bus time: a faster CPU waits longer)
+ */
+static void turn(bool hog)
+{
+    uint32_t n = hog || s_left < TURN_ACCESSES ? s_left : TURN_ACCESSES;
+    for (uint32_t c = n; c; ) {         /* (a huge blit's cycles past an int) */
+        uint32_t part = c < 0x100000 ? c : 0x100000;
+        st_cpu_wait((int)(part * ACCESS_CYCLES));
+        c -= part;
+    }
+    s_left -= n;
+    if (s_left == 0) {
+        finish();
+        return;
+    }
+    s_cpu_left = TURN_ACCESSES;
+    s_idle = 0;
+    st_count_accesses(true);
+}
+
+/* Each of the 68000's bus accesses while it has its turn (mem.c). Musashi
+ * reads an instruction's words once each, as the 68000's prefetch does in
+ * a row; after a jump the 68000 refills both words (a taken branch: 2 reads,
+ * Musashi 1), so a word fetched not after the last one (Musashi has the PC
+ * past it already) counts one more
+ */
+void blitter_cpu_access(uint32_t a, bool word_read)
+{
+    s_idle = 0;
+    if (word_read && a == ((m68k_get_reg(NULL, M68K_REG_PC) - 2) & 0xFFFFFF)) {
+        if (a != s_fetch + 2) {
+            s_cpu_left--;
+        }
+        s_fetch = a;
+    }
+    if (--s_cpu_left <= 0) {
+        turn(false);
+    }
+}
+
+/* At each line's end: a 68000 that took the bus not once in a whole line
+ * (two line ends since its last access: STOP) gives it back, as it
+ * wouldn't otherwise
+ */
+void blitter_line_end(void)
+{
+    if (s_left && ++s_idle >= 2) {
+        turn(false);
     }
 }
 
@@ -255,19 +326,20 @@ static void blit(void)
     }
     #undef SRC_SHIFT
     #undef SRC_ENTER
-    mfp_set_gpip(MFP_GPIP_BLITTER, true);
 
     set_reg_addr(0x24, src & 0xFFFFFE);
     set_reg_addr(0x32, dst & 0xFFFFFE);
     set_reg16(0x38, 0);
-    regs[0x3C] = (ctrl & ~(CTRL_BUSY | 15)) | line;
-    /* (in bus time: a faster CPU waits longer for it) */
-    m68ki_remaining_cycles -= (int)((int64_t)accesses * ACCESS_CYCLES * st.cpu_speed / ST_CPU_SPEED_8MHZ);
+    regs[0x3C] = (ctrl & ~15) | line;   /* (BUSY until its time has passed) */
+    s_left = accesses;
+    turn(ctrl & CTRL_HOG);
 }
 
 void blitter_reset(void)
 {
     memset(regs, 0, sizeof(regs));
+    s_left = 0;
+    st_count_accesses(false);
 }
 
 uint8_t blitter_read(uint32_t a)
@@ -277,6 +349,23 @@ uint8_t blitter_read(uint32_t a)
 
 static void check_start(int off)
 {
+    if (off == 0x3C && s_left) {
+        /* A shared blit's time still running: BUSY written (TAS) takes the
+         * bus back at once, all of it with HOG; BUSY cleared stops it. A Y
+         * count written meanwhile is a new blit on the registers as they
+         * are now (the blitter would go on with them): the old one's time
+         * left out
+         */
+        if ((regs[0x3C] & CTRL_BUSY) && reg16(0x38)) {
+            s_left = 0;
+            blit();
+        } else if (regs[0x3C] & CTRL_BUSY) {
+            turn(regs[0x3C] & CTRL_HOG);
+        } else {
+            finish();
+        }
+        return;
+    }
     if (off == 0x3C && (regs[0x3C] & CTRL_BUSY)) {
         /* Setting BUSY with lines left starts (or restarts) the blit */
         if (reg16(0x38)) {

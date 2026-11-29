@@ -22,6 +22,23 @@ void mfp_set_gpip(int line, bool level)
     s_gpip = level;
 }
 
+/* The time charged, in bus time as st.c's (its speed's ratio) */
+void st_cpu_wait(int bus)
+{
+    m68ki_remaining_cycles -= (int)((int64_t)bus * st.cpu_speed / ST_CPU_SPEED_8MHZ);
+}
+
+/* (a shared blit's turns: the 68000 isn't run here) */
+void st_count_accesses(bool on)
+{
+    (void)on;
+}
+
+unsigned int m68k_get_reg(void *context, m68k_register_t reg)
+{
+    return 0;
+}
+
 /* Past RAM: something that depends on the address */
 uint16_t st_peek16(uint32_t a)
 {

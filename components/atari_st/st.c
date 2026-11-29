@@ -171,7 +171,11 @@ void st_cpu_wait(int bus)
     if (st.cpu_line_cycles != st.line_cycles && st.cpu_line_cycles != 0) {
         bus = bus * st.cpu_line_cycles / st.line_cycles;
     }
-    m68ki_remaining_cycles -= bus;
+    if (st.cpu_running) {
+        m68ki_remaining_cycles -= bus;
+    } else {
+        st.cycle_in_line += bus;        /* (between slices: the next one shorter) */
+    }
 }
 
 /* A 6800-style access (VPA: the ACIAs, HBL's and VBL's acknowledge) waits
@@ -297,6 +301,7 @@ bool st_init(const st_config_t *config)
     memset(&st, 0, sizeof(st));
     st.ram = config->ram;
     st.ram_size = config->ram_size;
+    st_count_accesses(false);
     st.rom = config->rom;
     st.rom_base = base;
     st.rom_size = config->tos_size;
@@ -467,6 +472,7 @@ void st_run_frame(void)
             mfp_timer_event(MFP_TIMER_B);
         }
         st.e_phase = (st.e_phase + st.line_cycles) % 10;
+        blitter_line_end();
         mfp_advance(st.line_cycles);
         acia_advance(st.line_cycles);
         fdc_advance(st.line_cycles);
