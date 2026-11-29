@@ -97,6 +97,17 @@ void st_run_frame(void);
 void st_set_cpu_speed(unsigned speed);
 unsigned st_cpu_speed(void);
 
+/* The floppy's timing (fdc.c). Fast: every sector 2 ms wherever it is, no
+ * spin-up (TOS's loads 5-10 times faster than a real drive). Real: the disk
+ * turns (300 rpm, the ST's track layout), the WD1772 spins the motor up (6
+ * index pulses), settles the head (15 ms), waits for a sector's ID to come
+ * round and gives up after 5 index pulses, as Hatari measures it. Auto: real
+ * for commands from RAM (a program's own loader), fast for TOS's (ROM): the
+ * default. Steps take their programmed rate in all three. Any time.
+ */
+typedef enum { ST_FLOPPY_FAST, ST_FLOPPY_REAL, ST_FLOPPY_AUTO } st_floppy_timing_t;
+void st_set_floppy_timing(st_floppy_timing_t timing);
+
 void st_get_status(st_status_t *status);
 
 /* ---- The chips' state, for a status page ----

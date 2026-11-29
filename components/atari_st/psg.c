@@ -25,7 +25,7 @@ static const uint8_t reg_mask[16] = {
 
 static struct {
     uint8_t reg[16];
-    uint8_t select;
+    uint8_t select;     /* 16 and up: the chip not addressed (its high bits must be 0) */
 } psg;
 
 void psg_reset(void)
@@ -48,9 +48,14 @@ void psg_sound_registers(uint8_t reg[14])
     memcpy(reg, psg.reg, 14);
 }
 
+/* With a register number of 16 or more selected the chip doesn't answer:
+ * reads see the idle bus ($FF), writes go nowhere. The Highly Side demo's
+ * loader writes 7, selects $FF and waits to read $FF back: keeping the old
+ * selection instead (register 15's 7 came back) hung it on a black screen.
+ */
 uint8_t psg_read(uint32_t a)
 {
-    if ((a & 3) == 0) {
+    if ((a & 3) == 0 && psg.select < 16) {
         return psg.reg[psg.select];
     }
     return 0xFF;
@@ -60,11 +65,12 @@ void psg_write(uint32_t a, uint8_t v)
 {
     switch (a & 3) {
     case 0:
-        if (v < 16) {
-            psg.select = v;
-        }
+        psg.select = v;
         break;
     case 2:
+        if (psg.select >= 16) {
+            break;
+        }
         psg.reg[psg.select] = v & reg_mask[psg.select];
         if (psg.select < 14) {
             psg_sound_write(psg.select, psg.reg[psg.select]);

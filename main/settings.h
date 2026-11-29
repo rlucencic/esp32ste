@@ -19,9 +19,11 @@ typedef struct {
     uint16_t ram_kb;        /* 512, 1024, 4096 */
     int8_t resolution;      /* last desktop resolution: 0 low, 1 medium, 2 high, -1 none */
     uint8_t cpu;            /* 68000 speed: SETTINGS_CPU_8MHZ, _16MHZ */
+    uint8_t floppy;         /* floppy timing: SETTINGS_FLOPPY_FAST, _AUTO, _REAL */
 } settings_t;
 
 enum { SETTINGS_CPU_8MHZ, SETTINGS_CPU_16MHZ };
+enum { SETTINGS_FLOPPY_FAST, SETTINGS_FLOPPY_AUTO, SETTINGS_FLOPPY_REAL };
 
 extern settings_t settings;
 

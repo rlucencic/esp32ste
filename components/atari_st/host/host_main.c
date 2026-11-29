@@ -463,6 +463,12 @@ int main(int argc, char **argv)
     if (!st_init(&cfg)) {
         return 1;
     }
+    /* ST_FDC=fast|real|auto: the floppy's timing (st_set_floppy_timing()) */
+    if (getenv("ST_FDC")) {
+        const char *t = getenv("ST_FDC");
+        st_set_floppy_timing(!strcmp(t, "real") ? ST_FLOPPY_REAL :
+                             !strcmp(t, "auto") ? ST_FLOPPY_AUTO : ST_FLOPPY_FAST);
+    }
     /* ST_CPU=<MHz>: the 68000 faster (or slower) than the STE's 8 MHz */
     if (getenv("ST_CPU")) {
         st_set_cpu_speed((unsigned)(atof(getenv("ST_CPU")) * ST_CPU_SPEED_8MHZ / 8 + 0.5));

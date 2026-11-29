@@ -219,8 +219,10 @@ static void every_second(void)
  */
 static void run_frame(void)
 {
+    static const st_floppy_timing_t floppy[] = { ST_FLOPPY_FAST, ST_FLOPPY_AUTO, ST_FLOPPY_REAL };
     disk_space_check();
     st_set_cpu_speed(settings.cpu == SETTINGS_CPU_16MHZ ? 2 * ST_CPU_SPEED_8MHZ : ST_CPU_SPEED_8MHZ);
+    st_set_floppy_timing(floppy[settings.floppy <= SETTINGS_FLOPPY_REAL ? settings.floppy : SETTINGS_FLOPPY_AUTO]);
     st_run_frame();
 }
 
@@ -429,12 +431,31 @@ static void cpu_set(int i)
 }
 #endif
 
+/* The floppy's timing (st_set_floppy_timing()): right away, no restart.
+ * Auto: a program's own loader at a real drive's speed, TOS's loads fast
+ */
+static const char *const floppy_names[] = { "Fast", "Auto", "Real", "" };
+
+static int floppy_get(void)
+{
+    return settings.floppy;
+}
+
+static void floppy_set(int i)
+{
+    if (i >= SETTINGS_FLOPPY_FAST && i <= SETTINGS_FLOPPY_REAL) {
+        settings.floppy = i;    /* run_frame() takes it from here */
+        settings_save();
+    }
+}
+
 static const emu_choice_t choices[] = {
     { "System", tos_names, tos_get, tos_set, false },
     { "Memory", ram_names, ram_get, ram_set, false },
 #if SETTINGS_CPU_CHOICE
     { "CPU", cpu_names, cpu_get, cpu_set, true },        /* live */
 #endif
+    { "Floppy", floppy_names, floppy_get, floppy_set, true },   /* live */
 };
 
 /* ---- Disks: floppies in A: and B:, hard disk images on ACSI 0 and 1 ---- */

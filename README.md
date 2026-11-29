@@ -79,7 +79,10 @@ all are built on the shared runtime
 - **Hard disk C:** the SD card, at file level: copy programs onto the card
   from any computer, no disk image or driver needed
 - **Floppy drives A: and B:** `.ST` images (read and written) and `.MSA`
-  images (read-only), with a WD1772 controller that TOS can format disks on
+  images (read-only), with a WD1772 controller that TOS can format disks on.
+  The disk turns as a real one does (spin-up, sectors coming round, as
+  Hatari times them) for a program's own loader, while TOS's loads stay
+  quick: the setup screen's Floppy row (Auto) also offers Fast and Real
 - **ACSI hard disks 0 and 1:** raw images of a whole disk (`.IMG`, `.HD`, as
   Hatari and the MiSTer use them), read and written, in the same folder.
   With a hard disk driver on the image (AHDI, HDDRIVER, ICD, PPDriver) TOS
@@ -99,7 +102,7 @@ all are built on the shared runtime
 **Around it**
 - **Setup screen** before the ST starts, and any time while it runs (hold
   the top-right corner for 2 seconds): WiFi, Bluetooth pairing, TOS, RAM,
-  CPU speed (Tab5), floppy disks, reset
+  CPU speed (Tab5), floppy timing, floppy disks, reset
 - **Bluetooth keyboard and mouse** (BLE HID), with battery levels; on the
   Tab5 also M5Stack's Tab5 Keyboard
 - **The touch screen as a touchpad**, on both boards, for when there's no

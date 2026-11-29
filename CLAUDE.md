@@ -131,6 +131,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `components/atari_st/` | The STE itself, platform independent (`include/st.h`) |
 | `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `clock_test.c` the wall clock through any TOS image |
 | `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
+| `tools/fdcprobe.py` | A floppy whose AUTO program times the WD1772 directly (spin-up, index, steps, sectors, read address/track, not found, writes) and its results beside a reference's (see Testing, "Floppy timing") |
 | `tools/clockprobe.py` | A floppy whose AUTO program checks the clock through GEMDOS, XBIOS and both disks' file dates, and its results' check (see Clock) |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
@@ -192,7 +193,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   (below),
   `psg.c` + `audio.c` (YM and DMA sound, rendered on another task),
   `fdc.c` (WD1772 + DMA, timed commands, write track for formatting,
-  disk-change via the write-protect sensor), `floppy.c` (images),
+  disk-change via the write-protect sensor; fast, real or auto timing,
+  see Testing, "Floppy timing"), `floppy.c` (images),
   `acsi.c` (ACSI hard disk images behind the same DMA chip and GPIP 5),
   `gemdos.c` (C: drive), `tos_patch.c`.
 - **The picture** (`video.c`): the frame's base, mode, line offset and
@@ -258,7 +260,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 
 - NVS `atari`: `tos` (0/1), `ram_kb`, `rez` (last desktop resolution),
   `cpu` (0 8 MHz, 1 16 MHz; 2, the old Fastest, reads as 16 MHz; read on
-  the Tab5 only).
+  the Tab5 only), `floppy` (the floppy's timing: 0 fast, 1 auto, the
+  default, 2 real; the live Floppy row).
 - NVS `floppy`: `disk_a`, `disk_b` (floppies), `disk_c`, `disk_d` (ACSI 0
   and 1), `empty_n` (last EMPTYnnnn).
 - NVS `blehid`: `known` (paired devices); NimBLE keeps bonds itself. Shared
@@ -321,6 +324,13 @@ longest).
 
 Board-level ones (core 0 interrupts and the LCD, internal RAM, mDNS, SD
 buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
+
+- **A YM2149 register number of 16 or more deselects the chip**
+  (2026-11-29): reads then see the idle bus ($FF), writes go nowhere. The
+  Highly Side demo's loader writes 7, selects $FF and waits to read $FF;
+  `psg.c` kept the old selection for a number over 15, the 7 came back
+  and the demo sat on a black screen after its first picture (Hatari
+  went on). It looked like a floppy problem: `ST_RING` showed the loop.
 
 - **Read-only data is in flash, not PSRAM** (`SPIRAM_RODATA` off) to make
   room for 4 MB. Musashi's opcode tables are then slow (60% speed instead
@@ -442,6 +452,33 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   frame, the presenter's budget; 49 ms a picture became 29), Revenge of the
   Mutant Camels at its own ~17 (8 MHz) with core 0 37% busy instead of
   45%.
+- **Floppy timing** (2026-11-29, TODO's former item 3): Hatari (2.6.1,
+  `flatpak install --user flathub org.tuxfamily.hatari`, `--fastfdc
+  false`) is the reference. `tools/fdcprobe.py make out.st`: a floppy
+  whose AUTO program drives the WD1772 itself and times it on the 200 Hz
+  clock; in Hatari headless (`SDL_VIDEODRIVER=dummy`, `--fast-forward`)
+  a breakpoint saves the results (`b VBL = 20 :file x` setting `b
+  ($780fc).l = $600df00d :file y`, y `savebin ... $78000 256` and `quit`:
+  Hatari takes memory addresses only once the ST runs). The old timing
+  had steps, index (200 ms) and motor-off (9 pulses) right and nothing
+  of the turning disk (a sector 2 ms wherever it was, no spin-up, not
+  found after 200 ms). Real timing now (`fdc.c`): sectors where TOS
+  formats them (614 bytes apart after a 60-byte gap, 32 us a byte),
+  spin-up 6 index pulses, settle 15 ms (E; verify), not found after 5
+  index pulses from when the search began (Hatari's 1005 ms single, 1025
+  after a 9-sector read). The probe's 17 timings and 4 statuses as
+  Hatari's, host and Tab5, 8 and 16 MHz (read address x 9: 160 against
+  200 ms, the index pulse's phase; spin-up 1050-1145 ms by the disk's
+  phase). Loaders: Genocide's whole load with Real within 3% of Hatari
+  at every change of picture (title at 3580 frames, 3680), Highly Side's
+  first part (its own loader) 3300-3370 frames against 3496 (Fast: 780);
+  Highly Side's later parts differ by our 68000 (~25% faster there, not
+  the disk). Auto = Real for programs' own loaders, Fast for TOS's: the
+  AHDI boot the same picture in all three, the probe in Fast the same as
+  before the change, TOS-loaded titles (Camels, Genocide) as fast as
+  before; 13 titles' pictures at 1500/4000/9000 frames the same in Fast
+  and Auto but Highly Side's (later, as it should be). Video frames from
+  Hatari: `--avirecord --avi-vcodec png --frameskips 0`, one a VBL.
 - **On the board:** status via the web API, screenshots via the console,
   the setup screen via `t x y` touches. Things that only the user can see
   (the panel itself, touch feel, audio) need them to check.
@@ -586,7 +623,10 @@ by hand and Fdatime's dates kept on both drives.
   `setup-cpu.png` with a MaTouch CPU row is gone), `gembench.png` (8 MHz,
   host), `gembench-16mhz.png` (Tab5),
   `tab5-setup.png`, `tab5-desktop.png` (the Tab5's whole 1280x720 picture).
-- Floppy timing is about 10x faster than a real drive (2 ms per sector).
+- The floppy is Auto by default: a program's own loader at a real
+  drive's speed (Highly Side's load ~66 s, as on Hatari, not 15), TOS's
+  loads fast (Fast: 2 ms a sector; Real: TOS's too, Camels 14 s -> 50 s).
+  The setup screen's Floppy row; Testing, "Floppy timing".
 - TOSEC's TOS 2.06 RU (country 7): "no hard disk spin-up wait" doesn't
   find its bytes (every other 1.62 and 2.06 language does; the clock's
   patches do there too), so it waits as a real one would. Not looked into.

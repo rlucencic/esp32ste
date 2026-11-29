@@ -2,15 +2,20 @@
  * DMA chip + WD1772 floppy controller ($FF8604-$FF860D), drives A: and B:
  * (disk images in floppy.c).
  *
- * Commands take time, as on the real drive but faster: a sector takes 2 ms
- * instead of ~20, steps take their programmed rate. Data moves through the
- * DMA a whole sector at a time when the sector is done.
+ * Commands take time. Fast: a sector 2 ms wherever it is, no spin-up.
+ * Real (st_set_floppy_timing(); Auto, the default: for commands from RAM,
+ * a program's own loader, TOS's fast): the disk turns, sectors lie
+ * where TOS formats them, the motor spins up and the WD1772 gives up after
+ * 5 index pulses, as Hatari has it (tools/fdcprobe.py compares them). Steps
+ * take their programmed rate in both. Data moves through the DMA a whole
+ * sector at a time when the sector is done.
  *
  * A disk change briefly blocks the write-protect sensor, which is how TOS
  * notices it. With the HDC selected the bytes go to the ACSI bus (acsi.c),
  * which shares the DMA and the interrupt line.
  */
 #include <string.h>
+#include "m68k.h"
 #include "st_internal.h"
 
 #define MODE_A0             0x0002
@@ -47,6 +52,16 @@
 #define NOT_FOUND_TIME      REVOLUTION      /* real: 5 revolutions */
 #define MOTOR_OFF_TIME      (9 * REVOLUTION)
 #define DISK_CHANGE_TIME    (500 * MS)
+#define SETTLE_TIME         (15 * MS)       /* E (type II/III) and verify (type I) */
+
+/* A track as TOS formats it: 60 bytes of gap, then each sector 614 bytes
+ * from its sync bytes (12 x $00, 3 x $A1): the ID field ends 22 bytes in,
+ * the data's CRC 574. Eleven don't fit at that spacing: closer together.
+ */
+#define TRACK_GAP           60
+#define SECTOR_SPACING      614
+#define ID_END              22
+#define DATA_END            574
 
 static const int step_rates[4] = { 6 * MS, 12 * MS, 2 * MS, 3 * MS };
 
@@ -72,7 +87,12 @@ static struct {
 
     int head[2];                /* head position of each drive */
     int changing[2];            /* cycles left of a disk change */
+
+    bool real;                  /* this command in real time (see st_set_floppy_timing()) */
+    int late;                   /* cycles since the event that runs (fdc_advance()'s overshoot) */
 } fdc;
+
+static st_floppy_timing_t s_timing = ST_FLOPPY_AUTO;
 
 /* Sectors moved, for status displays (survive resets) */
 static uint32_t sectors_read[2], sectors_written[2];
@@ -111,6 +131,84 @@ void fdc_reset(void)
 void fdc_disk_changed(int drive)
 {
     fdc.changing[drive] = DISK_CHANGE_TIME;
+}
+
+void st_set_floppy_timing(st_floppy_timing_t timing)
+{
+    s_timing = timing;
+}
+
+/* ---- real timing: where things are on the turning disk ----------------- */
+
+static int byte_time(int bytes)
+{
+    return (int)((int64_t)bytes * REVOLUTION / TRACK_BYTES);
+}
+
+/* Where the head is `after` cycles from now, in cycles past the index */
+static int position(int after)
+{
+    int64_t p = ((int64_t)fdc.rotation - fdc.late + after) % REVOLUTION;
+    return (int)(p < 0 ? p + REVOLUTION : p);
+}
+
+/* From `after`: until the next index pulse */
+static int to_index(int after)
+{
+    int p = position(after);
+    return p == 0 ? 0 : REVOLUTION - p;
+}
+
+/* From `after`: until the head is at byte `at` again */
+static int to_byte(int at, int after)
+{
+    return (byte_time(at) - position(after) + REVOLUTION) % REVOLUTION;
+}
+
+static int sector_start(int s, int spt)
+{
+    int spacing = spt <= 10 ? SECTOR_SPACING : (TRACK_BYTES - TRACK_GAP) / spt;
+    return TRACK_GAP + (s - 1) * spacing;
+}
+
+/* Time from now until: the 5th index pulse of a search that begins
+ * `after` from now (the WD1772 gives up), sector s's data gone by, the
+ * next ID field gone by (its sector in *s)
+ */
+static int not_found_time(int after)
+{
+    return after + to_index(after) + 4 * REVOLUTION;
+}
+
+static int sector_time(int s, int after)
+{
+    int start = sector_start(s, floppy_sectors_per_track(fdc.drive));
+    return after + to_byte(start, after) + byte_time(DATA_END);
+}
+
+static int next_id_time(int after, int *sector)
+{
+    int spt = floppy_sectors_per_track(fdc.drive), best = REVOLUTION;
+    for (int s = 1; s <= spt; s++) {
+        int t = to_byte(sector_start(s, spt), after);
+        if (t < best) {
+            best = t;
+            *sector = s;
+        }
+    }
+    return after + best + byte_time(ID_END);
+}
+
+/* The 6th index pulse after the motor starts */
+static int spin_up_time(void)
+{
+    return to_index(0) + 5 * REVOLUTION;
+}
+
+static bool command_from_rom(void)
+{
+    uint32_t pc = m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF;
+    return pc >= st.rom_base && pc < st.rom_base + st.rom_size;
 }
 
 static int selected_drive(void)
@@ -189,8 +287,8 @@ static uint16_t id_crc(const uint8_t *id4)
     return crc16(crc16(0xFFFF, mark, 4), id4, 4);
 }
 
-/* Restore, seek, step, step in, step out: start */
-static void type1_start(uint8_t cmd)
+/* Restore, seek, step, step in, step out: start (lead: real timing's spin-up) */
+static void type1_start(uint8_t cmd, int lead)
 {
     int steps = 0;
     int target = fdc.drive >= 0 ? fdc.head[fdc.drive] : 0;
@@ -226,7 +324,13 @@ static void type1_start(uint8_t cmd)
     if (steps < 0) {
         steps = -steps;
     }
-    fdc.busy = COMMAND_TIME + steps * step_rates[cmd & 3];
+    fdc.busy = lead + COMMAND_TIME + steps * step_rates[cmd & 3];
+    if (fdc.real && (cmd & 0x04) && fdc.drive >= 0 && floppy_present(fdc.drive)) {
+        /* Verify: the head settles, then an ID with the register's track */
+        int s;
+        fdc.busy = fdc.track == fdc.head[fdc.drive] ? next_id_time(fdc.busy + SETTLE_TIME, &s)
+                                                    : not_found_time(fdc.busy + SETTLE_TIME);
+    }
 }
 
 static void type1_end(void)
@@ -259,7 +363,8 @@ static void read_sector_event(void)
     sectors_read[fdc.drive]++;
     if (fdc.command & 0x10) {       /* multiple sectors: on to the next */
         fdc.sector++;
-        fdc.busy = sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME;
+        fdc.busy = !fdc.real ? (sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME) :
+                   sector_exists(fdc.sector) ? sector_time(fdc.sector, 0) : not_found_time(0);
         return;
     }
     finish();
@@ -284,7 +389,8 @@ static void write_sector_event(void)
     sectors_written[fdc.drive]++;
     if (fdc.command & 0x10) {
         fdc.sector++;
-        fdc.busy = sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME;
+        fdc.busy = !fdc.real ? (sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME) :
+                   sector_exists(fdc.sector) ? sector_time(fdc.sector, 0) : not_found_time(0);
         return;
     }
     finish();
@@ -443,21 +549,34 @@ static void fdc_command(uint8_t cmd)
         return;                     /* the WD1772 ignores commands while busy */
     }
     set_intrq(false);
+    bool motor_was_off = fdc.motor == 0;
     fdc.command = cmd;
     fdc.drive = selected_drive();
     fdc.side = (psg_port_a() & PSG_SIDE_0) ? 0 : 1;
     fdc.motor = MOTOR_OFF_TIME + 1;  /* on while busy */
     fdc.status = ST_BUSY;
+    fdc.late = 0;
+    /* Real timing needs a turning disk (no index pulses without one) */
+    fdc.real = (s_timing == ST_FLOPPY_REAL || (s_timing == ST_FLOPPY_AUTO && !command_from_rom())) &&
+               fdc.drive >= 0 && floppy_present(fdc.drive);
+    /* Real timing: a motor that was off spins up first (h clear), the head
+     * settles (E, type II/III)
+     */
+    int lead = fdc.real && motor_was_off && !(cmd & 0x08) ? spin_up_time() : 0;
+    if (fdc.real && cmd >= 0x80 && (cmd & 0x04)) {
+        lead += SETTLE_TIME;
+    }
 
     if (cmd < 0x80) {
         fdc.type1_status = true;
-        type1_start(cmd);
+        type1_start(cmd, lead);
         return;
     }
     fdc.type1_status = false;
     switch (cmd >> 4) {
     case 0x8: case 0x9:             /* read sector(s) */
-        fdc.busy = sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME;
+        fdc.busy = !fdc.real ? (sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME) :
+                   sector_exists(fdc.sector) ? sector_time(fdc.sector, lead) : not_found_time(lead);
         break;
     case 0xA: case 0xB:             /* write sector(s) */
     case 0xF:                       /* write track */
@@ -467,14 +586,25 @@ static void fdc_command(uint8_t cmd)
             fdc.refused = true;
             break;
         }
-        fdc.busy = (cmd >> 4) == 0xF ? TRACK_TIME :
-                   sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME;
+        if (fdc.real) {             /* (write track: from index to index) */
+            fdc.busy = (cmd >> 4) == 0xF ? lead + to_index(lead) + REVOLUTION :
+                       sector_exists(fdc.sector) ? sector_time(fdc.sector, lead) : not_found_time(lead);
+        } else {
+            fdc.busy = (cmd >> 4) == 0xF ? TRACK_TIME :
+                       sector_exists(fdc.sector) ? SECTOR_TIME : NOT_FOUND_TIME;
+        }
         break;
     case 0xC:                       /* read address */
-        fdc.busy = fdc.drive >= 0 && floppy_present(fdc.drive) ? MS : NOT_FOUND_TIME;
+        if (fdc.real) {
+            int s = 1;
+            fdc.busy = next_id_time(lead, &s);
+            fdc.id_sector = s - 1;  /* (the event moves it on to s) */
+        } else {
+            fdc.busy = fdc.drive >= 0 && floppy_present(fdc.drive) ? MS : NOT_FOUND_TIME;
+        }
         break;
-    default:                        /* read track */
-        fdc.busy = TRACK_TIME;
+    default:                        /* read track: from index to index */
+        fdc.busy = fdc.real ? lead + to_index(lead) + REVOLUTION : TRACK_TIME;
         break;
     }
 }
@@ -502,6 +632,7 @@ void fdc_advance(int cycles)
     if (fdc.busy > 0) {
         fdc.busy -= cycles;
         if (fdc.busy <= 0) {
+            fdc.late = -fdc.busy;   /* (the event was that long ago) */
             fdc.busy = 0;
             if (fdc.refused) {
                 fdc.refused = false;
