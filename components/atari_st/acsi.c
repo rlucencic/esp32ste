@@ -14,6 +14,7 @@
  * first byte of $1F, then a whole SCSI command), which drivers use for READ
  * CAPACITY and 10-byte READ and WRITE beyond 1 GB.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -111,7 +112,15 @@ bool st_acsi_insert(int device, const char *path)
     if (f == NULL) {
         return false;
     }
+    /* (the boards' off_t has 32 bits: past 2 GB - 1 the seek fails, EOVERFLOW,
+     * esp32emu's FAT layer; the host's reaches 2^32 sectors) */
+    errno = 0;
     off_t size = fseeko(f, 0, SEEK_END) == 0 ? ftello(f) : -1;
+    if (size < 0 && errno == EOVERFLOW) {
+        ST_LOGW("%s: over 2 GB, past what the board's files reach: not used", path);
+        fclose(f);
+        return false;
+    }
     if (size < SECTOR || size / SECTOR > 0xFFFFFFFF) {
         ST_LOGW("%s: not a hard disk image (%lld bytes)", path, (long long)size);
         fclose(f);

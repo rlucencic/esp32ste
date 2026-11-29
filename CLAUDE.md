@@ -502,6 +502,22 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   all sizes under TOS 1.62 and 2.06. The Tab5 and MaTouch both made and
   booted generated images with the second ACSI disk on D: and the SD
   folder on E:. Format and measurements are in `docs/hard-disks.md`.
+- **ACSI's 2 GB** (2026-11-29, TODO's former item 2): the boards' `off_t`
+  is 32 bits, exFAT's files aren't. Before esp32emu's FAT layer refused
+  what `off_t` can't hold, inserting a 2-4 GB image would have stretched
+  the file over the card's free space (`fseeko(SEEK_END)` got a negative
+  size, FatFs a position near 2^64 in a file open for writing; read in
+  FatFs's `f_lseek()`, not tried), a 4 GB + 1 MB one been taken for 1 MB.
+  Now `acsi.c` refuses them ("over 2 GB, past what the board's files
+  reach", the web's insert answers 422). On the Tab5, images made by FatFs
+  directly (`f_expand()`, a test build's console commands, not kept): 2 GB
+  - 512 bytes accepted (the drive row "2047 MB hard disk", the web list's
+  size the same), its first, next-to-last and last sectors read through
+  `acsi.c`'s paths, the last written and read back through FatFs, the
+  others unchanged, one past the end refused; exactly 2 GB, 3 GB and 4 GB
+  + 1 MB refused, their sizes unchanged after (FatFs's own), the web list
+  showing their real sizes; all deleted from the web page. The host build
+  took a sparse 3 GB image (3072 MB).
 - **ACSI free space** (2026-11-23): the web drive rows show the totals
   for readable FAT partitions. Tested on Atari primary, ICD and XGM
   entries, DOS-style images and all three generated sizes. The scan
@@ -560,7 +576,9 @@ by hand and Fdatime's dates kept on both drives.
 
 - `.STX` (Pasti) images are not supported; `.MSA` is read-only.
 - No FPU, no MIDI, no Mega STE features.
-- ACSI images over 2 GB are untried (32-bit `off_t` on the boards).
+- ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
+  "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's
+  2 GB" above); the host build takes up to 2^32 sectors.
 - Some Musashi changes are not yet in `patches/`: listed in
   `../esp32emu/components/musashi/README.md`.
 - README images: `setup.png` (the MaTouch's setup screen: two rows, no CPU
