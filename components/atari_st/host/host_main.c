@@ -178,7 +178,8 @@ void m68k_host_instruction(unsigned int pc)
     if (trace_after < 0) {
         trace_after = getenv("ST_TRACE_FRAME") ? atoi(getenv("ST_TRACE_FRAME")) : 0;
     }
-    if (pc == trace_pc && trace_left == 0 && (int)vec_frame_now > trace_after) {
+    /* (only with ST_TRACE: a program gone wild reached the unset trace_pc) */
+    if (pc == trace_pc && trace_left == 0 && (int)vec_frame_now > trace_after && getenv("ST_TRACE")) {
         trace_left = -1;
     }
     if (trace_left < 0) {

@@ -15,6 +15,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "emu/board.h"
 #include "emu/console.h"
 #include "emu/emu.h"
 #include "emu/sdcard.h"
@@ -283,6 +284,14 @@ static void screen_mode(emu_screen_t *mode)
     mode->width = m.width;
     mode->height = m.height;
     mode->hz = m.hz;
+    if (m.height == 276) {
+        /* A frame with its borders open (416 x 276 low resolution pixels,
+         * 832 medium): the panel's height, square pixels as the normal
+         * picture's
+         */
+        mode->view_h = BOARD_LCD_V_RES;
+        mode->view_w = BOARD_LCD_V_RES * 416 / 276;
+    }
 }
 
 /* ---- Keyboard and mouse ---- */

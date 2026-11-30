@@ -142,6 +142,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/clockprobe.py` | A floppy whose AUTO program checks the clock through GEMDOS, XBIOS and both disks' file dates, and its results' check (see Clock) |
 | `tools/vcprobe.py` | A floppy whose AUTO program records the video counter's low byte every 12 cycles after a demo-style sync (50 and 60 Hz, fine scroll, line offset, after HBL), and its records beside a reference's (see Testing, "The video counter") |
 | `tools/mwprobe.py` | A floppy whose AUTO program reads the Microwire's mask and data registers during a transfer, and its reads beside a reference's (see Testing, "The Microwire") |
+| `tools/ovprobe.py` | A floppy whose AUTO program switches 60 Hz or high resolution for 8-16 cycles at a sweep of positions in a line and records each line's fetch (left and right borders, see Testing, "The borders") |
+| `tools/vbprobe.py` | The same for the top and bottom borders: 60 Hz at a line and cycle, the counter at each line around them |
+| `tools/tbprobe.py` | A floppy whose Timer B handler (event count) records the counter into the next line: when the interrupt comes |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
 | `../esp32emu/tools/emu_console.py` | Console client |
@@ -179,6 +182,13 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 - RAM/ROM stored with each 16-bit word in host order (byte n at index n^1).
 - `st.c` frame loop: per scanline run CPU cycles, Timer B, MFP, ACIA, FDC,
   audio. GLUE interrupts, bus errors, halt handling, `st_ram_free()`.
+  Timer B's event comes 20 cycles after the line's display enable falls
+  (a handler from cycle 456 of a 50 Hz line, `tools/tbprobe.py`, as
+  Hatari): `run_line()` stops the CPU there (396, 400 or 484 with the
+  right border open, as the GLUE decided by then), takes the line's
+  colours and raises the event; until 2026-11-30 it came at the line's
+  end, ~110 cycles late (Life's a Bitch's bottom border never opened).
+  Monochrome lines: at their end.
 - **CPU speed** (`st_set_cpu_speed()`, 1/256 of 8 MHz): the 68000 runs
   `cpu_line_cycles` (`line_cycles` x speed) per scanline, everything else
   keeps bus time (`line_cycles`, 8 MHz). The three places that read the
@@ -240,14 +250,24 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   `gemdos.c` (C: drive), `tos_patch.c`.
 - **The picture** (`video.c`): the frame's base, mode, line offset and
   STE fine scroll (`$FF8265`) latched as the frame begins (written in a
-  VBL handler: the next frame, all four alike). With fine scroll the
+  VBL handler: the next frame, all four alike); the mode the one most of
+  the last frame's display lines had in their middle (cycle 200: away
+  from a demo's few cycles of high resolution around a line's start and
+  end), and on a multisync monitor (the boards' `any_resolution`) the
+  monitor follows it as a frame begins. A reset (the RESET
+  instruction's too) leaves the sync at 60 Hz and the mode at low (or
+  high on a monochrome monitor): TOS writes 50 Hz only when its header's
+  os_conf says PAL, so a US TOS runs at 60 Hz, as a real one and Hatari
+  (until 2026-11-30 the reset gave 50 Hz). `$FF8260` reads the mode with
+  its other bits 0, `$FF820A` the sync with them 1, as Hatari has them. With fine scroll the
   shifter reads one 16-pixel group more a line (8 bytes in low
   resolution, 4 in medium, 2 in high; programs take those words off the
   line offset) and each plane's word moves left, the next group's bits
   coming in (until 2026-11-28 fine scroll was stored and not shown: STE
   hardware scrolling sheared). Each visible line's colours are the
-  palette as its CPU time ends (`video_line_end()`, after a Timer B
-  handler from the line before), so raster colours show; lines were drawn
+  palette as Timer B's event comes (`video_line_end()`, after a Timer B
+  handler from the line before; lines without display: at their end), so
+  raster colours show; lines were drawn
   with the palette of the moment the presenter looked (3D Scroller's text
   was invisible, Sleepwalker's intro magenta, Revenge of the Mutant
   Camels' horizon flat). The tables (16 KB) are in PSRAM on the boards.
@@ -264,9 +284,29 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   last line in the bottom one. Demos sync to it (`lsl` by the low byte)
   and loaders decode with it: `tools/vcprobe.py`'s records and ULM's
   loader's 384 reads are Hatari's. Until then a line's 160 bytes were
-  spread over all 512 cycles. Borders aren't opened (overscan isn't
-  emulated): a program that opens them and checks (Enchanted Land's
-  calibration) tries forever.
+  spread over all 512 cycles.
+  **The GLUE and the borders** (2026-11-30, `video.c`): display enable is
+  decided line by line from the sync and mode registers as written up to
+  a few fixed cycles (a write counts from its access's cycle; the writes
+  of a line kept with their cycles): high resolution at -20 (the line
+  before's) blanks the line; at -8, -4 and 0 opens the left border (-4
+  and 0: from cycle 4, 26 bytes more; -4 alone 8, -8 alone 16, 0 alone
+  52); high resolution at 20 blanks it; 60 Hz at 28 starts it at 52; not
+  50 Hz low/medium at 32 blanks it; high resolution at 156 ends it at
+  164, 60 Hz at 364 at 372, 50 Hz at 368 at 376, else at 464 (the right
+  border open, 44 bytes more): a demo's fullscreen line, 230 bytes.
+  Vertically, at cycle 488 of a line for the next: 60 Hz at line 33 opens
+  the top border (display from line 34), at line 262 the bottom one (to
+  line 308, whose fetch stops at cycle 312); the counter takes the
+  screen's base again at line 310. Each line's first fetch and display
+  enable are kept (from line 34) and the picture drawn from them; a frame
+  that opened a border is shown with them, 416 x 276 (cycles 8 to 424,
+  lines 34 to 309, as Hatari shows them; `main.c` gives it the panel's
+  height). `tools/ovprobe.py` and `tools/vbprobe.py` against Hatari (all
+  their sweeps the same but two cases noted under Testing). Enchanted
+  Land's border calibration passes (its Thalion logo); Transbeauce 2,
+  Turrican II's and Vroom's crack intros, Life's a Bitch's bottom
+  scroller, Swedish New Year II's logo show as in Hatari.
   **Line keys** (esp32emu's `line_key`): writes into the displayed frame's
   screen memory counted per 512 bytes (`video_wrote()` after every RAM
   store: the CPU's, the blitter's, DMA's and the C: drive's; outside that
@@ -408,6 +448,14 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   leaves LSL.L #1 at 10 and a Bcc.S not taken at 10, not 8. The ST rounds
   the remaining cycles after each instruction instead.
 
+- **Timer B at a line's end made every handler ~110 cycles late**
+  (2026-11-30): the MFP counts display enable's fall (cycle ~396 of a
+  50 Hz line), not the line's end. Raster colours still looked right (the
+  palette was taken at the line's end too), but Life's a Bitch, which
+  switches to 60 Hz from its Timer B handler to open the bottom border,
+  switched at line 263, cycle 28: past the GLUE's decision at 262:488.
+  `tools/tbprobe.py` timed the handler against Hatari's (568 against 456).
+
 - **A sync hides a counter model's offset, not an instruction's wrong
   time** (2026-11-30): ULM's loader read the video counter one fetch
   ahead of Hatari's on every read, and moving the counter's phase
@@ -547,7 +595,7 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   woken by HBL) doesn't pin display enable to HBL better than ~12 cycles:
   HBL stays pending while masked, so a STOP often wakes at once. Hatari's
   line offset test sits in a two-value loop (not compared). A US TOS
-  boots at 50 Hz here and 60 in Hatari (Open items): the probe sets 50 Hz
+  starts at 60 Hz (The picture, the sync after a reset): the probe sets 50 Hz
   first. A sync cancels a constant offset in the counter's model, so
   the probe alone can't place the counter against the CPU: ULM's loader
   (Dark Side of the Spoon, Syntax Terror, Punish your Machine: `lea
@@ -564,6 +612,21 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   (the mask rotated 1, 3, ... 15 bits, then $07FF; the data shifted, then
   0). Paradox's Again (2008) runs through its parts on the host and the
   Tab5 (100%, core 1 ~31%).
+- **The borders** (2026-11-30; `tools/ovprobe.py`, `tools/vbprobe.py
+  make out.st coarse|fine` (`KIND=` for `show`), `tools/tbprobe.py`, each
+  `show <image> [ref.bin]`, the Hatari breakpoint as for the CPU probe,
+  saving 4 KB, 16 KB or 1 KB from $60000): every line sweep the same as
+  Hatari's but the full sweep's first line (184 against 186: a line
+  after 60 Hz over 340-348 and the left border; not modelled); the
+  vertical fine sweep all 47 the same; the coarse one's 128 cycles of
+  60 Hz over a line's cycle 28 outside the display or before its end give
+  Hatari's next fetching line 2 bytes more (12 cases, not modelled: demos
+  switch for 8 cycles); Timer B's handler at cycle 456 as Hatari's. The
+  probes need `jsr (a6)` to their sync: a 40 KB program is beyond
+  `bsr.w`. On the Tab5: Life's a Bitch, Transbeauce 2, Enchanted Land,
+  Swedish New Year II, Prince of Persia at 100%, core 1 27-74% (Swedish
+  New Year II's raster title: 17000 palette writes a frame), core 0 up
+  to 79% with a bordered picture that changes every line.
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
   "Delta Labs 165" disk at downloads.atari-home.de; the card's
   `st/GEMBENCH.ST`) runs in the host build from C: or A:. Like for like
@@ -572,7 +635,9 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   (CPU 99%, display 99%: every test 97-100%; Blitting 107% and VDI Scroll
   106% until the blitter's shared mode took turns, 100% and 99% since),
   189% at 16 MHz (CPU 200%; the blitter's turns are bus time). Before the
-  timing work: 99% (CPU 95%: division 87%; display 104%), 188%. Script for the host (frames at 50 Hz): 4500
+  timing work: 99% (CPU 95%: division 87%; display 104%), 188%. Script for the host (frames at
+  50 Hz; a US TOS starts at 60 Hz since 2026-11-30, so each frame x1.2,
+  5400 ...: then the same 99%, every test 97-100%): 4500
   `mouse -285 -78 0` and a double click (A:), 4600 `mouse 160 -23 0`,
   4640 `mouse 8 110 0` and a click (Options -> Blitter), 4700 `mouse 62
   -17 0` and a double click (GB608B31.PRG), 5100 `mouse -97 -93 0`, 5145
@@ -780,14 +845,14 @@ by hand and Fdatime's dates kept on both drives.
 ## Open items
 
 - `.STX` (Pasti) images are not supported; `.MSA` is read-only.
-- No border removal (overscan) and one palette a line, as it stands at
-  the line's end: fullscreen demos and intros (European Demos, Phaleon,
-  Overscan Demos, Turrican II's and Vroom's crack intros) show garbage or
-  a wrong picture, and Enchanted Land calibrates its borders forever (a
-  title survey against Hatari, 2026-11-30).
-- A US TOS starts at 50 Hz here, 60 on a real STE and in Hatari:
-  `st_reset()` makes memory valid so TOS skips its sizing, and with it
-  TOS's own write of $FF820A.
+- One palette a line, as it stands at Timer B's event: colours changed
+  within a line (Spectrum 512 pictures, a demo's colour bars across the
+  borders) show as one colour a line. 60 Hz frames' top and bottom
+  borders aren't opened (only 50 Hz's). The Overscan Demos still show
+  garbage (TODO 7).
+- Decade Demo's intro alternates its text and a black screen frame by
+  frame here (two screens swapped in its VBL, one drawn): not compared
+  with Hatari, whose recording of it failed.
 - No FPU, no MIDI, no Mega STE features.
 - ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
   "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's

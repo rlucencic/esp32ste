@@ -450,7 +450,10 @@ int st_access_cycle_in_line(void)
     return (int)((int64_t)c * st.line_cycles / st.cpu_line_cycles);
 }
 
-static void run_cycles(int cycles)
+/* Run the 68000 to bus cycle `bus` of the line (cycle_in_line carries the
+ * overshoot of the previous line, and keeps this run's)
+ */
+static void run_to(int bus)
 {
     if (st.halted) {
         /* A halted 68000 does nothing, not even take interrupts, until a
@@ -459,14 +462,61 @@ static void run_cycles(int cycles)
         st.cycle_in_line = 0;
         return;
     }
-    /* cycle_in_line carries the overshoot of the previous line */
+    int cycles = bus >= st.line_cycles ? st.cpu_line_cycles :
+                 (int)((int64_t)bus * st.cpu_line_cycles / st.line_cycles);
     while (st.cycle_in_line < cycles) {
         st.cpu_running = true;
         int used = m68k_execute(cycles - st.cycle_in_line);
         st.cpu_running = false;
         st.cycle_in_line += used;
     }
-    st.cycle_in_line -= cycles;
+}
+
+/* Timer B's event: 20 bus cycles after display enable falls (tools/tbprobe.py:
+ * a handler from cycle 456 of a 50 Hz line, as Hatari has it), the line's
+ * colours taken as the event comes (before the handler changes them for
+ * the next line). Display enable ends at 372, 376 or 464 (the right border
+ * open) and is decided by then; one that ended earlier (164: high
+ * resolution in mid-line; 312: the bottom border's last line) gets its
+ * event at 396, late
+ */
+#define TIMER_B_DELAY   20
+
+static void timer_b(void)
+{
+    if (st.line >= 34) {
+        video_line_end(st.line - 34);       /* (rows from line 34: video.c) */
+    }
+    mfp_timer_event(MFP_TIMER_B);
+}
+
+static void run_line(void)
+{
+    bool fired = false;
+    if (video_line_fetches() && st.monitor != ST_MONITOR_MONO) {
+        static const int ends[] = { 372, 376, 464 };
+        for (int k = 0; k < 3 && !fired; k++) {
+            run_to(ends[k] + TIMER_B_DELAY);
+            int end = video_de_end();
+            if (end < 0) {
+                break;
+            }
+            if (end <= ends[k]) {
+                timer_b();
+                fired = true;
+            }
+        }
+    }
+    run_to(st.line_cycles);
+    st.cycle_in_line = st.halted ? 0 : st.cycle_in_line - st.cpu_line_cycles;
+    bool fetched = video_hline_end();
+    if (!fired) {
+        if (fetched && st.monitor == ST_MONITOR_MONO) {
+            timer_b();                      /* (monochrome lines: at the line's end) */
+        } else if (st.line >= 34) {
+            video_line_end(st.line - 34);
+        }
+    }
 }
 
 void st_run_frame(void)
@@ -481,17 +531,7 @@ void st_run_frame(void)
         st.hbl_pending = true;
         st_update_irq();
 
-        run_cycles(st.cpu_line_cycles);
-
-        /* Display enable falls at the end of each visible line: Timer B
-         * event. The line's colours are the palette as its CPU time ends
-         * (after a Timer B handler from the line before has run)
-         */
-        int visible = st.line - st.first_visible_line;
-        if (visible >= 0 && visible < st.visible_lines) {
-            video_line_end(visible);
-            mfp_timer_event(MFP_TIMER_B);
-        }
+        run_line();
         st.e_phase = (st.e_phase + st.line_cycles) % 10;
         blitter_line_end();
         mfp_advance(st.line_cycles);

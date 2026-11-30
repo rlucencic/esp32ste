@@ -30,15 +30,32 @@ static struct {
 static struct lines {
     uint16_t pal[MAX_LINES][16];
     uint32_t seen[MAX_LINES];               /* the palette version copied */
-    uint32_t changes[MAX_LINES];
+    uint32_t changes[MAX_LINES];            /* (its colours' or its fetch's) */
+    uint32_t addr[MAX_LINES];               /* the line's first fetch */
+    int16_t de_start[MAX_LINES], de_end[MAX_LINES];     /* its display enable (bus cycles) */
 } *s_lines;
 static uint32_t s_pal_changes;              /* all lines' */
+
+/* Rows: a line's fetch and colours, from line 34 (ROW0: the first a 50 Hz
+ * frame shows with its top border open, a 60 Hz or monochrome frame's
+ * first); a normal 50 Hz picture's first line, 63, is row 29. A frame that
+ * opened a border is shown with them (s_bordered): 48 pixels left and
+ * right (cycles 8 to 424 in low resolution) and lines 34 to 309, 416 x 276
+ * as Hatari shows it, its next frame decides again
+ */
+#define ROW0            34
+#define BORDER_LEFT     48
+#define BORDERED_W      416
+#define BORDERED_H      276
+static bool s_bordered;
 
 /* The frame's base, mode, line offset, fine scroll and memory: changes */
 static uint32_t s_geometry;
 static uint32_t s_last_geometry[4];
 
 video_window_t video_window;
+
+static void glue_reset(void);
 
 void video_reset(void)
 {
@@ -50,7 +67,12 @@ void video_reset(void)
         memset(s_lines->seen, 0xFF, sizeof(s_lines->seen));    /* (copied at the next frame) */
     }
     vid.shift_mode = st.monitor == ST_MONITOR_MONO ? 2 : 0;
-    vid.sync = 0x02;
+    glue_reset();
+    /* A reset (the RESET instruction's too) leaves the GLUE at 60 Hz: a
+     * PAL TOS writes 50 Hz itself (os_conf's bit 0), a US one doesn't, as
+     * Hatari has it (until 2026-11-30 50 Hz here: a US TOS stayed there)
+     */
+    vid.sync = 0x00;
     video_start_frame();
 }
 
@@ -72,12 +94,277 @@ static int line_stride(void)
     return bytes_per_line(vid.frame_mode) + extra + vid.frame_line_offset * 2;
 }
 
+/* ---- The GLUE: display enable line by line ------------------------------- */
+
+/* Its decisions, at bus cycles from a line's start, from the sync and mode
+ * registers as written up to then (a write counts from the cycle its
+ * access is in; tools/ovprobe.py's sweeps, as Hatari has them):
+ *   -20 (the line before's)  high resolution: the line stays blank
+ *   -8, -4, 0                high resolution: the left border opens (-4
+ *                            and 0: from cycle 4, 26 bytes more; -4 alone:
+ *                            8, 24; -8 alone: 16, 20; 0 alone: 52, 2)
+ *   20                       high resolution: blank
+ *   28                       60 Hz: from 52 (2 bytes more)
+ *   32                       50 Hz (low or medium): from 56; else blank
+ *   156                      high resolution: ends at 164
+ *   364                      60 Hz: ends at 372 (2 bytes fewer)
+ *   368                      50 Hz: ends at 376; else at 464 (the right
+ *                            border open: 44 bytes more)
+ * So a demo's fullscreen line (high resolution over cycles -4 to 4, 60 Hz
+ * over 368) fetches 230 bytes. Monochrome lines: 0 to 160.
+ */
+#define MAX_WRITES  16
+#define BOTTOM_LAST     308         /* (the vertical display, below) */
+#define BOTTOM_CUT      312
+static struct {
+    struct {
+        int16_t cycle;
+        uint8_t sync, mode;
+    } w[MAX_WRITES];                        /* this line's writes to $FF820A and $FF8260 */
+    int n;
+    uint8_t sync0, mode0;                   /* the two as the line began */
+    bool hi_m20, hi_m8, hi_m4;              /* high resolution at the line before's -20, -8, -4 */
+    uint32_t addr;                          /* the line's first fetch (the counter between lines) */
+    bool vde;                               /* vertical display enable: the line fetches */
+    uint8_t vstate;                         /* 0 before the frame's display, 1 in it, 2 after */
+    uint8_t mid_mode;                       /* the mode in the last line's middle (cycle 200) */
+    uint8_t shown_mode;                     /* in the last display line's that wasn't high */
+    int shown, shown_hi;                    /* this frame's display lines, those high there */
+    bool wide, tall;                        /* this frame opened the left/right, top/bottom border */
+} glue;
+
+static void glue_reset(void)
+{
+    memset(&glue, 0, sizeof(glue));
+    glue.mid_mode = glue.mode0 = vid.shift_mode;
+    glue.sync0 = vid.sync;
+}
+
+typedef struct {
+    int start, end;                         /* bus cycles: no fetch unless start < end */
+} de_t;
+
+static void regs_at(int c, uint8_t *sync, uint8_t *mode)
+{
+    *sync = glue.sync0;
+    *mode = glue.mode0;
+    for (int i = 0; i < glue.n && glue.w[i].cycle <= c; i++) {
+        *sync = glue.w[i].sync;
+        *mode = glue.w[i].mode;
+    }
+}
+
+static bool hi_at(int c)
+{
+    uint8_t sync, mode;
+    regs_at(c, &sync, &mode);
+    return mode == 2;
+}
+
+static bool hz60_at(int c)
+{
+    uint8_t sync, mode;
+    regs_at(c, &sync, &mode);
+    return !(sync & 0x02);
+}
+
+/* The line's display enable as decided up to cycle `upto` (a decision
+ * comes at least 8 cycles before its effect, so a read at `upto` sees the
+ * fetch as it is then)
+ */
+static de_t line_de(int upto)
+{
+    if (st.monitor == ST_MONITOR_MONO) {
+        return (de_t){ 0, 160 };
+    }
+    de_t d = { 56, 376 };
+    if (glue.hi_m20) {
+        return (de_t){ 0, 0 };
+    }
+    if (glue.hi_m4) {
+        d.start = hi_at(0) ? 4 : 8;
+    } else if (glue.hi_m8) {
+        d.start = 16;
+    } else if (hi_at(0)) {
+        d.start = 52;
+    } else if (upto >= 20 && hi_at(20)) {
+        return (de_t){ 0, 0 };
+    } else if (upto >= 28 && !hi_at(28) && hz60_at(28)) {
+        d.start = 52;
+    } else if (upto >= 32 && (hi_at(32) || hz60_at(32))) {
+        return (de_t){ 0, 0 };
+    }
+    if (st.line == BOTTOM_LAST) {
+        d.end = BOTTOM_CUT;                 /* (the bottom border's last line, cut) */
+    } else if (upto >= 156 && hi_at(156)) {
+        d.end = 164;
+    } else if (upto >= 364 && !hi_at(364) && hz60_at(364)) {
+        d.end = 372;
+    } else if (upto >= 368 && (hi_at(368) || hz60_at(368))) {
+        d.end = 464;
+    }
+    return d;
+}
+
+/* The bytes the shifter reads ahead with fine scroll: a 16-pixel group */
+static int scroll_extra(void)
+{
+    return vid.frame_hscroll ? (vid.frame_mode == 0 ? 8 : vid.frame_mode == 1 ? 4 : 2) : 0;
+}
+
+/* The display vertically (tools/vbprobe.py's sweeps, as Hatari has it):
+ * decided at cycle 488 of a line for the next. A 50 Hz frame's display
+ * begins at line 63, or at 34 when it's 60 Hz at line 33's decision (the
+ * top border open); ends after line 262, or when it's 60 Hz at line 262's
+ * decision after 308, whose fetch stops at cycle 312 (the bottom border
+ * open). At 60 Hz lines 34 to 233. The counter takes the screen's base
+ * again at line 310.
+ */
+#define VDE_DECISION    488
+#define TOP_OPEN_LINE   33
+#define RELOAD_LINE     310
+
+static void vertical(int line)
+{
+    if (st.monitor == ST_MONITOR_MONO) {
+        int next = line + 1;
+        glue.vde = next >= st.first_visible_line && next < st.first_visible_line + st.visible_lines;
+        return;
+    }
+    bool hz50 = st.lines_per_frame > 300;
+    int last = st.first_visible_line + st.visible_lines - 1;
+    if (glue.vstate == 0) {
+        if (line == st.first_visible_line - 1 ||
+            (hz50 && line == TOP_OPEN_LINE && hz60_at(VDE_DECISION))) {
+            glue.vstate = 1;
+        }
+    } else if (glue.vstate == 1) {
+        if ((line == last && !(hz50 && hz60_at(VDE_DECISION))) || line == BOTTOM_LAST) {
+            glue.vstate = 2;
+        }
+    }
+    glue.vde = glue.vstate == 1;
+    if (hz50 && line + 1 == RELOAD_LINE) {
+        glue.addr = ((uint32_t)vid.base_hi << 16) | (vid.base_mid << 8) | (vid.base_lo & 0xFE);
+    }
+}
+
+/* A line's end: its fetch done (the next line's address), recorded for the
+ * picture; the registers' writes past the end go to the next line. Says
+ * whether the line fetched (Timer B counts those lines)
+ */
+bool video_hline_end(void)
+{
+    int lc = st.line_cycles;
+    bool fetched = glue.vde;
+    de_t d = { 0, 0 };
+    uint32_t addr = glue.addr;              /* the line's first fetch */
+    if (glue.vde) {
+        d = line_de(lc);
+        int bytes = d.end > d.start ? (d.end - d.start) / 2 + scroll_extra() : 0;
+        if (bytes) {
+            glue.addr += bytes + vid.frame_line_offset * 2;
+            if (st.monitor != ST_MONITOR_MONO) {
+                glue.wide |= d.start < 52 || d.end > 376;
+                glue.tall |= st.line < 63 || st.line > 262;
+            }
+        } else {
+            d.start = d.end = 0;
+        }
+    }
+    int row = st.line - ROW0;
+    if (s_lines != NULL && row >= 0 && row < MAX_LINES &&
+        (s_lines->addr[row] != addr || s_lines->de_start[row] != d.start || s_lines->de_end[row] != d.end)) {
+        s_lines->addr[row] = addr;
+        s_lines->de_start[row] = d.start;
+        s_lines->de_end[row] = d.end;
+        __atomic_signal_fence(__ATOMIC_RELEASE);
+        s_lines->changes[row]++;
+        s_pal_changes++;
+    }
+    vertical(st.line);
+    glue.hi_m20 = hi_at(lc - 20);
+    glue.hi_m8 = hi_at(lc - 8);
+    glue.hi_m4 = hi_at(lc - 4);
+    uint8_t sync0, mode0;
+    regs_at(200, &sync0, &glue.mid_mode);
+    if (glue.vde) {
+        glue.shown++;
+        if (glue.mid_mode == 2) {
+            glue.shown_hi++;
+        } else {
+            glue.shown_mode = glue.mid_mode;
+        }
+    }
+    int n = 0;
+    regs_at(lc - 1, &sync0, &mode0);
+    for (int i = 0; i < glue.n; i++) {
+        if (glue.w[i].cycle >= lc) {
+            glue.w[n] = glue.w[i];
+            glue.w[n++].cycle -= lc;
+        }
+    }
+    glue.n = n;
+    glue.sync0 = sync0;
+    glue.mode0 = mode0;
+    return fetched;
+}
+
+bool video_line_fetches(void)
+{
+    return glue.vde;
+}
+
+/* This line's display enable's end as decided by now (bus cycles); -1: the
+ * line fetches nothing
+ */
+int video_de_end(void)
+{
+    if (!glue.vde) {
+        return -1;
+    }
+    de_t d = line_de(st_bus_cycle_in_line());
+    return d.end > d.start ? d.end : -1;
+}
+
+static void glue_write(void)
+{
+    if (glue.n < MAX_WRITES) {
+        glue.w[glue.n].cycle = (int16_t)st_access_cycle_in_line();
+        glue.w[glue.n].sync = vid.sync;
+        glue.w[glue.n].mode = vid.shift_mode;
+        glue.n++;
+    }
+}
+
 void video_start_frame(void)
 {
+    /* The frame's mode: as most of the last frame's display lines had it in
+     * their middle (cycle 200), away from the few cycles of high
+     * resolution a demo's borders take around a line's start and end
+     * (which a frame may well begin in); without display lines the last
+     * line's. Multisync: the monitor follows it.
+     */
+    uint8_t mode = glue.shown == 0 ? glue.mid_mode :
+                   glue.shown_hi * 2 > glue.shown ? 2 : glue.shown_mode;
+    glue.shown = glue.shown_hi = 0;
+    bool bordered = (glue.wide || glue.tall) && st.monitor != ST_MONITOR_MONO && mode != 2 &&
+                    st.lines_per_frame > 300;
+    if (bordered != s_bordered) {
+        s_bordered = bordered;
+        s_geometry++;
+    }
+    glue.wide = glue.tall = false;
+    if (st.any_resolution) {
+        st_set_monitor(mode == 2 ? ST_MONITOR_MONO : ST_MONITOR_COLOR);
+    }
     vid.frame_base = ((uint32_t)vid.base_hi << 16) | (vid.base_mid << 8) | (vid.base_lo & 0xFE);
-    vid.frame_mode = vid.shift_mode & 3;
+    vid.frame_mode = mode & 3;
     vid.frame_line_offset = vid.line_offset;
     vid.frame_hscroll = vid.hscroll;
+    glue.addr = vid.frame_base;
+    glue.vde = false;
+    glue.vstate = 0;
     update_window();
 
     if (st.monitor == ST_MONITOR_MONO) {
@@ -102,43 +389,31 @@ void video_start_frame(void)
     }
 }
 
-/* Display enable within a line, in bus cycles from the line's start (where
- * HBL is raised): 320 cycles in colour, 160 in monochrome
- */
-#define DE_START_50     56
-#define DE_START_60     52
-#define DE_START_71     0
-
 /* Video address counter: where the shifter is reading right now. While
- * display enable is on the MMU fetches a word every 4 cycles (a colour
- * line's 160 bytes in 320 cycles, a monochrome one's 80 in 160); with fine
- * scroll one 16-pixel group more, fetched before (16 cycles earlier in low
- * resolution). Outside it the counter stands: at the line's start before,
- * at the next line's (the line offset added) after; at the frame's base in
- * the top border, past the last line in the bottom one. Demos sync to it
- * and loaders decode with it (tools/vcprobe.py: as Hatari's)
+ * display enable is on (the GLUE's, above) the MMU fetches a word every 4
+ * cycles (a colour line's 160 bytes in 320 cycles, a monochrome one's 80
+ * in 160); with fine scroll one 16-pixel group more, fetched before (16
+ * cycles earlier in low resolution). Outside it the counter stands: at
+ * the line's start before, at the next line's (the line offset added)
+ * after; at the frame's base in the top border, past the last line in the
+ * bottom one. Demos sync to it and loaders decode with it
+ * (tools/vcprobe.py: as Hatari's)
  */
 static uint32_t video_counter(void)
 {
-    int visible = st.line - st.first_visible_line;
-    int stride = line_stride();
-    if (visible < 0) {
-        return vid.frame_base;
+    if (!glue.vde) {
+        return glue.addr;
     }
-    if (visible >= st.visible_lines) {
-        return vid.frame_base + st.visible_lines * stride;
+    int c = st_access_cycle_in_line();
+    de_t d = line_de(c);
+    if (d.end <= d.start) {
+        return glue.addr;
     }
-    uint32_t line = vid.frame_base + visible * stride;
-    int extra = vid.frame_hscroll ? (vid.frame_mode == 0 ? 8 : vid.frame_mode == 1 ? 4 : 2) : 0;
-    int bytes = bytes_per_line(vid.frame_mode) + extra;
-    int start = (st.monitor == ST_MONITOR_MONO ? DE_START_71 : vid.hz == 60 ? DE_START_60 : DE_START_50) -
-                extra * 2;
-    int c = st_access_cycle_in_line() - start;
-    if (c < 0) {
-        return line;
-    }
-    int fetched = c / 4 * 2;                /* (a read in display enable's first 4 cycles sees none) */
-    return fetched >= bytes ? line + stride : line + fetched;
+    int extra = scroll_extra();
+    int start = d.start - extra * 2;
+    int bytes = (d.end - d.start) / 2 + extra;
+    int fetched = c < start ? 0 : (c - start) / 4 * 2;     /* (none in its first 4 cycles) */
+    return fetched >= bytes ? glue.addr + bytes + vid.frame_line_offset * 2 : glue.addr + fetched;
 }
 
 uint8_t video_read(uint32_t a)
@@ -156,7 +431,7 @@ uint8_t video_read(uint32_t a)
     case 0xFF8209: return video_counter();
     case 0xFF820A: return vid.sync | 0xFC;
     case 0xFF820F: return vid.line_offset;
-    case 0xFF8260: return vid.shift_mode | 0xFC;
+    case 0xFF8260: return vid.shift_mode;   /* (its other bits 0, as Hatari has them) */
     case 0xFF8265: return vid.hscroll;
     }
     return 0xFF;
@@ -192,18 +467,17 @@ void video_write(uint32_t a, uint8_t v)
         break;
     case 0xFF820A:
         vid.sync = v & 0x03;
+        glue_write();
         break;
     case 0xFF820F:
         vid.line_offset = v;
         break;
     case 0xFF8260: {
         uint8_t mode = (v & 3) == 3 ? 0 : (v & 3);
-        if (st.any_resolution) {
-            /* Multisync: the monitor follows the mode */
-            st_set_monitor(mode == 2 ? ST_MONITOR_MONO : ST_MONITOR_COLOR);
+        /* (multisync: the monitor follows at the next frame) */
+        if (st.any_resolution || st.monitor != ST_MONITOR_MONO) {
             vid.shift_mode = mode;
-        } else if (st.monitor != ST_MONITOR_MONO) {
-            vid.shift_mode = mode;
+            glue_write();
         }
         break;
     }
@@ -215,6 +489,11 @@ void video_write(uint32_t a, uint8_t v)
 
 void st_get_screen_mode(st_screen_mode_t *mode)
 {
+    if (s_bordered && vid.frame_mode != 2) {
+        int planes = vid.frame_mode == 0 ? 4 : 2;
+        *mode = (st_screen_mode_t){ BORDERED_W * (planes == 4 ? 1 : 2), BORDERED_H, planes, vid.hz };
+        return;
+    }
     switch (vid.frame_mode) {
     case 0:
         *mode = (st_screen_mode_t){ 320, 200, 4, vid.hz };
@@ -237,8 +516,11 @@ static void update_window(void)
     st_get_screen_mode(&mode);
     uint32_t lo = vid.frame_base, len = 0;
     if (lo < st.ram_size) {
-        /* (the last line's group read ahead for fine scroll included) */
-        len = mode.height * line_stride() + 8;
+        /* (lines of up to 230 bytes with the borders open; the last line's
+         * group read ahead for fine scroll included)
+         */
+        int stride = line_stride() + (mode.planes == 1 ? 0 : 70);
+        len = mode.height * stride + 8;
         len = len > st.ram_size - lo ? st.ram_size - lo : len;
         len = len > (VIDEO_PIECES << VIDEO_PIECE_SHIFT) ? VIDEO_PIECES << VIDEO_PIECE_SHIFT : len;
     }
@@ -336,11 +618,78 @@ static inline uint16_t plane_word(uint32_t group, int plane, int group_bytes, in
     return w;
 }
 
+/* The rows' index of the picture's row y */
+static int row_of(int y)
+{
+    return s_bordered || st.monitor == ST_MONITOR_MONO ? y : y + st.first_visible_line - ROW0;
+}
+
+/* Row y's fetch: its first address, display enable */
+static void row_fetch(int y, uint32_t *addr, int *start, int *end)
+{
+    int r = row_of(y);
+    if (s_lines != NULL && r >= 0 && r < MAX_LINES) {
+        *addr = s_lines->addr[r];
+        *start = s_lines->de_start[r];
+        *end = s_lines->de_end[r];
+    } else {
+        *addr = vid.frame_base + y * line_stride();
+        *start = st.monitor == ST_MONITOR_MONO ? 0 : vid.hz == 60 ? 52 : 56;
+        *end = *start + 320;
+    }
+}
+
+static void render_fetch(uint32_t addr, int hs, uint16_t *out, const uint16_t colors[16],
+                         const st_screen_mode_t *mode);
+
+/* The picture's window (the 320 or 640 pixels of a normal line) from the
+ * row's fetch: a line that began early (the left border open) shows its
+ * later pixels, the cycles outside display enable the border's colour
+ */
 static void render_line(int y, uint16_t *out, const uint16_t colors[16], const st_screen_mode_t *mode)
 {
+    uint32_t addr;
+    int start, end;
+    row_fetch(y, &addr, &start, &end);
+    if (mode->planes == 1) {
+        render_fetch(addr, vid.frame_hscroll, out, colors, mode);
+        return;
+    }
+    int window = s_bordered ? 56 - BORDER_LEFT : vid.hz == 60 ? 52 : 56;  /* the picture's first cycle */
+    int ppc = mode->planes == 4 ? 1 : 2;    /* pixels a cycle */
+    int width = mode->width;
+    if (end <= start) {
+        for (int x = 0; x < width; x++) {
+            out[x] = colors[0];
+        }
+        return;
+    }
+    int skip = (window - start) * ppc;      /* the line's pixels before the window's first */
+    int lead = 0;
+    if (skip < 0) {
+        lead = -skip > width ? width : -skip;
+        skip = 0;
+    }
+    int group_bytes = mode->planes * 2;
+    int hs = skip % 16 + vid.frame_hscroll;
+    uint32_t from = addr + (uint32_t)(skip / 16 + hs / 16) * group_bytes;
+    render_fetch(from, hs % 16, out, colors, mode);
+    if (lead) {
+        memmove(out + lead, out, (width - lead) * sizeof(*out));
+        for (int x = 0; x < lead; x++) {
+            out[x] = colors[0];
+        }
+    }
+    int tail = (end - window) * ppc;
+    for (int x = tail < 0 ? 0 : tail; x < width; x++) {
+        out[x] = colors[0];
+    }
+}
+
+static void render_fetch(uint32_t addr, int hs, uint16_t *out, const uint16_t colors[16],
+                         const st_screen_mode_t *mode)
+{
     int planes = mode->planes;
-    int hs = vid.frame_hscroll;
-    uint32_t addr = vid.frame_base + y * line_stride();
 
     if (planes == 4) {
         for (int x = 0; x < mode->width; x += 16) {
@@ -391,7 +740,8 @@ static void render_line(int y, uint16_t *out, const uint16_t colors[16], const s
 /* Line y's colours: as it was shown (the palette now without the tables) */
 static const uint16_t *line_palette(int y)
 {
-    return s_lines != NULL ? s_lines->pal[y < MAX_LINES ? y : MAX_LINES - 1] : vid.palette;
+    int r = row_of(y);
+    return s_lines != NULL && r >= 0 && r < MAX_LINES ? s_lines->pal[r] : vid.palette;
 }
 
 void st_render_line_rgb565(int y, uint16_t *dst)
@@ -425,12 +775,19 @@ uint32_t st_line_key(int y)
     st_screen_mode_t mode;
     st_get_screen_mode(&mode);
     uint32_t key = s_geometry;
-    if (y < 0 || y >= mode.height || y >= MAX_LINES) {
+    if (y < 0 || y >= mode.height) {
         return key;
     }
-    key += s_lines != NULL ? s_lines->changes[y] : 0;
-    int extra = vid.frame_hscroll ? mode.planes * 2 : 0;
-    uint32_t start = y * line_stride(), end = start + bytes_per_line(vid.frame_mode) + extra;
+    int r = row_of(y);
+    key += s_lines != NULL && r >= 0 && r < MAX_LINES ? s_lines->changes[r] : 0;
+    uint32_t addr;
+    int de_start, de_end;
+    row_fetch(y, &addr, &de_start, &de_end);
+    int bytes = de_end > de_start ? (de_end - de_start) / 2 + scroll_extra() : 0;
+    if (addr < video_window.lo) {
+        return key;
+    }
+    uint32_t start = addr - video_window.lo, end = start + bytes;
     uint32_t len = video_window.len;
     end = end > len ? len : end;
     for (uint32_t p = start >> VIDEO_PIECE_SHIFT; start < end && p <= (end - 1) >> VIDEO_PIECE_SHIFT; p++) {

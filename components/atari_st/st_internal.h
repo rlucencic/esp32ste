@@ -172,6 +172,9 @@ int mfp_ack(void);
 void video_reset(void);
 void video_start_frame(void);
 void video_line_end(int visible);       /* a visible line's colours: as its CPU time ends */
+bool video_hline_end(void);             /* every line's end: its fetch done (the GLUE); fetched? */
+bool video_line_fetches(void);          /* this line is in the display vertically */
+int video_de_end(void);                 /* its display enable's end as decided by now, -1 none */
 
 /* Writes into the screen memory the frame shows, counted per 512 bytes for
  * the presenter's line keys: video_wrote() after every store to RAM
