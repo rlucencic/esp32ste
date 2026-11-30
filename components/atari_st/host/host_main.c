@@ -12,6 +12,7 @@
 #include "st.h"
 #include "m68k.h"
 #include "emudbg.h"
+#include "st_internal.h"
 
 /* Disassemble `count` instructions at `pc` */
 static void disassemble(uint32_t pc, int count)
@@ -108,7 +109,8 @@ void m68k_host_instruction(unsigned int pc)
                (unsigned long)vec_frame_now, pc);
     }
 
-    /* ST_PCLOG=<pc hex>:<frame>: D0-D7 each time pc is reached after that frame */
+    /* ST_PCLOG=<pc hex>:<frame>: the line, the cycle in it and D0-D7 each time pc is
+     * reached after that frame */
     static uint32_t pclog_pc = 1;
     static int pclog_after;
     if (pclog_pc == 1) {
@@ -117,7 +119,8 @@ void m68k_host_instruction(unsigned int pc)
         pclog_after = e && strchr(e, ':') ? atoi(strchr(e, ':') + 1) : 0;
     }
     if (pclog_pc && pc == pclog_pc && (int)vec_frame_now > pclog_after) {
-        printf("-- $%06x frame %lu:", pc, (unsigned long)vec_frame_now);
+        printf("-- $%06x frame %lu line %d cycle %d:", pc, (unsigned long)vec_frame_now, st.line,
+               st_bus_cycle_in_line());
         for (int r = M68K_REG_D0; r <= M68K_REG_D7; r++) {
             printf(" %x", m68k_get_reg(NULL, r));
         }

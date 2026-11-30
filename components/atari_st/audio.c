@@ -94,6 +94,7 @@ static inline uint32_t dma_due(dma_t *d, uint32_t samples)
 static struct {
     dma_t dma;
     uint16_t mw_data, mw_mask;
+    uint64_t mw_start;                  /* bus cycles: the Microwire transfer's start (0 none) */
     int8_t master_db, left_db, right_db;    /* the LMC1992 as set (for the status) */
     uint8_t mix;
     uint64_t frame_base;                /* CPU cycles at the start of this frame */
@@ -128,6 +129,36 @@ static uint64_t now_cycles(void)
 {
     uint32_t c = st.line * st.line_cycles + st_bus_cycle_in_line();
     return emu.frame_base + c;
+}
+
+/* The Microwire shifts a bit out a microsecond (8 bus cycles) from the
+ * data register's write, 16 in all: meanwhile the data register reads as
+ * shifted left (zeros in; 0 once done), the mask as rotated left (itself
+ * again once done). Programs wait for the mask to move, then to come back
+ * (Paradox's Again: `cmpi.w #$7ff,$ffff8924.w / beq`); tools/mwprobe.py,
+ * as Hatari has it
+ */
+#define MW_BIT_CYCLES   8
+
+static int microwire_shifted(void)
+{
+    if (emu.mw_start == 0) {
+        return 16;
+    }
+    uint64_t t = emu.frame_base + st.line * st.line_cycles + st_access_cycle_in_line() - emu.mw_start;
+    return t >= 16 * MW_BIT_CYCLES ? 16 : (int)(t / MW_BIT_CYCLES);
+}
+
+static uint16_t microwire_data(void)
+{
+    int n = microwire_shifted();
+    return n >= 16 ? 0 : (uint16_t)(emu.mw_data << n);
+}
+
+static uint16_t microwire_mask(void)
+{
+    int n = microwire_shifted() & 15;
+    return n ? (uint16_t)(emu.mw_mask << n | emu.mw_mask >> (16 - n)) : emu.mw_mask;
 }
 
 bool audio_dma_active(void)
@@ -171,6 +202,7 @@ void audio_reset(void)
     audio_sync();
     memset(&emu.dma, 0, sizeof(emu.dma));
     emu.mw_data = emu.mw_mask = 0;
+    emu.mw_start = 0;
     push_event(EV_DMA_CONTROL, 0, 0, 0);
 }
 
@@ -236,10 +268,10 @@ uint8_t audio_read(uint32_t a)
     case 0xFF8911: return d->end >> 8;
     case 0xFF8913: return d->end;
     case 0xFF8921: return d->mode;
-    case 0xFF8922: return 0;    /* transfer finished: data shifted out */
-    case 0xFF8923: return 0;
-    case 0xFF8924: return emu.mw_mask >> 8;
-    case 0xFF8925: return emu.mw_mask;
+    case 0xFF8922: return microwire_data() >> 8;
+    case 0xFF8923: return microwire_data();
+    case 0xFF8924: return microwire_mask() >> 8;
+    case 0xFF8925: return microwire_mask();
     }
     return 0;
 }
@@ -267,6 +299,8 @@ void audio_write(uint32_t a, uint8_t v)
     case 0xFF8922: emu.mw_data = (emu.mw_data & 0x00FF) | (v << 8); break;
     case 0xFF8923:
         emu.mw_data = (emu.mw_data & 0xFF00) | v;
+        emu.mw_start = emu.frame_base + st.line * st.line_cycles + st_access_cycle_in_line();
+        emu.mw_start += emu.mw_start == 0;
         microwire_send();
         break;
     case 0xFF8924: emu.mw_mask = (emu.mw_mask & 0x00FF) | (v << 8); break;

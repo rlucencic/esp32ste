@@ -114,6 +114,7 @@ extern st_machine_t st;
 void st_update_irq(void);
 void st_bus_error(uint32_t address, bool write);
 int st_bus_cycle_in_line(void);     /* where the current line is, in bus cycles */
+int st_access_cycle_in_line(void);  /* the same for the bus cycle the CPU's access is in */
 void st_cpu_wait(int bus_cycles);   /* the 68000 waits (I/O, interrupt acknowledge) */
 int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
 bool st_supervisor(void);

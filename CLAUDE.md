@@ -140,6 +140,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/cpuprobe.py` | A floppy whose AUTO program times instructions, I/O accesses and interrupts on the 200 Hz clock, and its results in cycles beside a reference's (see Testing, "The 68000's timing") |
 | `tools/blitprobe.py` | A floppy whose AUTO program times blits in HOG and the shared mode on the 200 Hz clock, and the cycles a line beside a reference's (see Testing, "The blitter's timing") |
 | `tools/clockprobe.py` | A floppy whose AUTO program checks the clock through GEMDOS, XBIOS and both disks' file dates, and its results' check (see Clock) |
+| `tools/vcprobe.py` | A floppy whose AUTO program records the video counter's low byte every 12 cycles after a demo-style sync (50 and 60 Hz, fine scroll, line offset, after HBL), and its records beside a reference's (see Testing, "The video counter") |
+| `tools/mwprobe.py` | A floppy whose AUTO program reads the Microwire's mask and data registers during a transfer, and its reads beside a reference's (see Testing, "The Microwire") |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
 | `../esp32emu/tools/emu_console.py` | Console client |
@@ -201,7 +203,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   instruction); 4 more for LEA/PEA with an index and MOVE with an index on
   both sides, whose two internal 2-cycle gaps are each padded
   (`slot_gaps()` in `st.c`, on the table copy: `st_init()` makes one when
-  the caller gives none); DIVU/DIVS at their real, data-dependent time
+  the caller gives none); 2 fewer for ADD, SUB, AND and OR with an
+  immediate source to a data register in byte and word size and for
+  ADDA/SUBA.W #imm (2026-11-30: Musashi's generator gives every size the
+  long forms' 2 more, so `add.w #1,d1` took 12 in slots, not 8;
+  `adda.w #2,a1` 16, not 12; the same table there); DIVU/DIVS at their real, data-dependent time
   (`CONFIG_M68K_DIVIDE_TIMING`: 0/$FFFF 136, 100000/7 120 on the ST, not
   the table's 140/158); the MFP, YM2149 and $FF8604 (the floppy/hard disk
   register) 4 more an access, the ACIAs 6 and then the E clock's next
@@ -220,7 +226,13 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   under a lock),
   `video.c` (multisync: the monitor follows the mode; below), `blitter.c`
   (below),
-  `psg.c` + `audio.c` (YM and DMA sound, rendered on another task),
+  `psg.c` + `audio.c` (YM and DMA sound, rendered on another task; the
+  Microwire's transfer takes 16 µs from the data register's write, a bit
+  a microsecond: meanwhile the data register reads shifted left, zeros
+  in, and 0 once done, the mask rotated left, itself again once done:
+  programs wait for the mask to move, then to come back; until
+  2026-11-30 it was done at once and Paradox's Again waited forever;
+  `tools/mwprobe.py`, as Hatari),
   `fdc.c` (WD1772 + DMA, timed commands, write track for formatting,
   disk-change via the write-protect sensor; fast, real or auto timing,
   see Testing, "Floppy timing"), `floppy.c` (images),
@@ -239,6 +251,22 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   with the palette of the moment the presenter looked (3D Scroller's text
   was invisible, Sleepwalker's intro magenta, Revenge of the Mutant
   Camels' horizon flat). The tables (16 KB) are in PSRAM on the boards.
+  **The video counter** ($FF8205/07/09, 2026-11-30): the MMU fetches a
+  word every 4 cycles while display enable is on (from cycle 56 of a
+  50 Hz line, 52 at 60 Hz, 0 in monochrome; 320 cycles, 160 in
+  monochrome; with fine scroll the extra group first, 16 cycles earlier
+  in low resolution), counted from the bus cycle the access is in
+  (`st_access_cycle_in_line()`: the instruction's start plus 4 cycles an
+  extension word fetched before the operand, from the PC; a read in
+  display enable's first 4 cycles sees no word yet). Outside it the
+  counter stands: at the line's start before, the next line's (the line
+  offset added) after, the frame's base in the top border, past the
+  last line in the bottom one. Demos sync to it (`lsl` by the low byte)
+  and loaders decode with it: `tools/vcprobe.py`'s records and ULM's
+  loader's 384 reads are Hatari's. Until then a line's 160 bytes were
+  spread over all 512 cycles. Borders aren't opened (overscan isn't
+  emulated): a program that opens them and checks (Enchanted Land's
+  calibration) tries forever.
   **Line keys** (esp32emu's `line_key`): writes into the displayed frame's
   screen memory counted per 512 bytes (`video_wrote()` after every RAM
   store: the CPU's, the blitter's, DMA's and the C: drive's; outside that
@@ -380,6 +408,15 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   leaves LSL.L #1 at 10 and a Bcc.S not taken at 10, not 8. The ST rounds
   the remaining cycles after each instruction instead.
 
+- **A sync hides a counter model's offset, not an instruction's wrong
+  time** (2026-11-30): ULM's loader read the video counter one fetch
+  ahead of Hatari's on every read, and moving the counter's phase
+  changed nothing: its sync (`sub.w #$40,d3 / not.w d3 / lsr.w d3,d3`)
+  absorbs any constant offset. The 4 cycles were `sub.w #$40,d3`
+  itself, 12 in slots instead of 8 (Musashi's table, `slot_gaps()`).
+  Logging each read's line and cycle in both emulators found it at once;
+  `tools/cpuprobe.py` now times the immediate forms.
+
 - **Compare GEMBench in its reference's mode** (2026-11-29): its
   reference is an STE with TOS 2.06 and the blitter in medium resolution.
   In high resolution the display tests measure another amount of work
@@ -462,7 +499,8 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   move by -900,+900 first to reach the bottom-left corner (not the
   top-left: the menu bar opens menus, see the lessons); GEM drags need slow
   movement. `ST_CPU=<MHz>`: the 68000's speed; `ST_PCLOG=<pc>:<frame>`
-  (+ `ST_PCLOG_MEM=a,b`): registers, stack and memory each time pc runs;
+  (+ `ST_PCLOG_MEM=a,b`): the line and the cycle in it, registers, stack
+  and memory each time pc runs;
   `ST_AES=<frame>`: AES calls through TRAP #2 (not the ROM desktop's).
   `ST_KEYCHECK`: every line rendered after each frame, a change under an
   unchanged line key reported. Script `<frame> joy <port> <hex>` (bit 0
@@ -473,7 +511,7 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
 - **The 68000's timing** (`tools/cpuprobe.py make out.st`, 2026-11-29):
   boot TOS 1.62 from it (A:), ~40 s; it writes A:\CPURES.BIN (on a board:
   eject, download the image), `cpuprobe.py show <image> [ref.bin]` gives
-  each test's cycles: 38 instructions and I/O accesses in unrolled loops
+  each test's cycles: 45 instructions and I/O accesses in unrolled loops
   of ~0.5 s with VBL masked (a NOP test and a DBRA one give the clock seen
   and the loop's cost), an MFP Timer A interrupt at 9600 Hz and HBL
   against a NOP baseline of their own length (5 s each: the difference of
@@ -488,7 +526,10 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   the Tab5 at 8 MHz agree with Hatari to within 1% on every line (the
   Tab5 at 98-102% of real time, 2026-11-29; the MaTouch built, not run);
   at 16 MHz the CPU's own cycles are the same and the I/O and interrupt
-  waits, bus time, twice as many.
+  waits, bus time, twice as many. The immediate-source forms (add.w #1,d1
+  ... suba.l #2,a1) added 2026-11-30: the word and byte ones were 12 and
+  `adda.w` 16 against Hatari's 8 and 12, all within 1% since; Hatari can
+  also be started with `--parse <file>` holding the first breakpoint.
 - **The blitter's timing** (`tools/blitprobe.py make out.st`, `show
   <image> [ref.bin]`, the CPU probe's way, 2026-11-29): five blits (a copy,
   an XOR with the destination, a fill, a copy with FXSR and a skew, one
@@ -497,6 +538,32 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   68000's turn is 64 of its accesses, not a time), each at 40 and 80
   lines: the cycles a line, and the rest. Against Hatari: HOG the same,
   the TAS wait within 3% (the copy exactly), the polls within 1-5%.
+- **The video counter** (`tools/vcprobe.py make out.st`, `show <image>
+  [ref.bin]`, 2026-11-30; Hatari's breakpoint saves `savebin out.bin
+  0x60000 0x3000`): with interrupts masked each test waits for the
+  counter at the screen's base, syncs to its first change as demos do
+  and records the low byte 2700 times, 12 cycles apart (63 lines). 50 Hz,
+  60 Hz and fine scroll 4: every record Hatari's. The HBL test (a STOP
+  woken by HBL) doesn't pin display enable to HBL better than ~12 cycles:
+  HBL stays pending while masked, so a STOP often wakes at once. Hatari's
+  line offset test sits in a two-value loop (not compared). A US TOS
+  boots at 50 Hz here and 60 in Hatari (Open items): the probe sets 50 Hz
+  first. A sync cancels a constant offset in the counter's model, so
+  the probe alone can't place the counter against the CPU: ULM's loader
+  (Dark Side of the Spoon, Syntax Terror, Punish your Machine: `lea
+  $8209.w,a1`, a wait for $40, `lsr.w` by 63 less the bytes late, then a
+  key from the counter for 384 longs) did: the host's `ST_PCLOG` (the line
+  and cycle now) against Hatari's `lock default` / `lock registers` at
+  a `:trace :lock` breakpoint gave the same cycles and, once
+  `sub.w #$40,d3` took 8, the same 384 bytes. The loaders then fail in
+  their next stage (a protection with CHK/TAS/TRAPV traps: not the
+  prefetch, a host build with Musashi's made no difference).
+- **The Microwire** (`tools/mwprobe.py`, 2026-11-30, the same way, 256
+  bytes from $60000): the mask and data registers read 64 times, 16
+  cycles apart, after a write of $07FF and $04E8: all 128 words Hatari's
+  (the mask rotated 1, 3, ... 15 bits, then $07FF; the data shifted, then
+  0). Paradox's Again (2008) runs through its parts on the host and the
+  Tab5 (100%, core 1 ~31%).
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
   "Delta Labs 165" disk at downloads.atari-home.de; the card's
   `st/GEMBENCH.ST`) runs in the host build from C: or A:. Like for like
@@ -713,6 +780,14 @@ by hand and Fdatime's dates kept on both drives.
 ## Open items
 
 - `.STX` (Pasti) images are not supported; `.MSA` is read-only.
+- No border removal (overscan) and one palette a line, as it stands at
+  the line's end: fullscreen demos and intros (European Demos, Phaleon,
+  Overscan Demos, Turrican II's and Vroom's crack intros) show garbage or
+  a wrong picture, and Enchanted Land calibrates its borders forever (a
+  title survey against Hatari, 2026-11-30).
+- A US TOS starts at 50 Hz here, 60 on a real STE and in Hatari:
+  `st_reset()` makes memory valid so TOS skips its sizing, and with it
+  TOS's own write of $FF820A.
 - No FPU, no MIDI, no Mega STE features.
 - ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
   "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's

@@ -57,6 +57,14 @@ TESTS = [
     ('pea 0(a0,d0.w) + addq.l #4,sp', [0x4870, 0x0000, 0x588F], 16, 28, []),
     ('add.l -(a0),d1', [0xD2A0], 8, 16, [0x207C, 0x000F, 0x0000]),    # (a0 = $f0000)
     ('lsl.l d3,d1 (63)', [0xE7A9], 16, 134, []),
+    # an immediate source (Musashi's table: 2 more for the word sizes too)
+    ('add.w #1,d1', [0xD27C, 0x0001], 32, 8, []),
+    ('sub.b #1,d1', [0x923C, 0x0001], 32, 8, []),
+    ('and.w #$ffff,d1', [0xC27C, 0xFFFF], 32, 8, []),
+    ('or.w #0,d1', [0x827C, 0x0000], 32, 8, []),
+    ('add.l #1,d1', [0xD2BC, 0x0000, 0x0001], 32, 16, []),
+    ('adda.w #2,a1', [0xD2FC, 0x0002], 32, 12, []),
+    ('suba.l #2,a1', [0x93FC, 0x0000, 0x0002], 32, 16, []),
     ('move.w (a2),d1 (ROM)', [0x3212], 64, 8, []),
     ('movem.l (a0),d1/a1/a3/a4', [0x4CD0, 0x1A02], 16, 44, []),
     ('bra.w to the next', [0x6000, 0x0002], 32, 10, []),

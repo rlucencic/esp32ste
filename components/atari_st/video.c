@@ -102,7 +102,22 @@ void video_start_frame(void)
     }
 }
 
-/* Video address counter: where the shifter is reading right now */
+/* Display enable within a line, in bus cycles from the line's start (where
+ * HBL is raised): 320 cycles in colour, 160 in monochrome
+ */
+#define DE_START_50     56
+#define DE_START_60     52
+#define DE_START_71     0
+
+/* Video address counter: where the shifter is reading right now. While
+ * display enable is on the MMU fetches a word every 4 cycles (a colour
+ * line's 160 bytes in 320 cycles, a monochrome one's 80 in 160); with fine
+ * scroll one 16-pixel group more, fetched before (16 cycles earlier in low
+ * resolution). Outside it the counter stands: at the line's start before,
+ * at the next line's (the line offset added) after; at the frame's base in
+ * the top border, past the last line in the bottom one. Demos sync to it
+ * and loaders decode with it (tools/vcprobe.py: as Hatari's)
+ */
 static uint32_t video_counter(void)
 {
     int visible = st.line - st.first_visible_line;
@@ -113,9 +128,17 @@ static uint32_t video_counter(void)
     if (visible >= st.visible_lines) {
         return vid.frame_base + st.visible_lines * stride;
     }
-    int cycle = st_bus_cycle_in_line();
-    int bytes = cycle * bytes_per_line(vid.frame_mode) / st.line_cycles;
-    return vid.frame_base + visible * stride + (bytes & ~1);
+    uint32_t line = vid.frame_base + visible * stride;
+    int extra = vid.frame_hscroll ? (vid.frame_mode == 0 ? 8 : vid.frame_mode == 1 ? 4 : 2) : 0;
+    int bytes = bytes_per_line(vid.frame_mode) + extra;
+    int start = (st.monitor == ST_MONITOR_MONO ? DE_START_71 : vid.hz == 60 ? DE_START_60 : DE_START_50) -
+                extra * 2;
+    int c = st_access_cycle_in_line() - start;
+    if (c < 0) {
+        return line;
+    }
+    int fetched = c / 4 * 2;                /* (a read in display enable's first 4 cycles sees none) */
+    return fetched >= bytes ? line + stride : line + fetched;
 }
 
 uint8_t video_read(uint32_t a)
