@@ -420,7 +420,10 @@ unsigned st_cpu_speed(void)
 }
 
 /* Run the 68000 to bus cycle `bus` of the line (cycle_in_line carries the
- * overshoot of the previous line, and keeps this run's)
+ * overshoot of the previous line, and keeps this run's), stopping at each
+ * MFP timer's underflow whose interrupt is enabled: the MFP brought up to
+ * then requests it, and the 68000 takes it after the instruction it was
+ * in (Musashi samples the interrupt lines as a slice starts)
  */
 static void run_to(int bus)
 {
@@ -434,20 +437,39 @@ static void run_to(int bus)
     int cycles = bus >= st.line_cycles ? st.cpu_line_cycles :
                  (int)((int64_t)bus * st.cpu_line_cycles / st.line_cycles);
     while (st.cycle_in_line < cycles) {
+        uint64_t now = st_bus_now();
+        uint64_t event = mfp_next_event();
+        if (event <= now) {
+            mfp_sync(now);
+            event = mfp_next_event();
+        }
+        int limit = cycles;
+        if (event - st.line_bus < (uint64_t)st.line_cycles) {
+            /* (on the 4-cycle grid: Musashi rounds the slice's remaining
+             * cycles, so a slice that ends off it moves every instruction
+             * after it off the line's bus slots)
+             */
+            int at = (int)(event - st.line_bus);
+            int cpu = (int)(((int64_t)at * st.cpu_line_cycles + st.line_cycles - 1) / st.line_cycles + 3) & ~3;
+            limit = cpu < limit ? cpu : limit;
+            limit = limit > st.cycle_in_line ? limit : st.cycle_in_line + 1;
+        }
         st.cpu_running = true;
-        int used = m68k_execute(cycles - st.cycle_in_line);
+        int used = m68k_execute(limit - st.cycle_in_line);
         st.cpu_running = false;
         st.cycle_in_line += used;
     }
 }
 
-/* Timer B's event: 20 bus cycles after display enable falls (tools/tbprobe.py:
- * a handler from cycle 456 of a 50 Hz line, as Hatari has it). Display
- * enable ends at 372, 376 or 464 (the right border open) and is decided by
- * then; one that ended earlier (164: high resolution in mid-line; 312: the
- * bottom border's last line) gets its event at 396, late
+/* Timer B's event: 24 bus cycles after display enable falls (tools/tbprobe.py:
+ * a handler from cycle 456 of a 50 Hz line, as Hatari has it; 20 until
+ * 2026-11-30, when the probe measured a frame begun at 60 Hz, display
+ * enable from 52, as a 50 Hz one). Display enable ends at 372, 376 or 464
+ * (the right border open) and is decided by then; one that ended earlier
+ * (164: high resolution in mid-line; 312: the bottom border's last line)
+ * gets its event at 400, late
  */
-#define TIMER_B_DELAY   20
+#define TIMER_B_DELAY   24
 
 static void timer_b(void)
 {
@@ -473,6 +495,7 @@ static void run_line(void)
     }
     run_to(st.line_cycles);
     st.cycle_in_line = st.halted ? 0 : st.cycle_in_line - st.cpu_line_cycles;
+    st.line_bus += st.line_cycles;          /* (the overshoot is the next line's) */
     bool fetched = video_hline_end();
     if (!fired && fetched && st.monitor == ST_MONITOR_MONO) {
         timer_b();                          /* (monochrome lines: at the line's end) */
@@ -494,7 +517,7 @@ void st_run_frame(void)
         run_line();
         st.e_phase = (st.e_phase + st.line_cycles) % 10;
         blitter_line_end();
-        mfp_advance(st.line_cycles);
+        mfp_sync(st.line_bus);              /* (the line's end: the next one's start) */
         acia_advance(st.line_cycles);
         fdc_advance(st.line_cycles);
         audio_sync();

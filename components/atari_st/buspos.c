@@ -37,6 +37,27 @@ int st_bus_cycle_in_line(void)
     return to_bus(st.cycle_in_line + (st.cpu_running ? cycles_run() : 0));
 }
 
+/* The instruction writes memory that a 68000 reads first and Musashi
+ * doesn't: CLR, Scc, MOVE from SR (their time in the table has the read;
+ * the I/O's wait states for it and its side effects not)
+ */
+bool st_cpu_reads_first(void)
+{
+    unsigned ir = REG_IR;
+    return (ir & 0xFF00) == 0x4200 || (ir & 0xFFC0) == 0x40C0 ||
+           ((ir & 0xF0C0) == 0x50C0 && (ir & 0x38) != 0x08);
+}
+
+uint64_t st_bus_now(void)
+{
+    return st.line_bus + st_bus_cycle_in_line();
+}
+
+uint64_t st_access_now(void)
+{
+    return st.line_bus + st_access_cycle_in_line();
+}
+
 /* Where in the line the CPU's current access is. Musashi charges an
  * instruction's cycles after its handler, so st_bus_cycle_in_line() is
  * the instruction's start; an operand comes after the extension words

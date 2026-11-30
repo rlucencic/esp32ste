@@ -4,27 +4,33 @@ In order: "what's next" is the first item here. Each one says why, where,
 how, how it's checked, and roughly how big it is. Done items leave this
 list (what they taught goes into CLAUDE.md); the others keep their
 numbers. Smaller open points are in CLAUDE.md, "Open items". Items 1-6
-are done (the last, a US TOS at 60 Hz, 2026-11-30), 7's borders and
-colours within a line too; 7's rest and 8 come from the title survey
-against Hatari (2026-11-30, `build/st-survey-2026-11-30/`, not in git).
+are done (the last, a US TOS at 60 Hz, 2026-11-30), 7's borders,
+colours within a line and the MFP's timers too; 7's rest and 8 come from
+the title survey against Hatari (2026-11-30, `build/st-survey-2026-11-30/`,
+not in git).
 
 ## 7. Overscan: the rest
 
 The borders (the GLUE line by line, the top and bottom borders, Timer B
-at display enable's end, a bordered 416 x 276 picture) and colours
-within a line (each palette write at its pixel) are done (2026-11-30;
-CLAUDE.md, "The GLUE and the borders", "Colours within a line"). Left:
+at display enable's end, a bordered 416 x 276 picture), colours within a
+line (each palette write at its pixel) and the MFP's timers to the cycle
+(The Overscan Demos' full screen) are done (2026-11-30; CLAUDE.md, "The
+GLUE and the borders", "Colours within a line", "The MFP's timers").
+Left:
 
-- Why: The Overscan Demos' pictures are still garbage here (Hatari: its
-  flag picture at frame 2750); 60 Hz frames' top and bottom borders
-  don't open (only 50 Hz's).
-- Where: `video.c` (the GLUE's vertical decisions at 60 Hz); for The
-  Overscan Demos, what it does first (its own sync, a line length the
-  GLUE doesn't give yet?).
-- How: the demo against Hatari as the video counter was found (CLAUDE.md,
-  Testing: `ST_PCLOG`'s line and cycle against Hatari's `lock` at a
-  breakpoint); `tools/vbprobe.py` with a 60 Hz frame for the borders.
-- Check: its pictures against Hatari's AVI frames; vbprobe's sweeps.
+- Why: 60 Hz frames' top and bottom borders don't open (only 50 Hz's).
+  The Overscan Demos shear 28% of their frames here, 8% in Hatari: the
+  frames whose line-34 50 Hz write comes at cycle 32, which follows the
+  Timer B interrupt's latency over its main loop's ACIA poll (E clock).
+- Where: `video.c` (the GLUE's vertical decisions at 60 Hz); for the
+  demo, the E clock's phase against the frame (`st.e_phase`, which starts
+  at 0 at power-on) and the 68000's interrupt sampling during an E-clock
+  wait.
+- How: `tools/vbprobe.py` with a 60 Hz frame for the borders; for the
+  demo, the write's cycle frame by frame against Hatari's (CLAUDE.md,
+  Testing, "The MFP's timers"; a breakpoint's cycle may be 4 late, see
+  Lessons), and a probe that times an interrupt over an ACIA poll.
+- Check: vbprobe's sweeps; the demo's sheared frames' share.
   Medium: a day.
 
 ## 8. Titles that still fail

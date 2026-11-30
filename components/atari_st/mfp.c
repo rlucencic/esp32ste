@@ -1,9 +1,16 @@
 /*
  * MC68901 MFP at $FFFA01-$FFFA2F (odd bytes): GPIP, interrupt controller,
- * timers A-D. Timers advance once per scanline. The USART is a stub that is
- * always ready to send.
+ * timers A-D. The timers count in bus time: brought up to the access's
+ * cycle before every register access, to each line's end, and to the next
+ * underflow whose interrupt is enabled (the frame loop stops the 68000
+ * there: mfp_next_event()). Until 2026-11-30 they counted at line ends
+ * only: a data register read mid-line was up to a line stale and an
+ * interrupt up to a line late (The Overscan Demos' calibration read
+ * Timer B 11 counts off and its full screen never synced). The USART is
+ * a stub that is always ready to send.
  */
 #include <string.h>
+#include "m68k.h"
 #include "st_internal.h"
 
 enum {
@@ -29,6 +36,7 @@ typedef struct {
     uint8_t reload;         /* data register (0 means 256) */
     uint8_t counter;
     uint32_t prescale_acc;  /* MFP clocks towards the next count */
+    uint64_t clock_frac;    /* bus-to-MFP clock conversion remainder, from its start */
 } mfp_timer_t;
 
 static struct {
@@ -38,7 +46,7 @@ static struct {
     uint16_t ier, ipr, isr, imr;    /* bit n = channel n */
     mfp_timer_t timer[4];
     uint8_t scr, ucr, rsr, tsr;
-    uint64_t clock_frac;    /* CPU-to-MFP clock conversion remainder */
+    uint64_t time;          /* the bus time the timers are counted to */
 } mfp;
 
 /* Highest pending, unmasked channel allowed through by the in-service bits */
@@ -116,6 +124,7 @@ void mfp_reset(void)
         lines &= ~(1u << MFP_GPIP_MONO);
     }
     memset(&mfp, 0, sizeof(mfp));
+    mfp.time = st_bus_now();
     mfp.gpip_in = lines;
     mfp.tsr = TSR_BUFFER_EMPTY;
 }
@@ -138,7 +147,13 @@ static void timer_set_mode(int t, uint8_t mode)
 {
     mfp_timer_t *tm = &mfp.timer[t];
     if (tm->mode == 0 && mode != 0) {
-        tm->prescale_acc = 0;
+        /* its MFP clocks from the start, the first counted with it: the
+         * first count a prescaler period less one clock after the write
+         * (tools/mfpprobe.py's reads, as Hatari has them: the MFP clock's
+         * own phase, and a whole period, made them up to 2 clocks later)
+         */
+        tm->prescale_acc = 1;
+        tm->clock_frac = 0;
     }
     tm->mode = mode;
 }
@@ -174,26 +189,59 @@ void mfp_timer_event(int t)
     }
 }
 
-void mfp_advance(int cpu_cycles)
+void mfp_sync(uint64_t now)
 {
-    mfp.clock_frac += (uint64_t)cpu_cycles * ST_MFP_HZ;
-    uint32_t ticks = mfp.clock_frac / ST_CPU_HZ;
-    mfp.clock_frac %= ST_CPU_HZ;
-
+    if (now <= mfp.time) {
+        return;
+    }
+    uint64_t bus = now - mfp.time;
+    mfp.time = now;
     for (int t = 0; t < 4; t++) {
         mfp_timer_t *tm = &mfp.timer[t];
         if (tm->mode == 0 || tm->mode == TIMER_EVENT_MODE) {
             continue;
         }
         /* Delay mode (1-7) and pulse width mode (9-15, treated as delay) */
+        tm->clock_frac += bus * ST_MFP_HZ;
+        uint64_t ticks = tm->clock_frac / ST_CPU_HZ;
+        tm->clock_frac %= ST_CPU_HZ;
         uint32_t div = prescale[tm->mode & 7];
-        tm->prescale_acc += ticks;
-        uint32_t counts = tm->prescale_acc / div;
-        tm->prescale_acc %= div;
-        if (counts) {
-            timer_count(t, counts);
+        uint64_t acc = tm->prescale_acc + ticks;
+        tm->prescale_acc = acc % div;
+        if (acc >= div) {
+            timer_count(t, (uint32_t)(acc / div));
         }
     }
+}
+
+/* When the 68000 takes the next timer interrupt (IER and IMR enabled), in
+ * bus time: the frame loop stops it at the first bus slot from there. The
+ * MFP asserts its interrupt some cycles after the count runs out and the
+ * 68000 samples it in its instruction's last bus cycle: 8 cycles in all
+ * (tools/mfpprobe.py's 14 handlers start as Hatari's with 7 and 8, not 6
+ * or 9). A read of IPR in between sees the bit at once
+ */
+#define IRQ_DELAY   8
+
+uint64_t mfp_next_event(void)
+{
+    uint64_t next = ~(uint64_t)0;
+    for (int t = 0; t < 4; t++) {
+        mfp_timer_t *tm = &mfp.timer[t];
+        if (tm->mode == 0 || tm->mode == TIMER_EVENT_MODE ||
+            !(mfp.ier & mfp.imr & (1u << timer_channel[t]))) {
+            continue;
+        }
+        uint32_t div = prescale[tm->mode & 7];
+        uint32_t counter = tm->counter ? tm->counter : 256;
+        uint64_t ticks = (div - tm->prescale_acc) + (uint64_t)(counter - 1) * div;
+        /* the first bus cycle by which clock_frac has made that many ticks */
+        uint64_t bus = (ticks * ST_CPU_HZ - tm->clock_frac + ST_MFP_HZ - 1) / ST_MFP_HZ;
+        if (mfp.time + bus + IRQ_DELAY < next) {
+            next = mfp.time + bus + IRQ_DELAY;
+        }
+    }
+    return next;
 }
 
 uint8_t mfp_read(uint32_t a)
@@ -201,6 +249,7 @@ uint8_t mfp_read(uint32_t a)
     if ((a & 1) == 0 || (a & 0x3F) > 0x2F) {
         return 0xFF;
     }
+    mfp_sync(st_access_now());
     switch ((a & 0x3F) >> 1) {
     case REG_GPIP:  return (mfp.gpip_in & ~mfp.ddr) | (mfp.gpip_out & mfp.ddr);
     case REG_AER:   return mfp.aer;
@@ -235,7 +284,9 @@ void mfp_write(uint32_t a, uint8_t v)
     if ((a & 1) == 0 || (a & 0x3F) > 0x2F) {
         return;
     }
-    switch ((a & 0x3F) >> 1) {
+    mfp_sync(st_access_now());
+    int reg = (a & 0x3F) >> 1;
+    switch (reg) {
     case REG_GPIP:
         mfp.gpip_out = v;
         break;
@@ -301,4 +352,11 @@ void mfp_write(uint32_t a, uint8_t v)
     case REG_UDR:   break;
     }
     st_update_irq();
+    /* A timer started or changed, an interrupt enabled: the next event may
+     * come sooner than the frame loop planned the 68000's slice for
+     */
+    if (st.cpu_running && (reg == REG_IERA || reg == REG_IERB || reg == REG_IMRA || reg == REG_IMRB ||
+                           (reg >= REG_TACR && reg <= REG_TDDR))) {
+        m68k_end_timeslice();
+    }
 }

@@ -139,6 +139,10 @@ static void slow_write8(uint32_t a, uint8_t v)
         if (!st_supervisor()) {
             st_bus_error(a, true);
         }
+        if (st_cpu_reads_first()) {
+            st_io_wait(a);                  /* (CLR's read: its wait, its side effects) */
+            (void)st_io_read8(a);
+        }
         st_io_wait(a);
         st_io_write8(a, v);
         return;
@@ -170,6 +174,15 @@ static void slow_write16(uint32_t a, uint16_t v)
     if (a >= IO_START) {
         if (!st_supervisor()) {
             st_bus_error(a, true);
+        }
+        if (st_cpu_reads_first()) {
+            /* CLR's read first (The Overscan Demos' clr.b $fffa1b took 20
+             * cycles here, 24 on a 68000 and in Hatari: its full screen
+             * synced 4 cycles early)
+             */
+            st_io_wait(a);
+            (void)st_io_read8(a);
+            (void)st_io_read8(a + 1);
         }
         st_io_wait(a);
         st_io_write16(a, v);

@@ -44,6 +44,15 @@ def program():
     w(0x42A7, 0x3F3C, 0x0020, 0x4E41, 0x5C8F)   # Super(0)
     w(0x46FC, 0x2700)
     w(0x11FC, 0x0002, 0x820A)               # 50 Hz
+    # two frames on (VBLs, TOS's _frclock): the lines then 50 Hz ones (a
+    # frame begun at 60 Hz has display enable from 52, the formula 4 more)
+    w(0x46FC, 0x2300)                       # move.w #$2300,sr
+    w(0x2038, 0x0466)                       # move.l $466.w,d0
+    w(0x5480)                               # addq.l #2,d0
+    a.label('frames')
+    w(0xB0B8, 0x0466)                       # cmp.l $466.w,d0
+    a.branch(0x6E00, 'frames')              # bgt.w frames
+    w(0x46FC, 0x2700)
     for i, reg in enumerate((0xFA07, 0xFA09, 0xFA13, 0xFA15, 0xFA1B, 0xFA21)):
         w(0x13F8, reg); a.l(RES + 0xE0 + i)     # IERA, IERB, IMRA, IMRB, TBCR, TBDR kept
     w(0x23F8, 0x0120); a.l(RES + 0xF0)      # Timer B's vector kept

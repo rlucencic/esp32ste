@@ -29,7 +29,7 @@ bool ahdi_partition_space(const diskspace_disk_t *disk, uint64_t base, uint64_t 
 #define ST_LOGW(fmt, ...)   printf("W st: " fmt "\n", ##__VA_ARGS__)
 #endif
 
-#define ST_CPU_HZ           8010613     /* 32.084988 MHz / 4 */
+#define ST_CPU_HZ           8021247     /* 32.084988 MHz / 4: a PAL STE (until 2026-11-30 8010613, an NTSC ST's) */
 #define ST_MFP_HZ           2457600
 #define ST_OP_SYNC_CLOCK    0x000F      /* native call from the TOS timer */
 
@@ -100,6 +100,7 @@ typedef struct {
     int first_visible_line;
     int visible_lines;
     int cycle_in_line;              /* CPU cycles run in the current line */
+    uint64_t line_bus;              /* bus cycles since power-on as the current line began */
     int e_phase;                    /* bus cycles since the E clock's last edge as the line began */
     bool cpu_running;               /* inside m68k_execute() */
     uint32_t frames;
@@ -116,6 +117,9 @@ void st_bus_error(uint32_t address, bool write);
 int st_bus_cycle_in_line(void);     /* where the current line is, in bus cycles */
 int st_access_cycle_in_line(void);  /* the same for the bus cycle the CPU's access is in */
 int st_write_cycle_in_line(uint32_t a, bool need);  /* its write of the word at a (the palette) */
+bool st_cpu_reads_first(void);      /* the instruction's write a 68000 reads first (CLR, Scc) */
+uint64_t st_bus_now(void);          /* bus cycles since power-on: the CPU's instruction */
+uint64_t st_access_now(void);       /* the same for its access */
 void st_cpu_wait(int bus_cycles);   /* the 68000 waits (I/O, interrupt acknowledge) */
 int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
 bool st_supervisor(void);
@@ -164,7 +168,8 @@ void mfp_reset(void);
 uint8_t mfp_read(uint32_t address);
 void mfp_write(uint32_t address, uint8_t value);
 void mfp_set_gpip(int line, bool level);
-void mfp_advance(int cpu_cycles);
+void mfp_sync(uint64_t now);            /* the timers counted to bus time `now` */
+uint64_t mfp_next_event(void);          /* the next interrupt's underflow (bus time), or ~0 */
 void mfp_timer_event(int timer);
 bool mfp_irq(void);
 int mfp_ack(void);

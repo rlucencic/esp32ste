@@ -213,7 +213,7 @@ static void every_second(void)
  *
  * 8 or 16 MHz. The MaTouch runs at 8 MHz only (SETTINGS_CPU_CHOICE).
  */
-#define ST_MHZ(speed)   (8.010613f * (speed) / ST_CPU_SPEED_8MHZ)
+#define ST_MHZ(speed)   (8.021247f * (speed) / ST_CPU_SPEED_8MHZ)     /* (a PAL STE's 32.084988 MHz / 4) */
 
 /* The emulation task sets the speed before each frame: the setting may
  * change on another task (setup screen, console) at any time

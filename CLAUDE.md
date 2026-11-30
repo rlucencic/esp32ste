@@ -143,8 +143,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/vcprobe.py` | A floppy whose AUTO program records the video counter's low byte every 12 cycles after a demo-style sync (50 and 60 Hz, fine scroll, line offset, after HBL), and its records beside a reference's (see Testing, "The video counter") |
 | `tools/mwprobe.py` | A floppy whose AUTO program reads the Microwire's mask and data registers during a transfer, and its reads beside a reference's (see Testing, "The Microwire") |
 | `tools/ovprobe.py` | A floppy whose AUTO program switches 60 Hz or high resolution for 8-16 cycles at a sweep of positions in a line and records each line's fetch (left and right borders, see Testing, "The borders") |
-| `tools/vbprobe.py` | The same for the top and bottom borders: 60 Hz at a line and cycle, the counter at each line around them |
+| `tools/vbprobe.py` | The same for the top and bottom borders: 60 Hz at a line and cycle, the counter at each line around them (`step`: lines begun at 60 Hz; `start34`: the top border's first line's counter) |
 | `tools/tbprobe.py` | A floppy whose Timer B handler (event count) records the counter into the next line: when the interrupt comes |
+| `tools/mfpprobe.py` | A floppy that reads a running MFP timer's count at a sweep of cycles after its start, and times its interrupt against an `addq` count |
 | `tools/palprobe.py` | A floppy that writes a colour at a sweep of cycles, a position a line, with `move.w`, `move.l`, `movem.l` or `clr.w`: where a palette write shows (see Testing, "Colours within a line") |
 | `tools/spcref.py` | A Spectrum 512 `.SPC` picture as its format says it shows (the colours' places in a line), and a host's or board's picture checked against it pixel by pixel |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
@@ -184,14 +185,29 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 - RAM/ROM stored with each 16-bit word in host order (byte n at index n^1).
 - `st.c` frame loop: per scanline run CPU cycles, Timer B, MFP, ACIA, FDC,
   audio. GLUE interrupts, bus errors, halt handling, `st_ram_free()`.
-  Timer B's event comes 20 cycles after the line's display enable falls
+  Timer B's event comes 24 cycles after the line's display enable falls
   (a handler from cycle 456 of a 50 Hz line, `tools/tbprobe.py`, as
-  Hatari): `run_line()` stops the CPU there (396, 400 or 484 with the
+  Hatari): `run_line()` stops the CPU there (400, 404 or 488 with the
   right border open, as the GLUE decided by then) and raises the event;
   until 2026-11-30 it came at the line's end, ~110 cycles late (Life's a
-  Bitch's bottom border never opened). Monochrome lines: at their end.
+  Bitch's bottom border never opened), then 20 cycles after (the probe
+  had measured a frame begun at 60 Hz). Monochrome lines: at their end.
   Where the 68000 is in the line (its instruction, its access, its
-  write) is `buspos.c`'s, from Musashi's state read directly.
+  write) is `buspos.c`'s, from Musashi's state read directly; bus time
+  since power-on is `st.line_bus` plus that (`st_bus_now()`).
+  **The MFP's timers** (2026-11-30, `mfp.c`) count in bus time: brought
+  up to the access's cycle before every register access (a running
+  timer's data register read mid-line is its count then), to each line's
+  end, and to the next underflow whose interrupt is enabled (IER and
+  IMR): `run_to()` runs the 68000 only to 8 cycles after it, on the
+  4-cycle grid (`mfp_next_event()`), so the 68000 takes it at the
+  instruction boundary a real one would. A timer counts its MFP clocks
+  (2457600 Hz against the 8021247 Hz bus) from its start, the first
+  counted with the write. `tools/mfpprobe.py`: 32 rows of reads and 14
+  interrupts, all Hatari's. Until then they counted at line ends: a read
+  up to a line stale, an interrupt up to a line late (The Overscan Demos'
+  calibration read Timer B 11 counts off and its full screen never
+  synced).
 - **CPU speed** (`st_set_cpu_speed()`, 1/256 of 8 MHz): the 68000 runs
   `cpu_line_cycles` (`line_cycles` x speed) per scanline, everything else
   keeps bus time (`line_cycles`, 8 MHz). The three places that read the
@@ -223,7 +239,10 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   esp32emu's `m68kmake.c`, 2026-11-30, for every machine); DIVU/DIVS at their real, data-dependent time
   (`CONFIG_M68K_DIVIDE_TIMING`: 0/$FFFF 136, 100000/7 120 on the ST, not
   the table's 140/158); the MFP, YM2149 and $FF8604 (the floppy/hard disk
-  register) 4 more an access, the ACIAs 6 and then the E clock's next
+  register) 4 more an access (CLR, Scc and MOVE from SR to I/O read it
+  first, as a 68000 does and Musashi doesn't: that wait and the read's
+  side effects too, `mem.c`; The Overscan Demos' `clr.b $fffa1b.w` was 4
+  cycles short), the ACIAs 6 and then the E clock's next
   edge (`io.c`'s `st_io_wait()`, from `mem.c`'s I/O paths; the E clock's
   phase is `st.e_phase`, a line's start, bus time / 10); the interrupt
   acknowledge: the MFP's 12 more (56 an interrupt; Musashi charged 4
@@ -234,7 +253,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   ran ~20% fast on typical code (Highly Side's parts 248 frames apart
   instead of Hatari's 309, now 305-310).
 - `mem.c` memory map, `io.c` I/O map (unmapped I/O raises bus errors; TOS
-  probes hardware that way), `mfp.c`, `acia.c` (IKBD, clock from `time()`; its input queue is fed by several
+  probes hardware that way), `mfp.c` (above), `acia.c` (IKBD, clock from `time()`; its input queue is fed by several
   tasks, Bluetooth, USB, the Tab5 Keyboard, the touchpad, the console:
   under a lock),
   `video.c` (multisync: the monitor follows the mode; below), `blitter.c`
@@ -492,6 +511,40 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   (17000 writes a frame); Musashi's state read directly (`buspos.c`,
   `m68kcpu.h` as esp32mac3's `mem.c` has it) took the cost back to +10%.
 
+- **A slice that ends off the 4-cycle grid moves every instruction after
+  it** (2026-11-30): Musashi's bus slots round the slice's remaining
+  cycles after each instruction, so the grid is the slice's end's. The
+  MFP's events first stopped the 68000 at any cycle, and the palette probe
+  fell from 208 matching lines to 54-106, Timer B's handler moved 4
+  cycles: `run_to()` rounds an event's stop up to a multiple of 4.
+
+- **The first frame after a frequency write is still the old one's**
+  (2026-11-30): a frame takes its frequency as it begins, so a probe that
+  writes 50 Hz and measures at once may be measuring 60 Hz lines (display
+  enable from 52, not 56). `tools/tbprobe.py` did, and its 456 for Timer
+  B's handler, "Hatari's", was 452 in a 60 Hz frame; Hatari's 456 was a
+  50 Hz one's. Seen once the clock's constant moved the probe's start to
+  another frame. Probes now wait two VBLs.
+
+- **Hatari's breakpoint cycle isn't always the instruction's start**
+  (2026-11-30): The Overscan Demos' `sub.b (a0),d0` showed at line cycle
+  92 in Hatari (`lock default`, a `:trace :lock` breakpoint) but read the
+  video counter as at 88 (its D0, `lock registers`), where `vbprobe.py`'s
+  reads give Hatari's values at their own cycles. Compare values read,
+  registers and probe records; take a breakpoint's cycle as up to 4 off.
+
+- **Musashi's CLR writes without reading** (2026-11-30): a 68000's CLR,
+  Scc and MOVE from SR read their operand first; Musashi's table has the
+  time but not the access, so to I/O the read's wait states (and side
+  effects) were missing: `clr.b $fffa1b.w` 4 cycles short, and a demo's
+  sync after it 4 cycles early. `mem.c` reads first for them, for I/O.
+
+- **The CPU clock was an NTSC ST's** (2026-11-30): `ST_CPU_HZ` 8010613
+  (32.0424 MHz / 4) under a comment saying 32.084988 MHz / 4, a PAL STE's
+  8021247. Only the MFP (its 2.4576 MHz against the bus), the floppy's
+  and ACSI's milliseconds, the IKBD's bytes and DMA sound's rate use it:
+  0.13% made The Overscan Demos' Timer B calibration 2 counts off.
+
 - **A sync hides a counter model's offset, not an instruction's wrong
   time** (2026-11-30): ULM's loader read the video counter one fetch
   ahead of Hatari's on every read, and moving the counter's phase
@@ -657,9 +710,15 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   vertical fine sweep all 47 the same; the coarse one's 128 cycles of
   60 Hz over a line's cycle 28 outside the display or before its end give
   Hatari's next fetching line 2 bytes more (12 cases, not modelled: demos
-  switch for 8 cycles); Timer B's handler at cycle 456 as Hatari's. The
-  probes need `jsr (a6)` to their sync: a 40 KB program is beyond
-  `bsr.w`. On the Tab5: Life's a Bitch, Transbeauce 2, Enchanted Land,
+  switch for 8 cycles); Timer B's handler at cycle 456 as Hatari's (the
+  probe waits two frames after writing 50 Hz since 2026-11-30: its lines
+  were a frame begun at 60 Hz's before, display enable from 52, and its
+  formula then gave 456 for a handler at 452). `vbprobe.py`'s `step`
+  (60 Hz from 456 of line 33 or 262 until 16-44 of the next: a line
+  begun at 60 Hz) all Hatari's: 50 Hz by 28 a 50 Hz line, from 32 one
+  begun at 52, at line 34 and 263 alike; `start34` (line 34's counter at
+  76-104 after that) all 25 reads Hatari's. The probes need `jsr (a6)`
+  to their sync: a 40 KB program is beyond `bsr.w`. On the Tab5: Life's a Bitch, Transbeauce 2, Enchanted Land,
   Swedish New Year II, Prince of Persia at 100%, core 1 27-74% (Swedish
   New Year II's raster title: 17000 palette writes a frame), core 0 up
   to 79% with a bordered picture that changes every line.
@@ -684,6 +743,23 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   Life's a Bitch core 0 up to 59% (32%), Ooh Crikey core 1 64-65%, the
   slideshow core 1 58-78%. The other probes as before; ASan and UBSan
   over seven titles: nothing in the ST's code.
+- **The MFP's timers** (2026-11-30; `tools/mfpprobe.py make out.st`,
+  `show <image> [ref.bin]`, the Hatari breakpoint as for the Timer B
+  probe, saving 1 KB from $60000): its 32 rows of 24 reads and 14
+  interrupt times all Hatari's (counted at line ends before, then with the
+  MFP clock's own phase the reads ran 2 cycles late and the interrupts 8
+  early). The Overscan Demos: its calibration (Timer B in delay mode read
+  after a timed `dbra`) stores 10 as in Hatari (12 with the NTSC clock;
+  -1 when the count was a line stale, and the full screen never synced);
+  its full-screen flag in 72% of the frames, the rest sheared, exactly
+  those whose 50 Hz write on line 34 comes at cycle 32 (its line then
+  begins at 52 and its sync lands 4 cycles early); Hatari has the same
+  rule and 8% such frames: the write's cycle follows its Timer B
+  interrupt's latency over the main loop's ACIA poll (E clock), whose
+  phase against the frame differs. GEMBench 99% (every test 97-100%). 51
+  titles: the pictures that changed are animations' and scrollers'
+  phases; the ULM three halt as before. ASan and UBSan over seven
+  titles: nothing in the ST's code. Not yet on the Tab5.
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
   "Delta Labs 165" disk at downloads.atari-home.de; the card's
   `st/GEMBENCH.ST`) runs in the host build from C: or A:. Like for like
@@ -903,8 +979,7 @@ by hand and Fdatime's dates kept on both drives.
 
 - `.STX` (Pasti) images are not supported; `.MSA` is read-only.
 - 60 Hz frames' top and bottom borders aren't opened (only 50 Hz's).
-  The Overscan Demos still show garbage, with colours within a line
-  right (TODO 7).
+  The Overscan Demos shear 28% of their frames here, 8% in Hatari (TODO 7).
 - A palette write's place in its instruction is worked out for the
   common forms (MOVE, MOVEM, read-modify-write); `move.l` to -(An)
   writes its low word first on a 68000, here its high word first (4

@@ -5,7 +5,7 @@ one position a frame, and records the video counter (middle and low bytes)
 at cycle 300 of each line around the border, for comparing an emulator
 with a reference (Hatari, cycle exact) or a real STE.
 
-  vbprobe.py make out.st [coarse|fine]
+  vbprobe.py make out.st [coarse|fine|step|start34]
                                  a 720 KB floppy, AUTO\\VBPROBE.PRG
   vbprobe.py show dump.bin [ref.bin]
                                  each position's first and last line that
@@ -18,7 +18,13 @@ Each test syncs to frame N's first display line as tools/vcprobe.py does
 of 512-cycle iterations and NOPs to the events, in frame N (the bottom
 border, lines 250-312) or frame N+1 (the top, lines 25-70). 50 Hz, low
 resolution. A control first: the counter at frame N+1's line 100, cycle
-300 (base + 37 x 160 + 122). When done the probe writes $600DF00D at
+300 (base + 37 x 160 + 122). The step kind: 60 Hz from cycle 456 of line
+33 or 262 (the border opened) to cycle 16-44 of the next line, which
+`show` gives the bytes of: a line begun at 60 Hz, back at 50 Hz by then.
+start34: the same on line 34 (50 Hz at 16, 24, 32), its counter read at
+cycles 76-104: when its fetch begins (all 25 reads Hatari's; a low byte
+read 12 cycles after the middle byte's at 84, or 80, sees the base in both).
+When done the probe writes $600DF00D at
 $780FC, then the records to A:\\VBRES.BIN, and loops (save 16 KB from
 $60000 at the breakpoint).
 """
@@ -54,6 +60,16 @@ def tests(kind):
         for line in (259, 260, 261, 262, 263, 264):
             for cycle in range(0, 512, 128):
                 out.append(('bottom %d:%d' % (line, cycle), 0, (line, cycle), 128, list(range(250, 313))))
+    elif kind == 'start34':
+        # the counter on the top border's first line, read at cycle r
+        # (its middle byte; the low byte 12 cycles later)
+        for y in (16, 24, 32):
+            for r in range(max(y + 8, 64), 96, 4):
+                out.append(('34:%d read %d' % (y, r + 12), 1, (33, 456), 56 + y, [(34, r)]))
+    elif kind == 'step':
+        for y in range(16, 48, 4):
+            out.append(('top 34:%d' % y, 1, (33, 456), 56 + y, list(range(25, 71))))
+            out.append(('bottom 263:%d' % y, 0, (262, 456), 56 + y, list(range(250, 313))))
     else:
         for line, lo, hi in ((33, 384, 512), (34, 0, 64)):
             for cycle in range(lo, hi, 8):
@@ -111,7 +127,7 @@ def program(kind):
     for k, (name, frame, switch, length, lines) in enumerate(tests(kind)):
         w(0x47F9); a.l(BUF + k * SLOT)      # lea buf,a3
         w(0x4E96)                           # jsr (a6): sync
-        events = [(at(frame, l, READ_AT), 'read') for l in lines]
+        events = [(at(frame, l, READ_AT) if isinstance(l, int) else at(frame, *l), 'read') for l in lines]
         if switch:
             events += [(at(frame, *switch), FREQ60), (at(frame, *switch) + length, FREQ50)]
         events.sort(key=lambda e: e[0])
@@ -171,7 +187,8 @@ def results(path, kind):
     out = []
     for k, (name, _, _, _, lines) in enumerate(tests(kind)):
         vals = [raw[k * SLOT + 2 * i] << 8 | raw[k * SLOT + 2 * i + 1] for i in range(len(lines))]
-        moving = [lines[i] for i in range(1, len(vals)) if vals[i] != vals[i - 1]]
+        moving = [lines[i] for i in range(1, len(vals)) if vals[i] != vals[i - 1]] if \
+            all(isinstance(l, int) for l in lines) else []
         out.append((name, vals, (moving[0] - 1, moving[-1]) if moving else None))
     return out
 
@@ -180,8 +197,26 @@ def show(path, ref=None, kind='coarse'):
     mine = results(path, kind)
     theirs = results(ref, kind) if ref else None
     for i, (name, vals, span) in enumerate(mine):
+        if kind == 'start34' and name != 'control':
+            line = '%-18s low byte %02x' % (name, vals[0] & 0xFF)
+            if theirs:
+                t = theirs[i][1][0] & 0xFF
+                line += '   ref: %02x' % t + ('' if t == vals[0] & 0xFF else '   (differ)')
+            print(line)
+            continue
         line = '%-14s %s' % (name, ('%04x' % vals[0]) if name == 'control' else
                              ('lines %d-%d fetch' % span if span else 'no fetch'))
+        if kind == 'step' and name != 'control':
+            # the 50 Hz write's line: the counter from the line before's read to its own (cycle 300)
+            first = 34 - 25 if name.startswith('top') else 263 - 250
+            mine_bytes = (vals[first] - vals[first - 1]) & 0xFFFF
+            line = '%-14s line %s: %d bytes' % (name, name.split()[1].split(':')[0], mine_bytes)
+            if theirs:
+                t = theirs[i][1]
+                tb = (t[first] - t[first - 1]) & 0xFFFF
+                line += '   ref: %d' % tb + ('' if tb == mine_bytes else '   (differ)')
+            print(line)
+            continue
         if theirs:
             t = theirs[i]
             tl = ('%04x' % t[1][0]) if name == 'control' else ('lines %d-%d fetch' % t[2] if t[2] else 'no fetch')
