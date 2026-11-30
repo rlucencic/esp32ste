@@ -203,11 +203,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   instruction); 4 more for LEA/PEA with an index and MOVE with an index on
   both sides, whose two internal 2-cycle gaps are each padded
   (`slot_gaps()` in `st.c`, on the table copy: `st_init()` makes one when
-  the caller gives none); 2 fewer for ADD, SUB, AND and OR with an
-  immediate source to a data register in byte and word size and for
-  ADDA/SUBA.W #imm (2026-11-30: Musashi's generator gives every size the
-  long forms' 2 more, so `add.w #1,d1` took 12 in slots, not 8;
-  `adda.w #2,a1` 16, not 12; the same table there); DIVU/DIVS at their real, data-dependent time
+  the caller gives none); ADD, SUB, AND and OR with an immediate source
+  to a data register in byte and word size 8, ADDA/SUBA.W #imm 12
+  (Musashi's generator gave every size the long forms' 2 more, so
+  `add.w #1,d1` took 12 in slots and `adda.w #2,a1` 16: fixed in
+  esp32emu's `m68kmake.c`, 2026-11-30, for every machine); DIVU/DIVS at their real, data-dependent time
   (`CONFIG_M68K_DIVIDE_TIMING`: 0/$FFFF 136, 100000/7 120 on the ST, not
   the table's 140/158); the MFP, YM2149 and $FF8604 (the floppy/hard disk
   register) 4 more an access, the ACIAs 6 and then the E clock's next
@@ -413,7 +413,7 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   ahead of Hatari's on every read, and moving the counter's phase
   changed nothing: its sync (`sub.w #$40,d3 / not.w d3 / lsr.w d3,d3`)
   absorbs any constant offset. The 4 cycles were `sub.w #$40,d3`
-  itself, 12 in slots instead of 8 (Musashi's table, `slot_gaps()`).
+  itself, 12 in slots instead of 8 (Musashi's table, fixed in esp32emu).
   Logging each read's line and cycle in both emulators found it at once;
   `tools/cpuprobe.py` now times the immediate forms.
 

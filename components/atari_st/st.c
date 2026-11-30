@@ -193,14 +193,7 @@ int st_e_wait(int fixed)
  * with two loses 4 more: LEA and PEA with an index ((d8,An,Xn),
  * (d8,PC,Xn): LEA 16, not 12) and MOVE with an index on both sides
  * (MOVE.W 28, not 24), as Hatari's cycle-exact 68000 has them
- * (tools/cpuprobe.py).
- * And Musashi's table gives ADD, SUB, AND and OR to a data register and
- * ADDA/SUBA an immediate source's 2 more cycles in every size; the
- * 68000's are only in the long ones (its manual's "8 if the effective
- * address is register direct or immediate"): ADD.W #1,D1 8, not 10 (12 in
- * slots), ADDA.W #2,A1 12, not 14 (16), as Hatari has them. A sync on the
- * video counter through `sub.w #$40,d3` ran 4 cycles late and ULM's and
- * Delta Force's loaders decoded garbage
+ * (tools/cpuprobe.py)
  */
 static void slot_gaps(uint8_t *cycles)
 {
@@ -212,13 +205,6 @@ static void slot_gaps(uint8_t *cycles)
         bool move_to_index = (op & 0xC000) == 0 && (op & 0x3000) != 0 && ((op >> 6) & 7) == 6;
         if (index && (lea || pea || move_to_index)) {
             cycles[op] += 4;
-        }
-        int imm = op & 0xF1FF;
-        bool imm_bw = imm == 0xD03C || imm == 0xD07C || imm == 0x903C || imm == 0x907C ||    /* add, sub */
-                      imm == 0xC03C || imm == 0xC07C || imm == 0x803C || imm == 0x807C ||    /* and, or */
-                      imm == 0xD0FC || imm == 0x90FC;                                        /* adda.w, suba.w */
-        if (imm_bw && cycles[op] >= 2) {
-            cycles[op] -= 2;
         }
     }
 }
