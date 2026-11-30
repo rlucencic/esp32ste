@@ -115,6 +115,7 @@ void st_update_irq(void);
 void st_bus_error(uint32_t address, bool write);
 int st_bus_cycle_in_line(void);     /* where the current line is, in bus cycles */
 int st_access_cycle_in_line(void);  /* the same for the bus cycle the CPU's access is in */
+int st_write_cycle_in_line(uint32_t a, bool need);  /* its write of the word at a (the palette) */
 void st_cpu_wait(int bus_cycles);   /* the 68000 waits (I/O, interrupt acknowledge) */
 int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
 bool st_supervisor(void);
@@ -171,8 +172,7 @@ int mfp_ack(void);
 /* video.c */
 void video_reset(void);
 void video_start_frame(void);
-void video_line_end(int visible);       /* a visible line's colours: as its CPU time ends */
-bool video_hline_end(void);             /* every line's end: its fetch done (the GLUE); fetched? */
+bool video_hline_end(void);             /* every line's end: its fetch and colours; fetched? */
 bool video_line_fetches(void);          /* this line is in the display vertically */
 int video_de_end(void);                 /* its display enable's end as decided by now, -1 none */
 
@@ -200,6 +200,7 @@ static inline void video_wrote(uint32_t a)
 void video_wrote_range(uint32_t a, uint32_t len);
 uint8_t video_read(uint32_t address);
 void video_write(uint32_t address, uint8_t value);
+void video_palette_write16(uint32_t address, uint16_t value);  /* $FF8240-$FF825F, a word */
 
 /* fdc.c: the DMA chip and the floppy controller */
 void fdc_reset(void);

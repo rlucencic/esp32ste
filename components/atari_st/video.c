@@ -23,18 +23,40 @@ static struct {
     uint32_t pal_version;                   /* bumped by a palette write that changes it */
 } vid;
 
-/* Each visible line's colours as it was shown (raster colours change them
- * between lines), and how often they changed (16 KB: PSRAM on the boards)
+/* Each visible line's colours as it was shown: the palette as its picture
+ * begins and the writes within it, each at the cycle its change shows
+ * (raster colours change them between lines, Spectrum 512 pictures and
+ * colour bars within them; colour rows only, 145 KB: PSRAM on the boards),
+ * and how often a line's record changed
  */
 #define MAX_LINES   400
+#define CHG_ROWS    276                     /* (BORDERED_H: monochrome rows have none) */
+#define MAX_CHG     128                     /* (a word every 4 cycles of a line's 512) */
 static struct lines {
     uint16_t pal[MAX_LINES][16];
-    uint32_t seen[MAX_LINES];               /* the palette version copied */
+    uint32_t ver[MAX_LINES];                /* the palette version of pal, ~0: none */
     uint32_t changes[MAX_LINES];            /* (its colours' or its fetch's) */
     uint32_t addr[MAX_LINES];               /* the line's first fetch */
     int16_t de_start[MAX_LINES], de_end[MAX_LINES];     /* its display enable (bus cycles) */
+    uint8_t nchg[CHG_ROWS];
+    uint32_t chg[CHG_ROWS][MAX_CHG];        /* (cycle + 64) << 16 | index << 12 | colour */
 } *s_lines;
 static uint32_t s_pal_changes;              /* all lines' */
+
+/* A palette write's change shows from cycle (its bus cycle - 19) of the
+ * line, in the borders and the display alike: a picture's pixel x (cycle
+ * x + 8 with the borders, x + 56 without at 50 Hz) from a write 27 cycles
+ * later (tools/palprobe.py's sweeps, as Hatari has them). The current
+ * line's writes, until its end records them
+ */
+#define PAL_DELAY       19
+#define PAL_SHOWN_END   424                 /* (the bordered picture's last cycle + 1) */
+static struct {
+    uint16_t pal0[16];                      /* the palette as the line began */
+    uint32_t ver0;
+    int n;
+    uint32_t chg[MAX_CHG];
+} cur;
 
 /* Rows: a line's fetch and colours, from line 34 (ROW0: the first a 50 Hz
  * frame shows with its top border open, a 60 Hz or monochrome frame's
@@ -64,8 +86,9 @@ void video_reset(void)
         s_lines = ST_PSRAM_CALLOC(sizeof(*s_lines));
     }
     if (s_lines != NULL) {
-        memset(s_lines->seen, 0xFF, sizeof(s_lines->seen));    /* (copied at the next frame) */
+        memset(s_lines->ver, 0xFF, sizeof(s_lines->ver));      /* (copied at the next frame) */
     }
+    memset(&cur, 0, sizeof(cur));
     vid.shift_mode = st.monitor == ST_MONITOR_MONO ? 2 : 0;
     glue_reset();
     /* A reset (the RESET instruction's too) leaves the GLUE at 60 Hz: a
@@ -249,9 +272,94 @@ static void vertical(int line)
     }
 }
 
-/* A line's end: its fetch done (the next line's address), recorded for the
- * picture; the registers' writes past the end go to the next line. Says
- * whether the line fetched (Timer B counts those lines)
+/* The picture's first cycle in a line (low resolution: a pixel a cycle) */
+static int picture_left(void)
+{
+    return s_bordered ? 56 - BORDER_LEFT : vid.hz == 60 ? 52 : 56;
+}
+
+/* A palette write: the colour set, its change recorded with the write's
+ * cycle. Every write comes through st_write_cycle_in_line(), the cycle
+ * worked out only for a change (an unchanged word still takes its place in
+ * the instruction's writes)
+ */
+static void pal_write(uint32_t a, int index, uint16_t colour)
+{
+    bool changed = vid.palette[index] != colour;
+    bool record = changed && s_lines != NULL && st.monitor != ST_MONITOR_MONO;
+    int cycle = st.monitor != ST_MONITOR_MONO ? st_write_cycle_in_line(a, record) : 0;
+    if (!changed) {
+        return;
+    }
+    vid.palette[index] = colour;
+    vid.pal_version++;
+    if (s_lines == NULL) {
+        s_geometry++;                       /* (no lines' colours: every line drawn again) */
+    }
+    int at = cycle - PAL_DELAY;
+    if (!record || at >= PAL_SHOWN_END) {
+        return;                             /* (at the end: the next line's first colours) */
+    }
+    uint32_t e = (uint32_t)(at + 64) << 16 | (uint32_t)index << 12 | colour;
+    if (cur.n > 0 && cur.chg[cur.n - 1] >> 12 == e >> 12) {
+        cur.chg[cur.n - 1] = e;             /* (move.b to a colour's two bytes: one place) */
+    } else if (cur.n < MAX_CHG) {
+        cur.chg[cur.n++] = e;
+    }
+}
+
+void video_palette_write16(uint32_t a, uint16_t v)
+{
+    pal_write(a, (a - 0xFF8240) >> 1, v & 0x0FFF);
+}
+
+/* The line's colours recorded in its row: the palette as the picture's
+ * line begins (the writes before it in), the writes within it; then the
+ * next line's start
+ */
+static void colours_end(int row)
+{
+    if (s_lines != NULL && row >= 0 && row < MAX_LINES) {
+        uint16_t pal0[16];
+        memcpy(pal0, cur.pal0, sizeof(pal0));
+        int n = 0;
+        if (row < CHG_ROWS) {
+            int left = picture_left(), right = left + (s_bordered ? BORDERED_W : 320);
+            for (int i = 0; i < cur.n; i++) {
+                int at = (int)(cur.chg[i] >> 16) - 64;
+                if (at <= left) {
+                    pal0[(cur.chg[i] >> 12) & 15] = cur.chg[i] & 0xFFF;
+                } else if (at < right) {
+                    cur.chg[n++] = cur.chg[i];
+                }
+            }
+        }
+        uint32_t ver = cur.n == 0 ? cur.ver0 : ~0u;
+        bool same = ver != ~0u && s_lines->ver[row] == ver && (row >= CHG_ROWS || s_lines->nchg[row] == 0);
+        if (!same) {
+            int had = row < CHG_ROWS ? s_lines->nchg[row] : 0;
+            if (memcmp(s_lines->pal[row], pal0, sizeof(pal0)) != 0 || had != n ||
+                (n > 0 && memcmp(s_lines->chg[row], cur.chg, n * sizeof(cur.chg[0])) != 0)) {
+                memcpy(s_lines->pal[row], pal0, sizeof(pal0));
+                if (row < CHG_ROWS) {
+                    memcpy(s_lines->chg[row], cur.chg, n * sizeof(cur.chg[0]));
+                    s_lines->nchg[row] = (uint8_t)n;
+                }
+                __atomic_signal_fence(__ATOMIC_RELEASE);
+                s_lines->changes[row]++;
+                s_pal_changes++;
+            }
+            s_lines->ver[row] = ver;
+        }
+    }
+    memcpy(cur.pal0, vid.palette, sizeof(cur.pal0));
+    cur.ver0 = vid.pal_version;
+    cur.n = 0;
+}
+
+/* A line's end: its fetch done (the next line's address) and its colours,
+ * recorded for the picture; the registers' writes past the end go to the
+ * next line. Says whether the line fetched (Timer B counts those lines)
  */
 bool video_hline_end(void)
 {
@@ -282,6 +390,7 @@ bool video_hline_end(void)
         s_lines->changes[row]++;
         s_pal_changes++;
     }
+    colours_end(row);
     vertical(st.line);
     glue.hi_m20 = hi_at(lc - 20);
     glue.hi_m8 = hi_at(lc - 8);
@@ -440,17 +549,9 @@ uint8_t video_read(uint32_t a)
 void video_write(uint32_t a, uint8_t v)
 {
     if (a >= 0xFF8240 && a < 0xFF8260) {
-        uint16_t *c = &vid.palette[(a - 0xFF8240) >> 1];
-        uint16_t was = *c;
-        if (a & 1) {
-            *c = (*c & 0xFF00) | v;
-        } else {
-            *c = (*c & 0x00FF) | ((v & 0x0F) << 8);
-        }
-        vid.pal_version += *c != was;
-        if (s_lines == NULL && *c != was) {
-            s_geometry++;           /* (no lines' colours: every line drawn again) */
-        }
+        int index = (a - 0xFF8240) >> 1;
+        uint16_t c = vid.palette[index];
+        pal_write(a, index, (a & 1) ? (uint16_t)((c & 0xFF00) | v) : (uint16_t)((c & 0x00FF) | ((v & 0x0F) << 8)));
         return;
     }
     switch (a) {
@@ -542,20 +643,6 @@ void video_wrote_range(uint32_t a, uint32_t len)
     }
     if (len) {
         video_wrote(a + len - 1);
-    }
-}
-
-void video_line_end(int y)
-{
-    if (s_lines == NULL || y >= MAX_LINES || s_lines->seen[y] == vid.pal_version) {
-        return;
-    }
-    s_lines->seen[y] = vid.pal_version;
-    if (memcmp(s_lines->pal[y], vid.palette, sizeof(vid.palette)) != 0) {
-        memcpy(s_lines->pal[y], vid.palette, sizeof(vid.palette));
-        __atomic_signal_fence(__ATOMIC_RELEASE);
-        s_lines->changes[y]++;
-        s_pal_changes++;
     }
 }
 
@@ -655,7 +742,7 @@ static void render_line(int y, uint16_t *out, const uint16_t colors[16], const s
         render_fetch(addr, vid.frame_hscroll, out, colors, mode);
         return;
     }
-    int window = s_bordered ? 56 - BORDER_LEFT : vid.hz == 60 ? 52 : 56;  /* the picture's first cycle */
+    int window = picture_left();
     int ppc = mode->planes == 4 ? 1 : 2;    /* pixels a cycle */
     int width = mode->width;
     if (end <= start) {
@@ -744,23 +831,55 @@ static const uint16_t *line_palette(int y)
     return s_lines != NULL && r >= 0 && r < MAX_LINES ? s_lines->pal[r] : vid.palette;
 }
 
+/* Row y drawn: with one palette, or (colours written within it) as palette
+ * indexes first, then each pixel's colour as the palette was at it
+ */
+static void draw_row(int y, uint16_t *dst, const st_screen_mode_t *mode)
+{
+    uint16_t colors[16];
+    int r = row_of(y);
+    int n = s_lines != NULL && mode->planes != 1 && r >= 0 && r < CHG_ROWS ? s_lines->nchg[r] : 0;
+    if (n == 0) {
+        line_colors(colors, mode->planes, line_palette(y));
+        render_line(y, dst, colors, mode);
+        return;
+    }
+    for (int i = 0; i < 16; i++) {
+        colors[i] = (uint16_t)i;
+    }
+    render_line(y, dst, colors, mode);
+    line_colors(colors, mode->planes, s_lines->pal[r]);
+    const uint32_t *chg = s_lines->chg[r];
+    int left = picture_left(), ppc = mode->planes == 4 ? 1 : 2, width = mode->width, x = 0;
+    n = n > MAX_CHG ? MAX_CHG : n;
+    for (int k = 0; k <= n; k++) {
+        int to = width;
+        if (k < n) {
+            to = ((int)(chg[k] >> 16) - 64 - left) * ppc;
+            to = to < 0 ? 0 : to > width ? width : to;
+        }
+        for (; x < to; x++) {
+            dst[x] = colors[dst[x] & 15];
+        }
+        if (k < n) {
+            colors[(chg[k] >> 12) & 15] = ste_to_rgb565(chg[k] & 0xFFF);
+        }
+    }
+}
+
 void st_render_line_rgb565(int y, uint16_t *dst)
 {
     st_screen_mode_t mode;
-    uint16_t colors[16];
     st_get_screen_mode(&mode);
-    line_colors(colors, mode.planes, line_palette(y));
-    render_line(y, dst, colors, &mode);
+    draw_row(y, dst, &mode);
 }
 
 void st_render_rgb565(uint16_t *dst, int stride)
 {
     st_screen_mode_t mode;
-    uint16_t colors[16];
     st_get_screen_mode(&mode);
     for (int y = 0; y < mode.height; y++, dst += stride) {
-        line_colors(colors, mode.planes, line_palette(y));
-        render_line(y, dst, colors, &mode);
+        draw_row(y, dst, &mode);
     }
 }
 

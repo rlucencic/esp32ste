@@ -80,6 +80,10 @@ void st_io_write16(uint32_t a, uint16_t v)
         blitter_write16(a, v);
         return;
     }
+    if (in_range(a, 0xFF8240, 0xFF825F)) {
+        video_palette_write16(a, v);
+        return;
+    }
     st_io_write8(a, v >> 8);
     st_io_write8(a + 1, v & 0xFF);
 }

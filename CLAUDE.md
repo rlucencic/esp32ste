@@ -145,6 +145,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/ovprobe.py` | A floppy whose AUTO program switches 60 Hz or high resolution for 8-16 cycles at a sweep of positions in a line and records each line's fetch (left and right borders, see Testing, "The borders") |
 | `tools/vbprobe.py` | The same for the top and bottom borders: 60 Hz at a line and cycle, the counter at each line around them |
 | `tools/tbprobe.py` | A floppy whose Timer B handler (event count) records the counter into the next line: when the interrupt comes |
+| `tools/palprobe.py` | A floppy that writes a colour at a sweep of cycles, a position a line, with `move.w`, `move.l`, `movem.l` or `clr.w`: where a palette write shows (see Testing, "Colours within a line") |
+| `tools/spcref.py` | A Spectrum 512 `.SPC` picture as its format says it shows (the colours' places in a line), and a host's or board's picture checked against it pixel by pixel |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
 | `../esp32emu/tools/emu_console.py` | Console client |
@@ -185,10 +187,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   Timer B's event comes 20 cycles after the line's display enable falls
   (a handler from cycle 456 of a 50 Hz line, `tools/tbprobe.py`, as
   Hatari): `run_line()` stops the CPU there (396, 400 or 484 with the
-  right border open, as the GLUE decided by then), takes the line's
-  colours and raises the event; until 2026-11-30 it came at the line's
-  end, ~110 cycles late (Life's a Bitch's bottom border never opened).
-  Monochrome lines: at their end.
+  right border open, as the GLUE decided by then) and raises the event;
+  until 2026-11-30 it came at the line's end, ~110 cycles late (Life's a
+  Bitch's bottom border never opened). Monochrome lines: at their end.
+  Where the 68000 is in the line (its instruction, its access, its
+  write) is `buspos.c`'s, from Musashi's state read directly.
 - **CPU speed** (`st_set_cpu_speed()`, 1/256 of 8 MHz): the 68000 runs
   `cpu_line_cycles` (`line_cycles` x speed) per scanline, everything else
   keeps bus time (`line_cycles`, 8 MHz). The three places that read the
@@ -264,13 +267,32 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   resolution, 4 in medium, 2 in high; programs take those words off the
   line offset) and each plane's word moves left, the next group's bits
   coming in (until 2026-11-28 fine scroll was stored and not shown: STE
-  hardware scrolling sheared). Each visible line's colours are the
-  palette as Timer B's event comes (`video_line_end()`, after a Timer B
-  handler from the line before; lines without display: at their end), so
-  raster colours show; lines were drawn
-  with the palette of the moment the presenter looked (3D Scroller's text
-  was invisible, Sleepwalker's intro magenta, Revenge of the Mutant
-  Camels' horizon flat). The tables (16 KB) are in PSRAM on the boards.
+  hardware scrolling sheared). **Colours within a line** (2026-11-30):
+  a palette write's change shows from cycle (its bus cycle - 19) of the
+  line, in the borders and the display alike: picture pixel x = cycle -
+  27 with the borders, - 75 without at 50 Hz (`tools/palprobe.py`, every
+  pixel Hatari's). A write's bus cycle (`st_write_cycle_in_line()`): the
+  instruction's start, then 4 cycles for each extension word before it,
+  each source read of a MOVE (two for a long), a read-modify-write's
+  reads and prefetch (CLR, ADD, ...: `clr.w (a5)` +8), and each word the
+  instruction wrote before (`move.l (a3),(a4)`: +8 and +12; `movem.l
+  d1/d3,(a4)`: +4, +8, ...). Every palette word comes through it, a
+  write that changes nothing too: the next word's place counts it (a
+  Spectrum 512 viewer's `move.l` whose high word changed nothing put its
+  low word's colour 4 pixels early). Each line's record (from line 34)
+  keeps the palette as its picture begins and its changes after (128 at
+  most, 145 KB of PSRAM on the boards); the line's end records them
+  (`colours_end()`), changes before the picture's left edge folded into
+  its palette, those past its right edge left to the next line's. The
+  presenter draws a line with changes as palette indices first, then
+  each pixel's colour as the palette was there. Spectrum 512 pictures
+  show exactly as their format says (`tools/spcref.py`); Ooh Crikey Wot
+  a Scorcher's title too. Until then a line had one palette, taken at
+  Timer B's event (raster colours right, colour bars and Spectrum 512
+  pictures wrong); before that, lines were drawn with the palette of the
+  moment the presenter looked (3D Scroller's text was invisible,
+  Sleepwalker's intro magenta, Revenge of the Mutant Camels' horizon
+  flat).
   **The video counter** ($FF8205/07/09, 2026-11-30): the MMU fetches a
   word every 4 cycles while display enable is on (from cycle 56 of a
   50 Hz line, 52 at 60 Hz, 0 in monochrome; 320 cycles, 160 in
@@ -456,6 +478,20 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   switched at line 263, cycle 28: past the GLUE's decision at 262:488.
   `tools/tbprobe.py` timed the handler against Hatari's (568 against 456).
 
+- **A write that changes nothing still has its place in its
+  instruction** (2026-11-30): the palette's change records asked for
+  the write's cycle only when a colour changed, and the instruction's
+  word count started over at the first change. A Spectrum 512 viewer
+  writes its colours with `move.l (a3)+,(a0)+`: where the high word's
+  colour stayed the same, the low word's took the high word's place, 4
+  pixels early (48 pixels of a picture, all of odd colours, against the
+  format's rule). Every palette word now comes through the count.
+
+- **`m68k_get_reg()` is a call and a switch per register** (2026-11-30):
+  three of them a palette write doubled Swedish New Year II's host time
+  (17000 writes a frame); Musashi's state read directly (`buspos.c`,
+  `m68kcpu.h` as esp32mac3's `mem.c` has it) took the cost back to +10%.
+
 - **A sync hides a counter model's offset, not an instruction's wrong
   time** (2026-11-30): ULM's loader read the video counter one fetch
   ahead of Hatari's on every read, and moving the counter's phase
@@ -627,6 +663,27 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   Swedish New Year II, Prince of Persia at 100%, core 1 27-74% (Swedish
   New Year II's raster title: 17000 palette writes a frame), core 0 up
   to 79% with a bordered picture that changes every line.
+- **Colours within a line** (2026-11-30; `tools/palprobe.py make out.st
+  w|l|m|c`, `show <picture> [Hatari's frame]`): the probe never ends, so
+  each emulator's frame 1491 (the host's `out.ppm`, Hatari's AVI frame,
+  `--borders true`, halved) is compared, a bordered 416 x 276 both. All
+  four kinds' 208 swept lines the same as Hatari's, and the pictures pixel
+  for pixel. Spectrum 512 (TOSEC's "Spectrum Slideshow (The Blade
+  Runners)", SPRSLIDE.PRG put in AUTO, Space at frame 2500): the eight
+  pictures it shows on the host and three on the Tab5, each exactly
+  `tools/spcref.py check`'s (0 of 63680 pixels; before the unchanged
+  words were counted, 48 of STARSHIP's differed). Ooh Crikey Wot a
+  Scorcher's title as Hatari's (TODO 8 had it as sheared data). 51
+  titles against the build before: the pictures that changed are
+  closer to Hatari's or the same (Swedish New Year II, Ooh Crikey by
+  far), none further but Turrican II's crack intro by 1% (its text
+  colour differs from Hatari's in both builds, TODO 8). The host's time:
+  Swedish New Year II (17000 palette writes a frame) +10%, the
+  slideshow +2%. On the Tab5 all at 100% median: Swedish New Year II
+  core 1 74-75% (73-74% before), Transbeauce 2 core 0 84-88% (76-79%),
+  Life's a Bitch core 0 up to 59% (32%), Ooh Crikey core 1 64-65%, the
+  slideshow core 1 58-78%. The other probes as before; ASan and UBSan
+  over seven titles: nothing in the ST's code.
 - **GEMBench** (6.31 from exxosforum.co.uk/atari/last/GB6/, 4.03 on the
   "Delta Labs 165" disk at downloads.atari-home.de; the card's
   `st/GEMBENCH.ST`) runs in the host build from C: or A:. Like for like
@@ -845,11 +902,15 @@ by hand and Fdatime's dates kept on both drives.
 ## Open items
 
 - `.STX` (Pasti) images are not supported; `.MSA` is read-only.
-- One palette a line, as it stands at Timer B's event: colours changed
-  within a line (Spectrum 512 pictures, a demo's colour bars across the
-  borders) show as one colour a line. 60 Hz frames' top and bottom
-  borders aren't opened (only 50 Hz's). The Overscan Demos still show
-  garbage (TODO 7).
+- 60 Hz frames' top and bottom borders aren't opened (only 50 Hz's).
+  The Overscan Demos still show garbage, with colours within a line
+  right (TODO 7).
+- A palette write's place in its instruction is worked out for the
+  common forms (MOVE, MOVEM, read-modify-write); `move.l` to -(An)
+  writes its low word first on a 68000, here its high word first (4
+  pixels apart). The GLUE's and the counter's accesses still take an
+  instruction's first data access (`st_access_cycle_in_line()`), right
+  for the `move.b Dn,(An)` and `move.b (An),...` forms demos use.
 - Decade Demo's intro alternates its text and a black screen frame by
   frame here (two screens swapped in its VBL, one drawn): not compared
   with Hatari, whose recording of it failed.

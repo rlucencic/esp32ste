@@ -4,29 +4,28 @@ In order: "what's next" is the first item here. Each one says why, where,
 how, how it's checked, and roughly how big it is. Done items leave this
 list (what they taught goes into CLAUDE.md); the others keep their
 numbers. Smaller open points are in CLAUDE.md, "Open items". Items 1-6
-are done (the last, a US TOS at 60 Hz, 2026-11-30), 7's borders too; 7's
-rest and 8 come from the title survey against Hatari (2026-11-30, `build/st-survey-2026-11-30/`,
-not in git).
+are done (the last, a US TOS at 60 Hz, 2026-11-30), 7's borders and
+colours within a line too; 7's rest and 8 come from the title survey
+against Hatari (2026-11-30, `build/st-survey-2026-11-30/`, not in git).
 
-## 7. Overscan: colours within a line, the rest
+## 7. Overscan: the rest
 
-The borders themselves are done (2026-11-30: the GLUE line by line, the
-top and bottom borders, Timer B at display enable's end, a bordered
-416 x 276 picture; CLAUDE.md, "The GLUE and the borders"). Left:
+The borders (the GLUE line by line, the top and bottom borders, Timer B
+at display enable's end, a bordered 416 x 276 picture) and colours
+within a line (each palette write at its pixel) are done (2026-11-30;
+CLAUDE.md, "The GLUE and the borders", "Colours within a line"). Left:
 
-- Why: colours changed within a line show as one colour a line (taken
-  at Timer B's event): Spectrum 512 pictures, colour bars across the
-  borders, The Overscan Demos' pictures (still garbage here; they may need
-  more than colours).
-- Where: `video.c`'s palette writes (record each with its cycle, as the
-  Amiga's line records do), the renderer (a colour change at its pixel).
-- How: a line's palette writes with their bus cycles (the pixel: cycle -
-  display enable's start, a pixel a cycle in low resolution); the line's
-  record keeps them; the renderer applies them where they fall. Also 60 Hz
-  frames' top and bottom borders (only 50 Hz's open now).
-- Check: a probe that writes colours at known cycles, pictures against
-  Hatari's (its AVI frames); the Tab5's core 0 with many changes a line.
-  Medium: a day or two.
+- Why: The Overscan Demos' pictures are still garbage here (Hatari: its
+  flag picture at frame 2750); 60 Hz frames' top and bottom borders
+  don't open (only 50 Hz's).
+- Where: `video.c` (the GLUE's vertical decisions at 60 Hz); for The
+  Overscan Demos, what it does first (its own sync, a line length the
+  GLUE doesn't give yet?).
+- How: the demo against Hatari as the video counter was found (CLAUDE.md,
+  Testing: `ST_PCLOG`'s line and cycle against Hatari's `lock` at a
+  breakpoint); `tools/vbprobe.py` with a 60 Hz frame for the borders.
+- Check: its pictures against Hatari's AVI frames; vbprobe's sweeps.
+  Medium: a day.
 
 ## 8. Titles that still fail
 
@@ -49,7 +48,9 @@ counter was found (CLAUDE.md, Testing):
 - European Demos, Phaleon: crash early (PC $00048E, bus errors) and leave
   high resolution set; TOSEC's European Demos "[f for emulators]" may say
   why.
-- Ooh Crickey Wot a Scorcher: its title picture's data is sheared in
-  memory (a normal 160-byte screen): its unpacker goes wrong earlier.
+- Turrican II's crack intro: its text black, Hatari's
+  white (the boot sector sets colours 0-3 black at frame 141 and nothing
+  writes them after here), its top border closed at frame 1000 where
+  Hatari's is open.
 
 Medium: a day or so each, some may need item 7.
