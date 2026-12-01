@@ -125,6 +125,7 @@ uint64_t st_bus_now(void);          /* bus cycles since power-on: the CPU's inst
 uint64_t st_access_now(void);       /* the same for its access */
 void st_cpu_wait(int bus_cycles);   /* the 68000 waits (I/O, interrupt acknowledge) */
 void st_line_length(int bus_cycles); /* the current line's length (the GLUE's decision) */
+void st_timer_b_due(void);          /* an MFP read: this line's Timer B step first if it came */
 int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
 bool st_supervisor(void);
 

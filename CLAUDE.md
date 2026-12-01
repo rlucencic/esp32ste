@@ -146,7 +146,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/mwprobe.py` | A floppy whose AUTO program reads the Microwire's mask and data registers during a transfer, and its reads beside a reference's (see Testing, "The Microwire") |
 | `tools/ovprobe.py` | A floppy whose AUTO program switches 60 Hz or high resolution for 8-16 cycles at a sweep of positions in a line and records each line's fetch (left and right borders, see Testing, "The borders") |
 | `tools/vbprobe.py` | The same for the top and bottom borders: 60 Hz at a line and cycle, the counter at each line around them (`step`: lines begun at 60 Hz; `start34`: the top border's first line's counter; `v60`: 60 Hz frames' borders; `mid50`: 60 Hz at a 50 Hz frame's lines 62 and 233; `len`, `len2`: whether a pulse changes a line's length) |
-| `tools/tbprobe.py` | A floppy whose Timer B handler (event count) records the counter into the next line: when the interrupt comes |
+| `tools/tbprobe.py` | A floppy whose Timer B handler (event count) records the counter into the next line: when the interrupt comes. Kinds for TODO 13: `poll` (a poll on event-count steps from 12 starts), `delay`, `step`, `late`, `irq` (The Overscan Demos' delay-mode chain, its first and 118th steps, its interrupt from STOP), `acia`, `acia2` (that chain over a keyboard ACIA poll, 60 frames: the handler's entry and exit) |
 | `tools/mfpprobe.py` | A floppy that reads a running MFP timer's count at a sweep of cycles after its start, and times its interrupt against an `addq` count |
 | `tools/acprobe.py` | A floppy that takes a Timer A interrupt while polling the keyboard's ACIA (E clock), 20 frames: where the handler begins, by the video counter (`show` matches a reference at the best rotation: the phase it starts at follows TOS's boot time) |
 | `tools/lenprobe.py` | A floppy that switches the frequency at a line and cycle and keeps it, then runs 128-cycle passes at $7F002: each line's length and the frame's last line, from the host's `ST_PCLOG=7f002` or Hatari's breakpoint log (`len50`, `len60`, `fine50`, `fine60`, `frame50`, `frame60`; `pulse50`, `hpulse50`: short switches; `hblwin50`, `hblwin50m`, `hblwin50t`, `hblwin50s`: when a STOP wakes on a masked HBL) |
@@ -212,12 +212,21 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   up to the access's cycle before every register access (a running
   timer's data register read mid-line is its count then), to each line's
   end, and to the next underflow whose interrupt is enabled (IER and
-  IMR): `run_to()` runs the 68000 only to 8 cycles after it, on the
+  IMR): `run_to()` runs the 68000 only to 7 cycles after it, on the
   4-cycle grid (`mfp_next_event()`), so the 68000 takes it at the
-  instruction boundary a real one would. A timer counts its MFP clocks
+  instruction boundary a real one would (Hatari: the interrupt seen 4
+  cycles after the count runs out, after the first instruction ending
+  then; ours runs out an MFP clock sooner. 8 until 2026-12-01: over a
+  keyboard ACIA poll the interrupt came an instruction late for 2 of the
+  E clock's 5 phases, TODO 13). A timer counts its MFP clocks
   (2457600 Hz against the 8021247 Hz bus) from its start, the first
   counted with the write. `tools/mfpprobe.py`: 32 rows of reads and 14
-  interrupts, all Hatari's. Cheap on the P4: the next event is kept until
+  interrupts, all Hatari's. Timer B's event count steps at a line event
+  (display enable's end + 24); an MFP read whose data comes then or after
+  (the access's start + 8: 4, and the MFP's 4 waits) sees it stepped,
+  though its instruction began before (`st_timer_b_due()`; before
+  2026-12-01 such a poll left a pass late for 2 of its 6 phases:
+  `tools/tbprobe.py poll`). Cheap on the P4: the next event is kept until
   an underflow or a write to a timer, IER or IMR changes it; MFP clocks
   are counted in 32 bits (a line between syncs at most; the division by
   the clock a multiplication); such a write ends the 68000's slice only
@@ -844,6 +853,19 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   reads give Hatari's values at their own cycles. Compare values read,
   registers and probe records; take a breakpoint's cycle as up to 4 off.
 
+- **The E clock's phase against the picture depends on the boot**
+  (2026-12-01, TODO 13): it is the bus clock since power-on mod 10, and a
+  frame (160256 cycles) moves it 6, so the same program point meets
+  another E phase in each emulator (Hatari took 119 frames more to boot a
+  probe: 4 cycles) and on each real ST. Frame-by-frame comparisons of
+  anything with ACIA accesses part for that alone; vary it on the host
+  (`ST_EPHASE`, ten runs) before taking a difference for a model's, and
+  compare shares over many frames (The Overscan Demos' sheared frames:
+  9.4-10.5% here over the five phases, Hatari's two runs 9.0% and 9.5%).
+  Hatari's breakpoint cycle at an exception handler's first instruction
+  didn't follow its own video counter reads either: time handlers with
+  reads in the probe.
+
 - **Sampling every 10th frame aliased a 5-frame cycle** (2026-11-30):
   pictures of The Overscan Demos every 10 frames showed 28% sheared; its
   write cycle logged on every frame, 11%. The E clock's phase against
@@ -988,7 +1010,8 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   program timing something with the clock would see the host's speed and
   load. The one input a run didn't fix: Ranx once wrote a file through
   GEMDOS, 56 sectors, and went black in a survey run, not seen in four
-  runs since, two with each build). Script lines: `<frame> mouse dx dy btn |
+  runs since, two with each build); `ST_EPHASE=<0-9>` (the E clock's
+  phase at power-on, 8 otherwise: another boot's, see Lessons). Script lines: `<frame> mouse dx dy btn |
   key <hex> 0|1 | shot <file.ppm> | dump <file> | insert <drive> <path> |
   eject <drive> | acsi <device> [path] | reset`
   (arguments up to 63 characters, up to 4096 lines). The mouse is relative:
@@ -1191,14 +1214,25 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   its full-screen flag in 89% of the frames, the rest sheared, exactly
   those whose 50 Hz write on line 34 comes at cycle 32 (its line then
   begins at 52 and its sync lands 4 cycles early); Hatari has the same
-  rule and 8% such frames (2201 frames' write cycles from a `:trace
-  :lock` breakpoint, less 4: see Lessons). The write's cycle follows its
-  Timer B interrupt's latency over the main loop's ACIA poll (E clock):
+  rule (its sheared frames, counted in its recording by the rows'
+  vertical noise, are exactly those its breakpoint logs at 36: the
+  instruction's start + 4). The write's cycle follows its Timer B
+  interrupt's latency over the main loop's ACIA poll (E clock):
   `tools/acprobe.py` (that loop, a Timer A interrupt, the handler's
   position from the video counter, 20 frames: the E clock's five phases
   against the line) all Hatari's once `st.e_phase` starts at 8 (8 of 20
-  with 0; its pattern Hatari's moved 8 cycles); the demo's distribution
-  of the write's cycles still differs (none at 8 here). GEMBench 99%
+  with 0; its pattern Hatari's moved 8 cycles). TODO 13 (2026-12-01):
+  frames 901-2999 sheared 11.0% here against Hatari's 9.0% and 9.5% (two
+  runs), the write's cycles 12-32 here, 8-32 there. `tools/tbprobe.py`'s
+  kinds took the demo's chain apart: its Timer B delay-mode steps (the
+  first and the 118th) as Hatari's; its interrupt over the
+  `btst #0,$fc00.w / beq` poll an instruction late for 2 of the E
+  clock's 5 phases (`acia2`: 36 of 60 frames; 60 with the interrupt 7
+  cycles after the count, not 8); a poll on Timer B's event-count steps
+  a pass late for 2 of 6 phases (`poll`: the read's data at the access's
+  start + 8). Now 9.4-10.5% over the five power-on phases (`ST_EPHASE`),
+  the cycles 8-32 in Hatari's proportions (8: 3.6% against 2.7%, 12: 30%
+  against 29%). GEMBench 99%
   (every test 97-100%). 51 titles: the pictures that changed are
   animations' and scrollers' phases (with the E clock's phase Teramis
   closer to Hatari in 26 pictures, none further but 3); the ULM three
@@ -1524,10 +1558,6 @@ by hand and Fdatime's dates kept on both drives.
   the line's fetch began). Hatari's oddities with 60 Hz at a 50 Hz
   frame's line 62 (a part of line 63 shown, the next test's frames
   thrown) not followed.
-- The Overscan Demos shear 11% of their frames here, 8% in Hatari: its
-  line-34 50 Hz write's cycles (from its Timer B interrupt over an ACIA
-  poll, which `tools/acprobe.py` finds Hatari's) are spread otherwise
-  (8-32 there, 12-32 here); not found why.
 - A palette write's place in its instruction is worked out for the
   common forms (MOVE, MOVEM, read-modify-write). The GLUE's and the
   counter's accesses still take an

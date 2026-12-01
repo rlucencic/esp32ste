@@ -542,6 +542,40 @@ static void timer_b(void)
     mfp_timer_event(MFP_TIMER_B);
 }
 
+/* This line's Timer B event taken (run_line(), or an MFP read before it) */
+static bool s_tb_fired;
+static const int s_de_ends[] = { 372, 376, 464 };
+
+/* The 68000 takes an MFP read's data at its bus cycle's end: 8 cycles from
+ * the access's start, 4 and the MFP's 4 waits (tools/tbprobe.py poll, as
+ * Hatari has it; the access's time here has the waits already: 4 more). An instruction begun before the line's Timer B event
+ * whose read comes at or after it sees the count stepped: the event then,
+ * not after the instruction (The Overscan Demos' `cmp.b (a0),d0` poll on
+ * Timer B's data left a pass late for 2 of its 6 phases, TODO 13). The
+ * interrupt still comes after the instruction, as before.
+ */
+#define MFP_READ_DATA   4
+
+void st_timer_b_due(void)
+{
+    if (s_tb_fired || !st.cpu_running || st.monitor == ST_MONITOR_MONO || !video_line_fetches()) {
+        return;
+    }
+    int end = video_de_end();
+    if (end < 0) {
+        return;
+    }
+    for (int k = 0; k < 3; k++) {
+        if (end <= s_de_ends[k]) {
+            if (st_access_cycle_in_line() + MFP_READ_DATA >= s_de_ends[k] + TIMER_B_DELAY) {
+                timer_b();
+                s_tb_fired = true;
+            }
+            return;
+        }
+    }
+}
+
 /* The VBL interrupt comes 64 cycles into line 0 (tools/vblprobe.py: the
  * 68000 stopped, its handler from cycle 124 as Hatari's; HBL's at a line's
  * start, from 56-60). Until 2026-11-30 at line 0's start: Phaleon's VBL
@@ -582,18 +616,20 @@ static void run_line(void)
         st.vbl_pending = true;
         st_update_irq();
     }
-    bool fired = false;
+    s_tb_fired = false;
     if (video_line_fetches() && st.monitor != ST_MONITOR_MONO) {
-        static const int ends[] = { 372, 376, 464 };
-        for (int k = 0; k < 3 && !fired; k++) {
-            run_to(ends[k] + TIMER_B_DELAY);
+        for (int k = 0; k < 3 && !s_tb_fired; k++) {
+            run_to(s_de_ends[k] + TIMER_B_DELAY);
+            if (s_tb_fired) {
+                break;                      /* (an MFP read took it) */
+            }
             int end = video_de_end();
             if (end < 0) {
                 break;
             }
-            if (end <= ends[k]) {
+            if (end <= s_de_ends[k]) {
                 timer_b();
-                fired = true;
+                s_tb_fired = true;
             }
         }
     }
@@ -601,7 +637,7 @@ static void run_line(void)
     st.cycle_in_line = st.halted ? 0 : st.cycle_in_line - st.cpu_line_cycles;
     st.line_bus += st.line_cycles;          /* (the overshoot is the next line's) */
     bool fetched = video_hline_end();
-    if (!fired && fetched && st.monitor == ST_MONITOR_MONO) {
+    if (!s_tb_fired && fetched && st.monitor == ST_MONITOR_MONO) {
         timer_b();                          /* (monochrome lines: at the line's end) */
     }
 }

@@ -505,6 +505,13 @@ int main(int argc, char **argv)
     if (getenv("ST_NEWDISK") && !st_floppy_create(getenv("ST_NEWDISK"))) {
         return 1;
     }
+    /* ST_EPHASE=n: the E clock's phase at power-on (n bus cycles since its
+     * edge as line 0 began; 8 otherwise): another boot's (a real ST's phase
+     * against the video depends on how many frames its boot took)
+     */
+    if (getenv("ST_EPHASE")) {
+        st.e_phase = atoi(getenv("ST_EPHASE")) % 10;
+    }
     if (getenv("ST_FLOPPY_A")) {
         st_floppy_insert(0, getenv("ST_FLOPPY_A"));
     }

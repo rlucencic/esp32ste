@@ -234,13 +234,19 @@ void mfp_sync(uint64_t now)
 }
 
 /* When the 68000 takes the next timer interrupt (IER and IMR enabled), in
- * bus time: the frame loop stops it at the first bus slot from there. The
- * MFP asserts its interrupt some cycles after the count runs out and the
- * 68000 samples it in its instruction's last bus cycle: 8 cycles in all
- * (tools/mfpprobe.py's 14 handlers start as Hatari's with 7 and 8, not 6
- * or 9). A read of IPR in between sees the bit at once
+ * bus time: the frame loop stops it at the first bus slot from there, and
+ * the instruction it falls in finishes first. Hatari's MFP raises its
+ * interrupt as the count runs out and the 68000 sees it 4 cycles later,
+ * taken after the first instruction ending then or after; our count runs
+ * out an MFP clock (3.3 cycles) sooner (timer_set_mode()'s first count):
+ * 7 in all. tools/mfpprobe.py's handlers as Hatari's from 5 to 8,
+ * tools/acprobe.py's from 6 (16 of 20 with 4), tools/tbprobe.py acia's
+ * (Timer B over a keyboard ACIA poll: The Overscan Demos' main loop) to 7
+ * (36 of 60 with 8: its write on line 34 came 4 cycles late for 2 of the
+ * E clock's 5 phases, its frames sheared 11% against Hatari's 9-9.5%,
+ * TODO 13). A read of IPR in between sees the bit at once
  */
-#define IRQ_DELAY   8
+#define IRQ_DELAY   7
 
 uint64_t mfp_next_event(void)
 {
@@ -274,6 +280,7 @@ uint8_t mfp_read(uint32_t a)
         return 0xFF;
     }
     mfp_sync(st_access_now());
+    st_timer_b_due();                       /* (Timer B's step, if the read comes after it) */
     switch ((a & 0x3F) >> 1) {
     case REG_GPIP:  return (mfp.gpip_in & ~mfp.ddr) | (mfp.gpip_out & mfp.ddr);
     case REG_AER:   return mfp.aer;
