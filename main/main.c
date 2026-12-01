@@ -490,7 +490,7 @@ static const emu_choice_t choices[] = {
 
 /* ---- Disks: floppies in A: and B:, hard disk images on ACSI 0 and 1 ---- */
 
-static const char *const extensions[] = { ".st", ".msa", ".img", ".hd", NULL };
+static const char *const extensions[] = { ".st", ".msa", ".stx", ".img", ".hd", NULL };
 static const char *const drive_names[DRIVES] = { "A:", "B:", "ACSI 0", "ACSI 1" };
 #define FLOPPY_BYTES 737280u
 #define MIB (1024u * 1024u)
@@ -593,7 +593,7 @@ static void floppy_removed(const char *path)
 static const disks_config_t disks = {
     .folder = "st",
     .extensions = extensions,
-    .description = "Disk images (.ST, .MSA; .IMG, .HD hard disks)",
+    .description = "Disk images (.ST, .MSA, .STX; .IMG, .HD hard disks)",
     .title = "Disks",
     .button = "Disks",
     .nvs_namespace = "floppy",
@@ -834,7 +834,7 @@ static void status_rows(emu_json_t *j)
              tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     emu_json_row(j, "IKBD", text);
 
-    n = snprintf(text, sizeof(text), "A:, B: WD1772 (.ST; .MSA read-only); ACSI 0, 1 (.IMG, .HD)");
+    n = snprintf(text, sizeof(text), "A:, B: WD1772 (.ST; .MSA, .STX read-only); ACSI 0, 1 (.IMG, .HD)");
     if (s_cfg.hd_path != NULL) {
         snprintf(text + n, sizeof(text) - n, "; %c: the SD card (GEMDOS)", st_hd_drive());
     }

@@ -117,7 +117,9 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_EMU_HOSTNAME="atari-ste"
 
 # The ST's 68000 (esp32emu's Musashi): whole 4-cycle bus slots, the
-# divisions' real time, a bus error frame's whole 32-bit address
+# divisions' real time, a bus error frame's whole 32-bit address, its two
+# words of prefetch (self-modifying protections: Turrican, Toki, Copylock)
+CONFIG_M68K_PREFETCH=y
 CONFIG_M68K_BUS_SLOTS=y
 CONFIG_M68K_FAULT_ADDRESS=y
 CONFIG_M68K_DIVIDE_TIMING=y

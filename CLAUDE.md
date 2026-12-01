@@ -137,6 +137,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `clock_test.c` the wall clock through any TOS image |
 | `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
 | `tools/fdcprobe.py` | A floppy whose AUTO program times the WD1772 directly (spin-up, index, steps, sectors, read address/track, not found, writes) and its results beside a reference's (see Testing, "Floppy timing") |
+| `tools/stx.py` | Pasti images: `dump` one's tracks and sectors (positions, flags, read times, fuzzy, timing, track image), `scan` many (TOSEC's zips of zips) for the format's checks and the features used (see Testing, "Pasti images") |
 | `tools/cpuprobe.py` | A floppy whose AUTO program times instructions, I/O accesses and interrupts on the 200 Hz clock, and its results in cycles beside a reference's (see Testing, "The 68000's timing") |
 | `tools/blitprobe.py` | A floppy whose AUTO program times blits in HOG and the shared mode on the 200 Hz clock, and the cycles a line beside a reference's (see Testing, "The blitter's timing") |
 | `tools/clockprobe.py` | A floppy whose AUTO program checks the clock through GEMDOS, XBIOS and both disks' file dates, and its results' check (see Clock) |
@@ -379,9 +380,43 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   from the GPIP 7 interrupt, stayed black after its first part),
   `fdc.c` (WD1772 + DMA, timed commands, write track for formatting,
   disk-change via the write-protect sensor; fast, real or auto timing,
-  see Testing, "Floppy timing"), `floppy.c` (images),
+  see Testing, "Floppy timing"; a track's ID fields searched in the order
+  they pass the head, by the datasheet: the track and sector registers
+  compared, an ID with a wrong CRC sets CRC and the search goes on, as it
+  does past an ID whose data mark doesn't come, five index pulses; a data
+  CRC error ends even a multiple read, a deleted mark sets status bit 5;
+  read address the next ID, read track the image's picture of the track
+  or one made from the IDs. A command written while the motor spins up
+  replaces the one there and starts at once, as Hatari has it: Oids
+  checks its disk so, and TOS's next seek was lost while the first spun
+  up for a second. A Pasti image always at a real drive's speed; its
+  sectors' and tracks' bytes reach the DMA and RAM 16 at a time as they
+  come, at the sector's recorded read time or timing values (Macrodos,
+  Speedlock), the DMA address and sector count moving with them: loaders
+  stop a read by Force Interrupt once the address reaches where they want
+  (Turrican, Copylock's read track a few blocks in). Its read track starts
+  at the index after the spin-up's 6th, the datasheet's wait for one),
+  `floppy.c` (images, and the tracks the controller sees: an .ST's
+  sectors where TOS formats them, 614 bytes apart after a 60-byte gap; a
+  Pasti image's as recorded),
   `acsi.c` (ACSI hard disk images behind the same DMA chip and GPIP 5),
   `gemdos.c` (C: drive), `tos_patch.c`.
+- **The 68000's prefetch** (2026-12-01, `CONFIG_M68K_PREFETCH`, the host
+  build's `-DM68K_PREFETCH`; esp32emu's Musashi README): two words queued,
+  as the 68000's IRD and IRC hold them when an instruction begins, so an
+  instruction runs the words that were there before the one ahead of it
+  wrote: the next opcode (Turrican's loader NOPs the BRA after its
+  `move.w d0,(a0)`, and only an emulator then decrypts its next stage into
+  garbage), even its second word (a read-modify-write prefetches before it
+  writes: Toki's boot code rewrites the displacement of the DBcc after
+  its `add.l`; with one word queued it looped elsewhere and crashed);
+  a MOVE writes before its last prefetch (to -(An) after). With it and a
+  Pasti read track's bytes as they come (the same build, not told apart)
+  Copylock's trace decoder (Rick Dangerous), Stunt Car Racer, Subbuteo,
+  Batman The Movie, Chase HQ, Colorado, Damocles, Lemmings and Manix came
+  to run as in Hatari. Off until then: the 50 and 60 Hz surveys the same
+  with it but Alien Thing's intro (its animation's phase), the probes the
+  same.
 - **The picture** (`video.c`): the frame's base, mode, line offset and
   STE fine scroll (`$FF8265`) latched as the frame begins (written in a
   VBL handler: the next frame, all four alike); the mode the one most of
@@ -555,8 +590,23 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   through and synced after each command; ~4 MB/s.
 - **Floppies** (`floppy.c`): `.ST` read and written through to the file
   (write-protected if read-only); `.MSA` unpacked once into a hidden copy
-  `.<name>.st` next to it and used read-only. Blank disks: 720 KB,
-  random serial.
+  `.<name>.st` next to it and used read-only. `.STX` (Pasti, Jean
+  Louis-Guérin's "Pasti File Documentation" 0.5, 2014: little-endian but
+  the IDs' CRCs and the timing values; a timing record starts at the word
+  after a track's last data, its image's or a sector's): an index of the
+  track records at insert, a track's record read as the head reaches it
+  into one buffer a drive (the biggest record's size, 45 KB at most in
+  the TOSEC set: PSRAM; the MaTouch can't hold whole images), its IDs
+  sorted by position, flags (RNF with CRC: the ID's CRC wrong; RNF alone:
+  no data; CRC: the data's; deleted), read times, fuzzy masks (bits that
+  read at random each time), timing values (revision 0's Macrodos
+  quarters 127/133/121/127), the track image. The ID's flags count, not
+  its CRC bytes (Tom & Jerry's don't match and read fine). Written
+  sectors go to a hidden side file `.<name>.STX.st` (`STXW`, then each
+  sector's track, side, number, size code, position and data once; Hatari
+  keeps them in a `.wd1772` file), so the disk is writable where its image
+  is; formatting a Pasti track is refused (write-protected). Blank disks:
+  720 KB, random serial.
 
 ### Persistent state
 
@@ -590,9 +640,9 @@ mDNS hostname from `CONFIG_EMU_HOSTNAME`. The page unpacks `.zip` in the
 browser (`DecompressionStream`). The page also takes a machine script
 (`web_script`, served as `/machine.js`) that converts other files in the
 browser; the Mac uses it for StuffIt archives, the ST has none. The drop
-area reads "Drop disk images (.ST, .MSA) or .ZIP files here", and the
-setup screen's floppy page "Disk images (.ST, .MSA) from the SD card's
-"st" folder." (both reworded for the Mac's longer texts).
+area reads "Drop disk images or .ZIP files here", and the setup screen's
+floppy page "Disk images (.ST, .MSA, .STX; .IMG, .HD hard disks) from the
+SD card's "st" folder." (`main.c`'s disks description).
 
 The machine card (`status_rows()` in `main/main.c`, from the core's
 `st_get_status()`, `st_get_video_status()`, `st_get_sound_status()`,
@@ -830,6 +880,26 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   request), which only a probe with two STOPs (`lenprobe.py hblwin50s`)
   showed. Hatari's breakpoints on the program's own handlers
   (`b pc = <handler> :trace :lock`) gave the times to compare with.
+- **A loader that stops a read by the DMA address finds its data there**
+  (2026-12-01): Turrican's polls the address while a multiple read runs
+  and stops it with Force Interrupt once it reaches the next part's start
+  (2 bytes before a sector's end). The address moving 16 bytes at a time
+  wasn't enough: the data still came at the sector's end, so each side's
+  last sector never reached RAM; memory against Hatari's (`savebin`)
+  showed 1 KB holes at each side's end. Bytes and address move together.
+- **One word of prefetch isn't the 68000's** (2026-12-01): with Musashi's
+  one-word prefetch Turrican ran, Toki's boot code didn't. Its `add.l
+  d0,(a0)+` rewrites the displacement of the DBcc after it, which a 68000
+  has fetched before the write (IRD and IRC hold two words); fetched
+  after it the loop jumped elsewhere and decoded `clr.l $d5c4.w` (a bus
+  error, two bombs). Hatari's breakpoint at the loop (`r`, `m a7`) beside
+  ours showed the same memory and a different branch.
+- **A command written while the motor spins up replaces the busy one**
+  (2026-12-01): Oids writes its seek twice; the WD1772 we had ignored the
+  second (busy), the first spun up for a second, TOS's next seek came
+  while it was still busy and was lost, TOS read the wrong track and Oids
+  said "ERROR: Reading graphics library!". Hatari's trace says
+  "replaced" in prepare+spinup.
 
 ## Testing
 
@@ -854,7 +924,9 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   `ST_BLITLOG`; `ST_BORDERS` (every colour frame's picture with its
   borders, 416 x 276 as Hatari's, not only those that open one: for
   comparing); `ST_ACSI0`/`ST_ACSI1=<image>` (in before the first reset),
-  `ST_ACSILOG` (each ACSI command). Script lines: `<frame> mouse dx dy btn |
+  `ST_ACSILOG` (each ACSI command), `ST_FDCLOG` (each floppy command with
+  the registers, DMA, frame and PC; a Force Interrupt's stop; each end
+  with its status and the sector found). Script lines: `<frame> mouse dx dy btn |
   key <hex> 0|1 | shot <file.ppm> | dump <file> | insert <drive> <path> |
   eject <drive> | acsi <device> [path] | reset`
   (arguments up to 63 characters, up to 4096 lines). The mouse is relative:
@@ -925,7 +997,8 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   a `:trace :lock` breakpoint gave the same cycles and, once
   `sub.w #$40,d3` took 8, the same 384 bytes. The loaders then fail in
   their next stage (a protection with CHK/TAS/TRAPV traps: not the
-  prefetch, a host build with Musashi's made no difference).
+  prefetch, a host build with Musashi's made no difference, and the two
+  words queued since 2026-12-01 none either).
 - **The Microwire** (`tools/mwprobe.py`, 2026-11-30, the same way, 256
   bytes from $60000): the mask and data registers read 64 times, 16
   cycles apart, after a write of $07FF and $04E8: all 128 words Hatari's
@@ -1151,6 +1224,29 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   before; 13 titles' pictures at 1500/4000/9000 frames the same in Fast
   and Auto but Highly Side's (later, as it should be). Video frames from
   Hatari: `--avirecord --avi-vcodec png --frameskips 0`, one a VBL.
+- **Pasti images** (2026-12-01, TODO 11; `build/stx-2026-12-01/`, not in
+  git). `tools/stx.py scan` over TOSEC's "Atari ST - Games - [STX]" (1442
+  disks, on the user's Drive; copied locally, 18 s): every timing record
+  where the rule above puts it, the IDs' CRCs big-endian (2175 wrong, 79
+  of them unflagged), the sync offset on the first ID's first sync as a
+  read track gives it (`$14 $A1 $A1 $FE`), a sector's bit position on its
+  `$FE` give or take a byte; images with track images 1208, fuzzy sectors
+  285, data CRC errors 638, ID CRC errors 47, sectors with no data 68,
+  duplicate IDs 18, read times 1130, bit widths 63; `features.tsv` lists
+  each disk's. 45 titles (`picks.txt`: each feature, and well-known
+  protected games) on the host at 50 Hz with no input (`ST_PAL=1 INPUT=0
+  hostpass.py`) and in Hatari 2.6.1 (`TOS=st-survey-2026-11-30/
+  tos162pal.img hatari_pass.py`), 9000 frames each, every 1000th frame
+  compared (`compare.py host4 hatari`): all as Hatari's but Kick Off 2
+  (its title ~1000 frames later) and Tom & Jerry (where its demo is);
+  Operation Wolf bombs here and Hatari recorded nothing; Space Harrier
+  white in both; Arena asks for disk B (as in Hatari), Barbarian,
+  Defender of the Crown and Sundog are desktop programs. The .ST surveys,
+  the probes and `fdcprobe.py` in Fast, Auto and Real the same as before
+  the track view. The host's `ST_FDCLOG` logs each command, a Force
+  Interrupt's stop and each end; Hatari's `--trace fdc` beside it, and its
+  `--parse` breakpoints saving memory (`savebin`) and registers (`r`, `m`)
+  at the same point, found every difference.
 - **On the board:** status via the web API, screenshots via the console,
   the setup screen via `t x y` touches. Things that only the user can see
   (the panel itself, touch feel, audio) need them to check.
@@ -1283,7 +1379,13 @@ by hand and Fdatime's dates kept on both drives.
 
 ## Open items
 
-- `.STX` (Pasti) images are not supported; `.MSA` is read-only.
+- `.MSA` is read-only. A Pasti image takes written sectors (its side
+  file) but not formatting. Its titles at real speed only (a TOS-loaded
+  game's files load as on a real drive). Among the 45 Pasti titles
+  (Testing): Kick Off 2's title ~1000 frames later than Hatari's, not
+  looked into; Operation Wolf bombs (Hatari recorded nothing to compare).
+  An .ST's sector still moves through the DMA whole at its end (the
+  Pasti path's 16 bytes at a time not tried there: the surveys' timing).
 - A 60 Hz frame held at 50 Hz from its line 233 (`vbprobe.py v60`'s 4
   "50 Hz 233-" cases, the lines' lengths right since 2026-11-30): Hatari
   still fetches on line 259, after the display's last line, and with 50

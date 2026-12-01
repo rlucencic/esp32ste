@@ -529,6 +529,8 @@ int main(int argc, char **argv)
     st_debug_blitter = getenv("ST_BLITLOG") != NULL;
     extern bool st_debug_acsi;
     st_debug_acsi = getenv("ST_ACSILOG") != NULL;
+    extern bool st_debug_fdc;
+    st_debug_fdc = getenv("ST_FDCLOG") != NULL;
     bool quiet = getenv("ST_QUIET") != NULL;
     /* ST_DEBUG=<port>: serve the debugger (esp32emu's docs/debugger.md) on
      * 127.0.0.1:<port> and run in real time until killed

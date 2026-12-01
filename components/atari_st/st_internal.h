@@ -237,9 +237,48 @@ int acsi_boot_partitions(void);         /* -1: none boots; else partitions its d
 /* floppy.c: disk images in drives 0 (A:) and 1 (B:) */
 bool floppy_present(int drive);
 bool floppy_write_protected(int drive);
-int floppy_sectors_per_track(int drive);
-bool floppy_read_sector(int drive, int track, int side, int sector, uint8_t *buf);
+bool floppy_real_timing(int drive);     /* only read right at a real drive's speed (STX) */
 bool floppy_write_sector(int drive, int track, int side, int sector, const uint8_t *buf);
+
+/* A track as the controller meets it: its ID fields in the order they pass
+ * the head after the index, and what follows each
+ */
+#define FLOPPY_MAX_SECTORS  72
+#define FLOPPY_ID_CRC       0x01    /* the ID's CRC is wrong */
+#define FLOPPY_NO_DATA      0x02    /* no data field after it */
+#define FLOPPY_DATA_CRC     0x04    /* its data field's CRC is wrong */
+#define FLOPPY_DELETED      0x08    /* a deleted data mark ($F8) */
+#define FLOPPY_BIT_WIDTH    0x10    /* its bytes come at uneven times */
+
+typedef struct {
+    uint8_t id[6];          /* track, side, sector, size code, CRC (as on the disk) */
+    uint8_t flags;          /* FLOPPY_* */
+    uint16_t bit;           /* bits from the index to the ID's address mark ($FE) */
+    uint16_t read_time;     /* us reading its data field, 0: 32 a byte */
+} floppy_sector_t;
+
+typedef struct {
+    int count;
+    int length;             /* bytes a turn */
+    floppy_sector_t sector[FLOPPY_MAX_SECTORS];
+} floppy_track_t;
+
+/* The track under a drive's head (NULL: no disk; count 0: unformatted) */
+const floppy_track_t *floppy_track(int drive, int track, int side);
+/* Of the last floppy_track() of that drive: a sector's data field (fuzzy
+ * bits drawn again each time) and its size, 0 if it has none; the time each
+ * 16 bytes take in 4 us steps (128 nominal), their number, 0 if even; the
+ * track as read track returns it from the index, its length, 0 if the image
+ * has none (the controller makes it from the IDs)
+ */
+int floppy_sector_data(int drive, int index, uint8_t *buf);
+int floppy_sector_timing(int drive, int index, uint16_t *times, int max);
+int floppy_track_image(int drive, uint8_t *buf, int max);
+/* Write a sector of the last floppy_track() (a Pasti image's go to its side
+ * file): its size, 0 if refused; a Pasti track can't be formatted
+ */
+int floppy_write_data(int drive, int index, const uint8_t *buf, bool deleted);
+bool floppy_formattable(int drive);
 
 /* psg.c */
 void psg_render(int32_t *out, int count, int sample_rate);

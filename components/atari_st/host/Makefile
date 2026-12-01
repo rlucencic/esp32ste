@@ -5,7 +5,7 @@ EMUDBG    := ../../../../esp32emu/components/emudbg
 DISKSPACE := ../../../../esp32emu/components/diskspace
 ST        := ..
 BUILD     := build
-CFLAGS    := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_BUS_SLOTS -DM68K_DIVIDE_TIMING -DM68K_FAULT_ADDRESS -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include
+CFLAGS    := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_PREFETCH -DM68K_BUS_SLOTS -DM68K_DIVIDE_TIMING -DM68K_FAULT_ADDRESS -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include
 TOS       ?= $(ROOT)/roms/tos162.img
 FRAMES    ?= 600
 RAM_KB    ?= 1024
