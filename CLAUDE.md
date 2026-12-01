@@ -424,7 +424,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   target) and inlined in every handler, 11% of the host's time and on the
   Tab5 core 1 45% -> 57% on the TOS 2.06 desktop (Grotesque 28-48% ->
   38-54%); lazy since (a queued word read when taken, or just before a
-  write over it), 1-3% on the host.
+  write over it), 1-3% on the host, on the Tab5 the desktop's core 1
+  51-52%, Grotesque's 33-51% (98-102% speed throughout; Kick Off 2, Toki
+  and Rick Dangerous as on the host). The MaTouch not measured.
 - **The picture** (`video.c`): the frame's base, mode, line offset and
   STE fine scroll (`$FF8265`) latched as the frame begins (written in a
   VBL handler: the next frame, all four alike); the mode the one most of
