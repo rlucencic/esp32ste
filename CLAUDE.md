@@ -393,7 +393,16 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   or one made from the IDs. A command written while the motor spins up
   replaces the one there and starts at once, as Hatari has it: Oids
   checks its disk so, and TOS's next seek was lost while the first spun
-  up for a second. A Pasti image always at a real drive's speed; its
+  up for a second. A drive without a disk gives no index pulses, so a
+  program's own command (real timing's) that has to spin the motor up
+  there never ends, until Force Interrupt or another command (Projectyle
+  restores drive B and takes the time-out as "no drive B"; ours ended at
+  once and it later read drive B: "DISK READ ERROR!"); TOS's still fail
+  at once. A read whose DMA sector count runs out sets no Lost Data: the
+  DMA still takes the controller's bytes, they just don't reach RAM
+  (Super Hang-On reads one sector by a multiple read, stops it, checks
+  status bits 1-3: ours had bit 2 and it retried forever; Hatari's
+  status has none). A Pasti image always at a real drive's speed; its
   sectors' and tracks' bytes reach the DMA and RAM 16 at a time as they
   come, at the sector's recorded read time or timing values (Macrodos,
   Speedlock), the DMA address and sector count moving with them: loaders
@@ -936,7 +945,8 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   comparing); `ST_ACSI0`/`ST_ACSI1=<image>` (in before the first reset),
   `ST_ACSILOG` (each ACSI command), `ST_FDCLOG` (each floppy command with
   the registers, DMA, frame and PC; a Force Interrupt's stop; each end
-  with its status and the sector found). Script lines: `<frame> mouse dx dy btn |
+  with its status and the sector found), `ST_IKBDLOG` (each byte to and
+  from the IKBD with its frame and line). Script lines: `<frame> mouse dx dy btn |
   key <hex> 0|1 | shot <file.ppm> | dump <file> | insert <drive> <path> |
   eject <drive> | acsi <device> [path] | reset`
   (arguments up to 63 characters, up to 4096 lines). The mouse is relative:
@@ -1258,7 +1268,19 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   the track view. The host's `ST_FDCLOG` logs each command, a Force
   Interrupt's stop and each end; Hatari's `--trace fdc` beside it, and its
   `--parse` breakpoints saving memory (`savebin`) and registers (`r`, `m`)
-  at the same point, found every difference.
+  at the same point, found every difference. A second survey (100 more
+  disks drawn at random from the 608 first or only disks, `picks2.txt`,
+  `disks2/`, `host11w` against `hatari2`; `flag.py` lists the titles
+  blank or bombed on one side only, and those whose pictures stand still
+  here but move in Hatari's): Super Hang-On (Lost Data) and Projectyle
+  (the empty drive's spin-up) fixed; the rest as in Hatari or failing in
+  both (Astaroth, Kennedy Approach, New Zealand Story); Tracksuit Manager
+  and Taipan run here and stop on Hatari's desktop (Taipan's 1024-byte
+  boot sector: TOS reads it twice in Hatari and gives up; here it boots,
+  as an original should, not checked on a real ST); Hatari recorded
+  nothing for International Karate+, Time Soldier and Twin World
+  (screenshots from its debugger: Twin World the same plain screen as
+  ours).
 - **On the board:** status via the web API, screenshots via the console,
   the setup screen via `t x y` touches. Things that only the user can see
   (the panel itself, touch feel, audio) need them to check.
@@ -1395,7 +1417,11 @@ by hand and Fdatime's dates kept on both drives.
   file) but not formatting. Its titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles
   (Testing): Operation Wolf bombs, and doesn't start in Hatari either
-  (black, its CPU in TOS at VBL 1500, as an STE with TOS 1.62).
+  (black, its CPU in TOS at VBL 1500, as an STE with TOS 1.62). Shadow of
+  the Beast II's intro reaches its disk 2 request ~1000 frames after
+  Hatari's though every floppy command comes within 44 frames of
+  Hatari's: the animation between the loads is slower here (not the
+  disk; not looked into).
   An .ST's sector still moves through the DMA whole at its end (the
   Pasti path's 16 bytes at a time not tried there: the surveys' timing).
 - A 60 Hz frame held at 50 Hz from its line 233 (`vbprobe.py v60`'s 4

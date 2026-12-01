@@ -573,13 +573,15 @@ static void read_sector_event(void)
         return;
     }
     fdc.status = (fdc.status & ~ST_RECORD_TYPE) | (s->flags & FLOPPY_DELETED ? ST_RECORD_TYPE : 0);
+    /* With its sector count run out the DMA still takes the controller's
+     * bytes (they just don't reach RAM): no Lost Data for the WD1772, as
+     * Hatari has it (Super Hang-On reads one sector by a multiple read
+     * and checks the status after stopping it)
+     */
     if (blocks) {
         dma_blocks(fdc.blocks);
-        if (fdc.blocks_done < fdc.blocks) {
-            fdc.status |= ST_LOST_DATA;
-        }
-    } else if (!dma_to_ram(buffer, size)) {
-        fdc.status |= ST_LOST_DATA;
+    } else {
+        dma_to_ram(buffer, size);
     }
     sectors_read[fdc.drive]++;
     if (s->flags & FLOPPY_DATA_CRC) {
@@ -860,6 +862,23 @@ static void fdc_command(uint8_t cmd)
         lead += SETTLE_TIME;
     }
     fdc.spin_end = -1;
+    /* A drive without a disk gives no index pulses: a spin-up there never
+     * ends (until Force Interrupt or another command replaces it). A
+     * program's own commands only (real timing's): Projectyle restores
+     * drive B and takes its time-out as "no drive B", as on Hatari; TOS's
+     * keep failing at once
+     */
+    if (motor_was_off && !(cmd & 0x08) && fdc.drive >= 0 && !floppy_present(fdc.drive) &&
+        (s_timing == ST_FLOPPY_REAL || (s_timing == ST_FLOPPY_AUTO && !command_from_rom()))) {
+        if (st_debug_fdc) {
+            ST_LOGI("FDC $%02X: drive %d has no disk: its spin-up never ends", cmd, fdc.drive);
+        }
+        fdc.command = cmd;
+        fdc.type1_status = cmd < 0x80;
+        fdc.busy = 0x7FFFFFFF;
+        fdc.spin_end = 0;
+        return;
+    }
 
     if (st_debug_fdc) {
         ST_LOGI("FDC $%02X: drive %d side %d head %d, track %d sector %d data %d, DMA $%06X count %d%s, "

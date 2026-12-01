@@ -353,8 +353,13 @@ static void run_command(const uint8_t *c)
     }
 }
 
+bool st_debug_ikbd;                     /* log commands and replies (the host build's ST_IKBDLOG) */
+
 static void ikbd_receive(uint8_t b)
 {
+    if (st_debug_ikbd) {
+        ST_LOGI("IKBD <- $%02X, frame %u line %d", b, (unsigned)st.frames, st.line);
+    }
     if (ikbd.cmd_len == 0) {
         ikbd.cmd_need = 1 + command_params(b);
     }
@@ -389,6 +394,9 @@ void acia_advance(int cpu_cycles)
     }
     a->rx_data = ikbd.out[ikbd.out_tail++ % OUT_QUEUE_SIZE];
     a->status |= ACIA_RDRF;
+    if (st_debug_ikbd) {
+        ST_LOGI("IKBD -> $%02X, frame %u line %d", a->rx_data, (unsigned)st.frames, st.line);
+    }
     ikbd.out_delay = IKBD_BYTE_CYCLES;
     update_irq_line();
 }
