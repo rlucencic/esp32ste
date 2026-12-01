@@ -147,7 +147,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/tbprobe.py` | A floppy whose Timer B handler (event count) records the counter into the next line: when the interrupt comes |
 | `tools/mfpprobe.py` | A floppy that reads a running MFP timer's count at a sweep of cycles after its start, and times its interrupt against an `addq` count |
 | `tools/acprobe.py` | A floppy that takes a Timer A interrupt while polling the keyboard's ACIA (E clock), 20 frames: where the handler begins, by the video counter (`show` matches a reference at the best rotation: the phase it starts at follows TOS's boot time) |
-| `tools/lenprobe.py` | A floppy that switches the frequency at a line and cycle and keeps it, then runs 128-cycle passes at $7F002: each line's length and the frame's last line, from the host's `ST_PCLOG=7f002` or Hatari's breakpoint log (`len50`, `len60`, `fine50`, `fine60`, `frame50`, `frame60`) |
+| `tools/lenprobe.py` | A floppy that switches the frequency at a line and cycle and keeps it, then runs 128-cycle passes at $7F002: each line's length and the frame's last line, from the host's `ST_PCLOG=7f002` or Hatari's breakpoint log (`len50`, `len60`, `fine50`, `fine60`, `frame50`, `frame60`; `pulse50`, `hpulse50`: short switches; `hblwin50`, `hblwin50m`, `hblwin50t`, `hblwin50s`: when a STOP wakes on a masked HBL) |
 | `tools/vblprobe.py` | A floppy that waits in STOP with VBL and HBL handlers at $7F000 and $7F100: where they begin, from breakpoints |
 | `tools/ioprobe.py` | A floppy that reads I/O addresses with its own bus error handler (`KIND=sweep`: 1372 of them): which answer, which raise a bus error, beside a reference's |
 | `tools/palprobe.py` | A floppy that writes a colour at a sweep of cycles, a position a line, with `move.w`, `move.l`, `movem.l` or `clr.w`: where a palette write shows (see Testing, "Colours within a line") |
@@ -231,6 +231,21 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   Phaleon's VBL handler opened the top border 64 cycles early, missed it,
   ran into the next frame and starved its main program (it now goes
   through its text screens as in Hatari).
+  **HBL** is requested at each line's start and stays requested, masked,
+  to the line's end (the next line's request is the same flip-flop). The
+  GLUE clears it in the acknowledge, 20 cycles into the exception
+  (`HBL_ACK`): an HBL taken in a line's last 20 cycles clears the next
+  line's request as well (`st.hbl_acked_next`; `tools/lenprobe.py
+  hblwin50s`, as Hatari has it, 2026-12-01). Sleepwalker's Timer B
+  handler waits for two HBLs with two STOPs from line 31's end and opens
+  the top border after the second: when its first STOP came at cycle
+  500-504 here, line 32's HBL woke the second at once and the border
+  write fell at line 33's cycle 24 instead of 440, the border shut (1
+  frame in 5), its bottom border's scroller never there. A STOP that
+  lowers the mask under a pending interrupt takes it once STOP is done,
+  its time counted (Musashi, esp32emu, 2026-12-01: taken inside STOP
+  its time was dropped, and a line's pending HBL came at the next line's
+  cycle 0).
   **A line's length** (2026-11-30, `video_line_length()`): 508 cycles
   when it's 60 Hz at both its cycles 44 and 48, else 512, whatever the
   frame (a 60 Hz frame switched to 50 Hz has lines of 512 from there, a
@@ -356,7 +371,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   in, and 0 once done, the mask rotated left, itself again once done:
   programs wait for the mask to move, then to come back; until
   2026-11-30 it was done at once and Paradox's Again waited forever;
-  `tools/mwprobe.py`, as Hatari),
+  `tools/mwprobe.py`, as Hatari. DMA sound's end of a frame clocks Timer
+  A, and in repeat mode "sound active" drops for a moment: a pulse on
+  GPIP 7 (with the monitor's bit), as Hatari has it; until 2026-12-01
+  only its end showed there, and Grotesque, whose music sequencer runs
+  from the GPIP 7 interrupt, stayed black after its first part),
   `fdc.c` (WD1772 + DMA, timed commands, write track for formatting,
   disk-change via the write-protect sensor; fast, real or auto timing,
   see Testing, "Floppy timing"), `floppy.c` (images),
@@ -380,8 +399,14 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   images the boards flash are US ones. The host's `ST_PAL=1`/`0`, unset
   as the image (the survey's Hatari references run the US TOS); the web
   page's ROM row says which. Turrican II's crack intro, Froggies Over the
-  Fence's menu and Decade Demo's intro run at 50 Hz (Open items);
-  GEMBench 99% either way. `$FF8260` reads the mode with
+  Fence's menu and Decade Demo's intro run at 50 Hz (Open items), on the
+  host and the Tab5 (100%; the setup screen's fifth row, the ROM row
+  "starts at 50 Hz (PAL)" with no `video` key in NVS yet); GEMBench 99%
+  either way. Hatari's survey with the same patched TOS
+  (`hatari-pal50`): the rest phases; Grotesque (DMA sound's GPIP 7 pulse,
+  then the blitter's source reads) and Sleepwalker (the HBL acknowledge)
+  since too (TODO 10, 2026-12-01).
+  `$FF8260` reads the mode with
   its other bits 0, `$FF820A` the sync with them 1, as Hatari has them. With fine scroll the
   shifter reads one 16-pixel group more a line (8 bytes in low
   resolution, 4 in medium, 2 in high; programs take those words off the
@@ -489,6 +514,16 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   blits (67% clears, then OR and AND sprites with a skew) cost core 1 3-5
   points less on the Tab5 (30% -> 27% at 8 MHz, 41% -> 36% at 16 MHz), the
   host 20% less time. `host/blit_test.c` runs random blits both ways.
+  The source is read, and its address moves on, only when the logic op
+  uses it (not 0, 5, 10, 15) and the HOP does (2 or 3, or 1 with smudge),
+  as in Hatari's `blitter.c`; the destination when the op uses it or the
+  word's end mask isn't $FFFF. Until 2026-12-01 a clear with HOP 2 read
+  its source: Grotesque unpacks its pictures in runs, its source address
+  running on from blit to blit (copy n words, clear m, copy the next), and
+  its titles and vector parts came out as streaks (the XOR fill down the
+  columns ran through them); Massacre's credit texts were missing and
+  Alien Thing's small sprites (the survey's three that changed, each
+  toward Hatari).
 - **TOS patches** (`tos_patch.c`, on the RAM copy, each checked against the
   expected bytes first): all resolutions in Set Preferences (TOS 1.62 and
   2.06, with an AES routine using native opcodes to report and adjust the
@@ -787,6 +822,13 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   taken out), Musashi ran a 68000 DIVS (~150 cycles) as one cheap
   instruction, so the controller reached the 256 MHz ceiling in GEMBench's
   integer division (2589%).
+- **Probe what the program does next, not only the first step**: a
+  STOP's wake by a pending HBL matched Hatari at every cycle of the line,
+  yet Sleepwalker's border still failed: the difference was in its second
+  STOP (whether the first one's acknowledge had cleared the next line's
+  request), which only a probe with two STOPs (`lenprobe.py hblwin50s`)
+  showed. Hatari's breakpoints on the program's own handlers
+  (`b pc = <handler> :trace :lock`) gave the times to compare with.
 
 ## Testing
 
@@ -941,6 +983,16 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   instructions), not modelled (10 of 12). `tools/vcprobe.py KIND=w50` and
   `w50c`: the counter after 50 Hz is written in a 60 Hz frame's display
   line, at cycles 0-380: all Hatari's (24 rows; see the video counter).
+  **The HBL request** (2026-12-01, `lenprobe.py hblwin50*`, the first pass
+  after a `stop #$2100` at line 100's cycle c, interrupts at mask 3 from
+  the line's start, the HBL handler returning at mask 3): `hblwin50`
+  (STOP alone), `hblwin50m` (`move #$2700,sr` before it), `hblwin50t`
+  (the STOP in a Timer B handler at line 63's end): a masked HBL is still
+  there at the line's cycle 508 in Hatari as here. `hblwin50s` (a second
+  STOP after the handler): from c = 488 the second waits for the line
+  after next, as Hatari has it (the acknowledge clears the next line's
+  request too: `HBL_ACK`; ours from 508 before). Their cycles differ from
+  Hatari's by 4-12 in some tests (the acknowledge's E clock wait).
 - **The I/O map and the VBL** (2026-11-30): `tools/ioprobe.py` (`KIND=sweep
   make`, `show`; the Hatari breakpoint saving 4 KB from $60000), 1363 of
   1372 addresses as Hatari's (931 before), the rest moving values (the

@@ -180,7 +180,15 @@ static void blit(void)
     bool smudge = ctrl & CTRL_SMUDGE;
     bool fxsr = skew_reg & SKEW_FXSR, nfsr = skew_reg & SKEW_NFSR;
 
-    bool use_src = (hop & 2) || (hop == 1 && smudge);
+    /* The source is read (and its address moves on) only when the logic op
+     * uses it, as Hatari has it: a clear (op 0) with HOP 2 reads nothing.
+     * Grotesque unpacks pictures by runs with the source address running on
+     * from blit to blit: copy n words (op 3), clear m (op 0), copy the next;
+     * with a source read for each cleared word its text came out as streaks
+     * (2026-12-01)
+     */
+    bool use_src = !(op == 0 || op == 5 || op == 10 || op == 15) &&
+                   ((hop & 2) || (hop == 1 && smudge));
     bool use_dst = !(op == 0 || op == 3 || op == 12 || op == 15);
     bool backwards = src_xinc < 0;
     uint32_t accesses = 0;

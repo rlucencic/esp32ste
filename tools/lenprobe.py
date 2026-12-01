@@ -25,7 +25,8 @@ syncs to the display as tools/vcprobe.py does (line 63 cycle 140 at 50 Hz,
 line 34 cycle 136 at 60 Hz), waits to the switch, makes it, runs the
 passes, and switches back. A line's length comes from the passes either
 side of its end: P - c' + c. When done the probe writes $600DF00D at $780FC
-and loops.
+and loops. hpulse50, hblwin50, hblwin50m, hblwin50t, hblwin50s: see their
+lists below (the hblwin kinds show each test's first pass).
 """
 import os
 import re
@@ -52,6 +53,20 @@ def timing(kind):
 
 PULSES = [(312, c, d) for c in (400, 464, 488, 496, 500, 504, 508) for d in (4, 12, 28)] + \
          [(312, 496, 512 + 24), (312, 504, 512 + 56), (311, 504, 4), (311, 504, 12), (312, 0, 4)]
+# hblwin50: at mask 3 (TOS's VBL taken at the frame's top, HBL masked),
+# `stop #$2100` at line 100's cycle c: woken by that line's HBL, still
+# pending, or the next line's (an HBL handler that returns at mask 3); the
+# passes after it say when; hblwin50m: `move #$2700,sr` first (16 cycles
+# before the STOP), as Sleepwalker's Timer B handler does; hblwin50t: the
+# STOP in a Timer B handler (event count 1, line 63's end, its handler
+# `jmp (a5)`) after k NOPs
+HBLT = list(range(0, 13))
+# hblwin50s: two STOPs, the first at line 100's cycle c (woken by its HBL),
+# the second after the handler: woken by line 101's HBL, or by 102's when
+# the first one's acknowledge came after 101's began (Sleepwalker's two
+# STOPs at a line's end)
+HBLS = list(range(440, 512, 4))
+HBLWIN = [0, 64, 128, 200, 300, 400, 440, 460, 468, 476, 480, 484, 488, 492, 496, 500, 504, 508]
 # hpulse50: high resolution ($FF8260 = 2) from a line's cycle c to c + 12
 # (the writes' accesses), in line 0 and as a control line 100
 HPULSES = [(0, c) for c in (40, 48, 52, 56, 60, 64, 68, 72, 100)] + [(100, c) for c in (40, 56, 64)]
@@ -69,6 +84,12 @@ def tests(kind):
         return [('100:%d' % c, (100, c), 24) for c in range(24, 76, 4)]
     if kind == 'hpulse50':
         return [('hi %d:%d' % (l, c), (l, c - 12), 24) for l, c in HPULSES]
+    if kind in ('hblwin50', 'hblwin50m'):
+        return [('stop 100:%d' % c, (100, c), 12) for c in HBLWIN]
+    if kind == 'hblwin50t':
+        return [('tb+%d' % (4 * k), (63, 140), 12) for k in HBLT]
+    if kind == 'hblwin50s':
+        return [('stops 100:%d' % c, (100, c), 12) for c in HBLS]
     if kind == 'pulse50':
         # (the back write's cycle: d after the next line's start; passes to
         # the next frame's line 280 at most)
@@ -135,6 +156,13 @@ def program(kind):
     w(0x13F8, 0xFA07); a.l(RES + 0xE8)
     w(0x13F8, 0xFA09); a.l(RES + 0xE9)
     w(0x4238, 0xFA07, 0x4238, 0xFA09)
+    if kind.startswith('hblwin'):           # HBL: move.w #$2300,(sp) / rte; TOS's kept at RES+$F0
+        w(0x23F8, 0x0068); a.l(RES + 0xF0)
+        a.pea_pc('hblh'); w(0x21DF, 0x0068)
+        w(0x46FC, 0x2300)
+    if kind == 'hblwin50t':                 # Timer B: jmp (a5); TOS's kept at RES+$F4
+        w(0x23F8, 0x0120); a.l(RES + 0xF4)
+        a.pea_pc('tbh'); w(0x21DF, 0x0120)
     w(0x43F8, 0x8209, 0x45F8, 0x8207)       # lea $8209.w,a1 / lea $8207.w,a2
     w(0x41F8, 0x820A)                       # lea $820a.w,a0
     w(0x7800, 0x7A02)                       # moveq #0,d4 / moveq #2,d5
@@ -142,9 +170,38 @@ def program(kind):
     lines, length, start, sync_line = timing(kind)
     for k, (name, (line, cycle), n) in enumerate(tests(kind)):
         w(0x4E96)                           # jsr (a6): sync
+        if kind == 'hblwin50t':
+            w(0x4BFA); a.fixups.append((len(a.words), 't%d' % k)); w(0)   # lea tk(pc),a5
+            w(0x4238, 0xFA1B)               # clr.b $fa1b.w
+            w(0x11FC, 0x0001, 0xFA21)       # move.b #1,$fa21.w
+            w(0x08F8, 0x0000, 0xFA07)       # bset #0,$fa07.w (IERA)
+            w(0x08F8, 0x0000, 0xFA13)       # bset #0,$fa13.w (IMRA)
+            w(0x11FC, 0x0008, 0xFA1B)       # move.b #8,$fa1b.w: event count, line 63's end
+            w(0x4E72, 0x2300)               # stop #$2300: Timer B's handler jumps to tk
+            a.label('t%d' % k)
+            w(*[NOP] * HBLT[k])
+            w(0x4E72, 0x2100)               # stop #$2100
+            w(0x3C3C, n - 1)
+            w(0x4EB9); a.l(LOOP)
+            w(0x4238, 0xFA1B)               # clr.b $fa1b.w
+            w(0x08B8, 0x0000, 0xFA07)       # bclr #0,$fa07.w
+            w(0x11FC, 0x00FE, 0xFA0F)       # move.b #$fe,$fa0f.w (ISRA)
+            w(0x5C8F)                       # addq.l #6,sp (the interrupt's frame)
+            continue
         when = ((line - sync_line) % lines) * length + cycle - start   # (line 0: the next frame's)
         assert when % 4 == 0
-        wait(a, when, 'w%d' % k)
+        if kind == 'hblwin50m':             # move #$2700,sr (16), then the STOP at c
+            wait(a, when - 16, 'w%d' % k)
+            w(0x46FC, 0x2700)
+        else:
+            wait(a, when, 'w%d' % k)
+        if kind.startswith('hblwin'):       # stop #$2100 (woken by HBL: back at mask 3)
+            w(0x4E72, 0x2100)
+            if kind == 'hblwin50s':
+                w(0x4E72, 0x2100)
+            w(0x3C3C, n - 1)
+            w(0x4EB9); a.l(LOOP)
+            continue
         if kind == 'hpulse50':              # move.b #2,$8260.w / move.b #0,$8260.w
             w(0x11FC, 0x0002, 0x8260)       # (16 cycles, the write at 12)
             w(0x11FC, 0x0000, 0x8260)
@@ -161,9 +218,15 @@ def program(kind):
         w(0x1084 if v60 else 0x1085)        # back
     w(0x11F9); a.l(RES + 0xE8); w(0xFA07)
     w(0x11F9); a.l(RES + 0xE9); w(0xFA09)
+    if kind.startswith('hblwin'):
+        w(0x21F9); a.l(RES + 0xF0); w(0x0068)
+    if kind == 'hblwin50t':
+        w(0x21F9); a.l(RES + 0xF4); w(0x0120)
     w(0x46FC, 0x2300)
     w(0x23FC); a.l(MARK); a.l(DONE)
     a.label('done'); a.branch(0x6000, 'done')
+    a.label('hblh'); w(0x3EBC, 0x2300, 0x4E73)   # move.w #$2300,(sp) / rte
+    a.label('tbh'); w(0x4ED5)                     # jmp (a5)
     text = a.text()
     assert a.labels['loop_end'] - a.labels['loop'] == 33 * 2
     return struct.pack('>HIIIIIIH', 0x601A, len(text), 0, 0, 0, 0, 0, 0) + text + b'\0\0\0\0'
@@ -222,6 +285,9 @@ def results(path, kind):
             out.append((name, None, None))
             continue
         mine = normalised(mine, hatari)
+        if kind.startswith('hblwin'):
+            out.append((name, {}, mine[0] if mine else None))
+            continue
         odd, last = {}, None
         for (l0, c0), (l1, c1) in zip(mine, mine[1:]):
             if l1 == l0:
@@ -254,6 +320,8 @@ def show(kind, path, ref=None):
             if o is None:
                 return 'missing'
             s = ' '.join('%d:%d' % (x, o[x]) for x in sorted(o)) or '-'
+            if kind.startswith('hblwin'):
+                return 'first pass at %d:%d' % l if l else 'none'
             if isinstance(l, tuple):
                 return 'ends %s, next %s' % l
             return s + ('  last %d' % l if l is not None else '')

@@ -88,6 +88,7 @@ typedef struct {
 
     /* GLUE interrupts */
     bool hbl_pending;
+    bool hbl_acked_next;    /* the next line's HBL request cleared by this one's acknowledge */
     bool vbl_pending;
     int irq_level;
 

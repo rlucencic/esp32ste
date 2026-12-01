@@ -185,6 +185,13 @@ void audio_sync(void)
                 st_update_gpip7();
                 break;
             }
+            /* Repeating: "sound active" drops for a moment at each frame's
+             * end, a pulse on GPIP 7 as on Timer A's input (Hatari's too):
+             * Grotesque's music sequencer runs from its GPIP 7 interrupt,
+             * and without it its parts never changed
+             */
+            mfp_set_gpip(MFP_GPIP_MONO, st.monitor != ST_MONITOR_MONO);
+            st_update_gpip7();
         }
     }
 }

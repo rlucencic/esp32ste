@@ -233,6 +233,8 @@ static void slot_gaps(uint8_t *cycles)
     }
 }
 
+#define HBL_ACK 20      /* (bus cycles into an interrupt's exception) */
+
 static int int_ack(int level)
 {
     int vector = M68K_INT_ACK_AUTOVECTOR;
@@ -253,6 +255,17 @@ static int int_ack(int level)
         break;
     case ST_IRQ_HBL:
         st.hbl_pending = false;
+        /* The GLUE clears its request in the acknowledge cycle, 20 cycles
+         * into the exception: one begun in a line's last 20 cycles clears
+         * the next line's request too (tools/lenprobe.py hblwin50s, as
+         * Hatari has it: a STOP from cycle 488 wakes on its line's HBL and
+         * a second STOP after the handler waits for the line after next.
+         * Sleepwalker's two STOPs at line 31's end: its top border opened
+         * at line 32 instead of 33, kept shut, in 1 frame of 5)
+         */
+        if (st_bus_cycle_in_line() + HBL_ACK >= st.line_cycles) {
+            st.hbl_acked_next = true;
+        }
         st_cpu_wait(st_e_wait(10));
         break;
     default:
@@ -426,6 +439,7 @@ void st_reset(void)
     write_long(SV_PHYSTOP, st.ram_size);
 
     st.hbl_pending = false;
+    st.hbl_acked_next = false;
     st.vbl_pending = false;
     st.irq_level = 0;
     st.frames = 0;
@@ -591,7 +605,8 @@ void st_run_frame(void)
                                ST_CPU_SPEED_8MHZ);
 
     for (st.line = 0; st.line < st.lines_per_frame; st.line++) {
-        st.hbl_pending = true;
+        st.hbl_pending = !st.hbl_acked_next;
+        st.hbl_acked_next = false;
         st_update_irq();
 
         run_line();
