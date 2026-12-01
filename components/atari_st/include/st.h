@@ -236,13 +236,21 @@ int st_audio_pending(void);
 
 /* ---- Floppy drives: 0 = A:, 1 = B: ----
  *
- * Disk images: .ST (raw sectors, written back as the ST writes), .MSA and
- * .STX (Pasti: originals with their copy protection; both read-only). Not
- * while st_run_frame() runs; the ST notices the change like a real disk
- * swap. Disks stay in through st_reset() and st_init().
+ * Disk images: .ST (raw sectors, written back as the ST writes), .MSA
+ * (written into its unpacked copy, packed again by st_floppy_flush()) and
+ * .STX (Pasti: originals with their copy protection; written sectors in a
+ * side file). Not while st_run_frame() runs; the ST notices the change
+ * like a real disk swap. Disks stay in through st_reset() and st_init().
  */
 bool st_floppy_insert(int drive, const char *path);
-void st_floppy_eject(int drive);
+void st_floppy_eject(int drive);            /* (flushes first) */
+
+/* An .MSA image packed again from its copy if the ST wrote to it since
+ * (call once the drive's writes have stopped a while: the whole image is
+ * rewritten). True when there was nothing to do or it's done. Not while
+ * st_run_frame() runs.
+ */
+bool st_floppy_flush(int drive);
 const char *st_floppy_path(int drive);     /* NULL when empty */
 bool st_floppy_write_protected(int drive);
 

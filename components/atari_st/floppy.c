@@ -5,8 +5,11 @@
  *         read and written sector by sector; write-protected if the file is
  *         read-only.
  *   .MSA  Magic Shadow Archiver: run-length coded tracks. Unpacked once
- *         into a hidden raw copy next to it (".NAME.MSA.st"), used
- *         write-protected (changes could not be saved in the MSA).
+ *         into a hidden raw copy next to it (".NAME.MSA.st") and used from
+ *         there; what the ST writes goes into the copy, and the MSA is
+ *         packed again from it once the drive has been still a while
+ *         (st_floppy_flush()) and at eject. Write-protected if the MSA is
+ *         read-only.
  *   .STX  Pasti: each track as the WD1772 read it from an original disk,
  *         copy protection and all (its ID fields where they lie, their
  *         flags, data, fuzzy bits, read times, the raw track). A track's
@@ -17,11 +20,13 @@
  * around it. A raw image's are where TOS formats them.
  */
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 #include <sys/stat.h>
 #include "diskspace.h"
 #include "st_internal.h"
@@ -98,6 +103,10 @@ typedef struct {
     stx_t *stx;                 /* .STX */
     track_cache_t *cache;       /* the track floppy_track() gave last */
     bool write_protected;
+    bool msa;                   /* .MSA: the file is its unpacked copy */
+    bool msa_dirty;             /* written since the MSA was last packed */
+    uint8_t msa_written[(MAX_TRACKS * 2 + 7) / 8];  /* which tracks (track * 2 + side) */
+    time_t msa_time;            /* the MSA's time as last seen (changed: not ours to copy from) */
     int tracks, sides, spt;
 } disk_t;
 
@@ -192,11 +201,16 @@ static bool open_st(disk_t *d, const char *path)
 /* Where an MSA image's unpacked copy goes: ".<name>.st" next to it (hidden
  * from the disk lists and from C:)
  */
-void st_floppy_unpacked_path(const char *path, char *out, size_t len)
+static void hidden_path(const char *path, const char *ext, char *out, size_t len)
 {
     const char *slash = strrchr(path, '/');
     int dir = slash ? (int)(slash - path) + 1 : 0;
-    snprintf(out, len, "%.*s.%s.st", dir, path, path + dir);
+    snprintf(out, len, "%.*s.%s.%s", dir, path, path + dir, ext);
+}
+
+void st_floppy_unpacked_path(const char *path, char *out, size_t len)
+{
+    hidden_path(path, "st", out, len);
 }
 
 /* Unpack one track: $E5 <byte> <count.w> repeats a byte, anything else is
@@ -223,9 +237,43 @@ static void msa_unpack(const uint8_t *packed, int len, uint8_t *out, int track_b
     memset(out + o, 0, track_bytes - o);
 }
 
-/* MSA: unpacked once into a raw copy on the same card and read from there
+/* Pack one track as msa_unpack() reads it: a run of 4 or more bytes, and
+ * any $E5 (the marker itself), as $E5 <byte> <count.w>, the rest literal.
+ * The packed length, or 0 if it wouldn't be shorter (the track is then
+ * stored as is: a length of track_bytes means unpacked)
+ */
+static int msa_pack(const uint8_t *in, int track_bytes, uint8_t *out)
+{
+    int o = 0;
+    for (int i = 0; i < track_bytes;) {
+        int run = 1;
+        while (i + run < track_bytes && in[i + run] == in[i]) {
+            run++;
+        }
+        if (run >= 4 || in[i] == 0xE5) {
+            if (o + 4 >= track_bytes) {
+                return 0;
+            }
+            out[o++] = 0xE5;
+            out[o++] = in[i];
+            out[o++] = run >> 8;
+            out[o++] = run;
+            i += run;
+        } else {
+            if (o + 1 >= track_bytes) {
+                return 0;
+            }
+            out[o++] = in[i++];
+        }
+    }
+    return o;
+}
+
+/* MSA: unpacked once into a raw copy on the same card and used from there
  * (an unpacked disk would take up to 900 KB of memory); in memory only if
- * that copy can't be written
+ * that copy can't be written (then write-protected). A copy newer than the
+ * MSA (written, the MSA not packed again: the power went) is packed at
+ * insert.
  */
 static bool open_msa(disk_t *d, const char *path)
 {
@@ -246,23 +294,39 @@ static bool open_msa(disk_t *d, const char *path)
     d->spt = spt;
     d->sides = sides;
     d->tracks = last + 1;
-    d->write_protected = true;
+    d->msa = true;
+    FILE *w = fopen(path, "r+b");
+    d->write_protected = w == NULL;
+    if (w != NULL) {
+        fclose(w);
+    }
     int track_bytes = spt * SECTOR;
     long size = (long)d->tracks * sides * track_bytes;
 
     char copy[sizeof(d->path) + 8];
     st_floppy_unpacked_path(path, copy, sizeof(copy));
     struct stat ms, cs;
-    if (stat(path, &ms) == 0 && stat(copy, &cs) == 0 && cs.st_size == size &&
+    d->msa_time = stat(path, &ms) == 0 ? ms.st_mtime : 0;
+    if (d->msa_time != 0 && stat(copy, &cs) == 0 && cs.st_size == size &&
         cs.st_mtime >= ms.st_mtime) {
         fclose(f);
-        d->file = fopen(copy, "rb");
+        d->file = d->write_protected ? NULL : fopen(copy, "r+b");
+        if (d->file == NULL) {
+            d->file = fopen(copy, "rb");
+            d->write_protected = true;
+        }
+        /* (FAT's times step by 2 s) */
+        d->msa_dirty = !d->write_protected && cs.st_mtime > ms.st_mtime + 2;
+        if (d->msa_dirty) {
+            memset(d->msa_written, 0xFF, sizeof(d->msa_written));   /* (which, not known) */
+        }
         return d->file != NULL;
     }
 
     FILE *out = fopen(copy, "wb");
     if (out == NULL) {
         d->data = calloc(d->tracks * sides, track_bytes);
+        d->write_protected = true;
     }
     uint8_t *packed = malloc(track_bytes);
     uint8_t *track = malloc(track_bytes);
@@ -293,7 +357,11 @@ static bool open_msa(disk_t *d, const char *path)
     if (out != NULL) {
         ok = fclose(out) == 0 && ok;
         if (ok) {
-            d->file = fopen(copy, "rb");
+            d->file = d->write_protected ? NULL : fopen(copy, "r+b");
+            if (d->file == NULL) {
+                d->file = fopen(copy, "rb");
+                d->write_protected = true;
+            }
             ok = d->file != NULL;
         } else {
             remove(copy);
@@ -395,6 +463,7 @@ void st_floppy_eject(int drive)
     }
     disk_t *d = &disks[drive];
     bool had = d->file != NULL || d->data != NULL;
+    st_floppy_flush(drive);
     if (d->file) {
         fclose(d->file);
     }
@@ -436,6 +505,9 @@ bool st_floppy_insert(int drive, const char *path)
         return false;
     }
     snprintf(d->path, sizeof(d->path), "%s", path);
+    if (d->msa_dirty) {
+        st_floppy_flush(drive);
+    }
     if (d->stx) {
         ST_LOGI("drive %c: %s, Pasti, %d tracks, %d side(s), write-protected", 'A' + drive, path,
                 d->tracks, d->sides);
@@ -780,6 +852,10 @@ bool floppy_write_sector(int drive, int track, int side, int sector, const uint8
         memcpy(d->data + off, buf, SECTOR);
         return true;
     }
+    if (d->msa) {
+        d->msa_dirty = true;
+        d->msa_written[(track * 2 + side) >> 3] |= 1 << ((track * 2 + side) & 7);
+    }
     bool ok = fseek(d->file, off, SEEK_SET) == 0 && fwrite(buf, 1, SECTOR, d->file) == SECTOR;
     fflush(d->file);
     fsync(fileno(d->file));
@@ -849,6 +925,109 @@ static bool image_read(void *ctx, uint64_t offset, void *buf, uint32_t len)
         return true;
     }
     return fseek(d->file, (long)offset, SEEK_SET) == 0 && fread(buf, 1, len, d->file) == len;
+}
+
+/* ---- .MSA written back ------------------------------------------------- */
+
+#define MSA_WRITE_BUFFER    32768   /* (stdio's: the card written in pieces this big) */
+
+/* Pack the MSA again: the tracks written since from its copy, the others'
+ * bytes as the old MSA has them (reading the whole copy took the MaTouch
+ * 0.86 s, the emulation stopped meanwhile); into a hidden ".<name>.new"
+ * beside it, which then takes its place (the old one removed first:
+ * FAT's rename doesn't replace a file). The copy touched after, so the
+ * next insert takes it as up to date.
+ */
+bool st_floppy_flush(int drive)
+{
+    if (drive < 0 || drive > 1 || !disks[drive].msa_dirty) {
+        return true;
+    }
+    disk_t *d = &disks[drive];
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int track_bytes = d->spt * SECTOR;
+    char tmp[sizeof(d->path) + 8];
+    hidden_path(d->path, "new", tmp, sizeof(tmp));
+    FILE *f = fopen(tmp, "wb");
+    uint8_t *track = malloc(track_bytes), *packed = malloc(track_bytes);
+    char *vbuf = ST_PSRAM_CALLOC(MSA_WRITE_BUFFER);
+    bool ok = f != NULL && track != NULL && packed != NULL;
+    if (ok && vbuf != NULL) {
+        setvbuf(f, vbuf, _IOFBF, MSA_WRITE_BUFFER);
+    }
+    int last = d->tracks - 1;
+    uint8_t hdr[10] = { 0x0E, 0x0F, d->spt >> 8, d->spt, 0, d->sides - 1, 0, 0, last >> 8, last };
+    ok = ok && fwrite(hdr, 1, sizeof(hdr), f) == sizeof(hdr);
+
+    /* the old MSA, if it's the one last seen and has this layout (all
+     * tracks from 0); one whose track can't be read is left from there
+     */
+    struct stat ms;
+    FILE *old = ok && stat(d->path, &ms) == 0 && ms.st_mtime == d->msa_time ? fopen(d->path, "rb") : NULL;
+    uint8_t oh[10];
+    bool use_old = old != NULL && fread(oh, 1, sizeof(oh), old) == sizeof(oh) &&
+                   be16(oh) == 0x0E0F && be16(oh + 2) == d->spt && be16(oh + 4) == d->sides - 1 &&
+                   be16(oh + 6) == 0 && be16(oh + 8) == last;
+    long out = sizeof(hdr);
+    int packed_again = 0;
+    for (int t = 0; ok && t <= last; t++) {
+        for (int s = 0; ok && s < d->sides; s++) {
+            int k = t * 2 + s, n = 0;
+            uint8_t len[2];
+            if (use_old) {
+                n = fread(len, 1, 2, old) == 2 ? be16(len) : 0;
+                use_old = n > 0 && n <= track_bytes;
+            }
+            const uint8_t *src = packed;
+            bool copied = use_old && !(d->msa_written[k >> 3] & (1 << (k & 7)));
+            if (copied && fread(packed, 1, n, old) != (size_t)n) {
+                copied = use_old = false;
+            }
+            if (!copied) {
+                if (use_old) {
+                    use_old = fseek(old, n, SEEK_CUR) == 0;
+                }
+                ok = image_read(d, ((uint64_t)t * d->sides + s) * track_bytes, track, track_bytes);
+                n = ok ? msa_pack(track, track_bytes, packed) : 0;
+                src = n > 0 ? packed : track;
+                n = n > 0 ? n : track_bytes;
+                packed_again++;
+            }
+            len[0] = n >> 8;
+            len[1] = n;
+            ok = ok && fwrite(len, 1, 2, f) == 2 && fwrite(src, 1, n, f) == (size_t)n;
+            out += 2 + n;
+        }
+    }
+    if (old != NULL) {
+        fclose(old);
+    }
+    if (f != NULL) {
+        ok = fclose(f) == 0 && ok;
+    }
+    free(vbuf);
+    free(track);
+    free(packed);
+    if (!ok) {
+        ST_LOGW("%s: can't write %s", d->path, tmp);
+        remove(tmp);
+        return false;
+    }
+    if ((remove(d->path) != 0 && errno != ENOENT) || rename(tmp, d->path) != 0) {
+        ST_LOGW("%s: can't replace it with %s", d->path, tmp);
+        return false;
+    }
+    char copy[sizeof(d->path) + 8];
+    st_floppy_unpacked_path(d->path, copy, sizeof(copy));
+    utime(copy, NULL);
+    d->msa_time = stat(d->path, &ms) == 0 ? ms.st_mtime : 0;
+    d->msa_dirty = false;
+    memset(d->msa_written, 0, sizeof(d->msa_written));
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    ST_LOGI("%s: written back (%ld bytes, %d tracks packed again, %ld ms)", d->path, out, packed_again,
+            (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000));
+    return true;
 }
 
 /* The disk's FAT counted now (the floppy code seeks before each sector) */

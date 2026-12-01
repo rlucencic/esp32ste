@@ -79,8 +79,10 @@ all are built on the shared runtime
 **Disks**
 - **Hard disk C:** the SD card, at file level: copy programs onto the card
   from any computer, no disk image or driver needed
-- **Floppy drives A: and B:** `.ST` images (read and written) and `.MSA`
-  images (read-only), with a WD1772 controller that TOS can format disks on.
+- **Floppy drives A: and B:** `.ST` and `.MSA` images (read and written:
+  an MSA is packed again a moment after the ST stops writing) and `.STX`
+  (Pasti) images of copy-protected originals, with a WD1772 controller
+  that TOS can format disks on.
   The disk turns as a real one does (spin-up, sectors coming round, as
   Hatari times them) for a program's own loader, while TOS's loads stay
   quick: the setup screen's Floppy row (Auto) also offers Fast and Real
@@ -311,14 +313,12 @@ and the lessons learned along the way.
 - The M5Stack Tab5 port is new: GEMBench runs there in real time at 8 and
   16 MHz, but sound, touch, Bluetooth and the Tab5 Keyboard have not been
   tried on it by hand yet.
-- `.STX` (Pasti) images of copy-protected originals don't work; `.MSA`
-  images are read-only.
+- A `.STX` (Pasti) image takes written sectors (kept in a hidden file
+  beside it) but can't be formatted.
 - No FPU, MIDI or Mega STE hardware.
-- Floppy access is faster than a real drive, which a few loaders may notice.
-- On the MaTouch, about 80–85% of real speed on the desktop, and demanding
-  demos run slower. It has no time to spare for a faster 68000 (16 MHz ran
-  at about 45% of real time), so it stays at 8 MHz. The Tab5 keeps 100% at
-  8 and 16 MHz.
+- On the MaTouch, about 50% of real speed on the high-resolution desktop
+  and less in colour, so games and demos run slow there; it stays at
+  8 MHz. The Tab5 keeps 100% at 8 and 16 MHz.
 - 16 MHz (Tab5) changes a program's timing as an accelerator would:
   games and demos that count on an 8 MHz 68000 can misbehave.
 

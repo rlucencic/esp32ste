@@ -590,6 +590,7 @@ int main(int argc, char **argv)
                (unsigned long)ram_free, (unsigned long)ram_largest);
     }
     for (int d = 0; d < 2; d++) {
+        st_floppy_flush(d);                     /* (an .MSA packed again) */
         uint64_t free_bytes, size;
         if (st_floppy_space(d, &free_bytes, &size)) {
             printf("%c: %llu bytes free of %llu\n", 'A' + d, (unsigned long long)free_bytes,

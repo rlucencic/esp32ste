@@ -3,8 +3,11 @@
 In order: "what's next" is the first item here. Each one says why, where,
 how, how it's checked, and roughly how big it is. Done items leave this
 list (what they taught goes into CLAUDE.md); the others keep their
-numbers. Smaller open points are in CLAUDE.md, "Open items". Items 1-11
-are done (the last, 11, Pasti (.STX) images, 2026-12-01: the track view,
+numbers. Smaller open points are in CLAUDE.md, "Open items". Items 1-12
+are done (the last, 12, .MSA images written back, 2026-12-01: the ST's
+writes into the unpacked copy, the MSA packed again a second after the
+drive's last write, only the tracks written; CLAUDE.md "Floppies",
+Testing ".MSA written back"; 11, Pasti (.STX) images, 2026-12-01: the track view,
 the WD1772's search, progressive DMA, the side file for writes, the
 68000's two-word prefetch; 45 protected titles as in Hatari but
 Operation Wolf, which starts in neither, `build/stx-2026-12-01/`, not in

@@ -181,6 +181,9 @@ static void disk_space_check(void)
             s_space[d].writes = writes[d];
             s_space[d].waiting = true;      /* (the next second, if it stays so) */
         } else if (s_space[d].waiting) {
+            if (d < FLOPPIES) {
+                st_floppy_flush(d);     /* (an .MSA packed again) */
+            }
             image_space_count(d);
         }
     }
@@ -834,7 +837,7 @@ static void status_rows(emu_json_t *j)
              tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     emu_json_row(j, "IKBD", text);
 
-    n = snprintf(text, sizeof(text), "A:, B: WD1772 (.ST; .MSA, .STX read-only); ACSI 0, 1 (.IMG, .HD)");
+    n = snprintf(text, sizeof(text), "A:, B: WD1772 (.ST, .MSA, .STX); ACSI 0, 1 (.IMG, .HD)");
     if (s_cfg.hd_path != NULL) {
         snprintf(text + n, sizeof(text) - n, "; %c: the SD card (GEMDOS)", st_hd_drive());
     }

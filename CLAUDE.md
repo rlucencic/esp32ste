@@ -134,9 +134,10 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `main/main.c` | The STE as an `emu_machine_t`: memory, TOS, settings, key map, floppies, status, console commands |
 | `main/settings.c`, `tos_rom.c` | NVS settings, TOS partitions |
 | `components/atari_st/` | The STE itself, platform independent (`include/st.h`) |
-| `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `clock_test.c` the wall clock through any TOS image |
+| `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `msa_test.c` .MSA images written back (the packer on every kind of track, then insert, writes, flush, eject, a newer copy, a read-only MSA through the public calls; `make test` runs both), `clock_test.c` the wall clock through any TOS image |
 | `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
 | `tools/fdcprobe.py` | A floppy whose AUTO program times the WD1772 directly (spin-up, index, steps, sectors, read address/track, not found, writes) and its results beside a reference's (see Testing, "Floppy timing") |
+| `tools/msa.py` | `.MSA` images written apart from `floppy.c`: `pack`, `unpack`, `check` (each track's coding, against a raw image), for what the board writes back |
 | `tools/stx.py` | Pasti images: `dump` one's tracks and sectors (positions, flags, read times, fuzzy, timing, track image), `scan` many (TOSEC's zips of zips) for the format's checks and the features used (see Testing, "Pasti images") |
 | `tools/cpuprobe.py` | A floppy whose AUTO program times instructions, I/O accesses and interrupts on the 200 Hz clock, and its results in cycles beside a reference's (see Testing, "The 68000's timing") |
 | `tools/blitprobe.py` | A floppy whose AUTO program times blits in HOG and the shared mode on the 200 Hz clock, and the cycles a line beside a reference's (see Testing, "The blitter's timing") |
@@ -626,7 +627,23 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   through and synced after each command; ~4 MB/s.
 - **Floppies** (`floppy.c`): `.ST` read and written through to the file
   (write-protected if read-only); `.MSA` unpacked once into a hidden copy
-  `.<name>.st` next to it and used read-only. `.STX` (Pasti, Jean
+  `.<name>.st` next to it and used from there, the ST's writes into the
+  copy; the MSA packed again (`st_floppy_flush()`): the tracks written
+  since from the copy (runs of 4 or more and every $E5 as $E5 <byte>
+  <count.w>, a track not made shorter stored as is), the others' bytes as
+  the old MSA has them (when its time is the one seen at insert or the
+  last packing, it starts at track 0 with this geometry and its tracks
+  read whole; else from the copy: a replaced or damaged MSA isn't mixed
+  in; reading the whole copy took the MaTouch
+  0.86 s, the emulation stopped meanwhile; 63-69 ms now for one or two
+  tracks, mostly the files' creating and renaming), into a hidden `.<name>.new`,
+  which then replaces it (FAT's
+  rename doesn't replace a file: the old one removed first), and the copy
+  touched so the next insert takes it; `main.c` packs a second after a
+  drive's last write (with the free space's count), eject packs too, and a
+  copy found newer than its MSA at insert (written, the power gone before
+  the packing) is packed then. A read-only MSA is write-protected (since
+  2026-12-01; read-only before). `.STX` (Pasti, Jean
   Louis-Guérin's "Pasti File Documentation" 0.5, 2014: little-endian but
   the IDs' CRCs and the timing values; a timing record starts at the word
   after a track's last data, its image's or a sector's): an index of the
@@ -1267,6 +1284,18 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   before; 13 titles' pictures at 1500/4000/9000 frames the same in Fast
   and Auto but Highly Side's (later, as it should be). Video frames from
   Hatari: `--avirecord --avi-vcodec png --frameskips 0`, one a VBL.
+- **.MSA written back** (2026-12-01, TODO 12): `make -C
+  components/atari_st/host test` runs `msa_test.c` (its checks caught a
+  dropped $E5 rule, writes not marked, no packing at eject, written
+  tracks taken from the old MSA, an MSA from track 2 read as from 0, a
+  replaced MSA's tracks mixed in and an MSA cut short failing each
+  packing);
+  `tools/fdcprobe.py make` then `tools/msa.py pack` gives an MSA the ST
+  writes to (the probe's sector, its results file): on the host, the Tab5
+  and the MaTouch (an autostart build: its web API won't start a machine
+  from the setup screen) the MSA downloaded back decodes with `msa.py
+  check` and `fdcprobe.py show` reads its results; Hatari boots our
+  written MSA and runs the probe from it (it doesn't save MSAs at exit).
 - **Pasti images** (2026-12-01, TODO 11; `build/stx-2026-12-01/`, not in
   git). `tools/stx.py scan` over TOSEC's "Atari ST - Games - [STX]" (1442
   disks, on the user's Drive; copied locally, 18 s): every timing record
@@ -1472,8 +1501,8 @@ by hand and Fdatime's dates kept on both drives.
 
 ## Open items
 
-- `.MSA` is read-only. A Pasti image takes written sectors (its side
-  file) but not formatting. Its titles at real speed only (a TOS-loaded
+- A Pasti image takes written sectors (its side file) but not
+  formatting. Its titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles
   (Testing): Operation Wolf bombs, and doesn't start in Hatari either
   (black, its CPU in TOS at VBL 1500, as an STE with TOS 1.62).

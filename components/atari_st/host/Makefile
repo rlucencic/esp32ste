@@ -48,8 +48,14 @@ $(BUILD)/blit_test: blit_test.c $(ST)/blitter.c $(wildcard $(ST)/*.h $(ST)/inclu
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $< -o $@
 
-test: $(BUILD)/blit_test
+# .MSA images written back (msa_test.c): the packer, then the files' way
+$(BUILD)/msa_test: msa_test.c $(ST)/floppy.c $(DS_OBJS) $(wildcard $(ST)/*.h $(ST)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< $(DS_OBJS) -o $@
+
+test: $(BUILD)/blit_test $(BUILD)/msa_test
 	./$(BUILD)/blit_test 100000
+	./$(BUILD)/msa_test
 
 # The wall clock through TOS (clock_test.c): make clock-test TOS_IMAGES="a.img b.img"
 # (local TOS 1.62 and 2.06 images, any language) AHDI=roms/ahdi.img
