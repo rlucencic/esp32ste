@@ -18,6 +18,7 @@ bool ahdi_partition_space(const diskspace_disk_t *disk, uint64_t base, uint64_t 
 #define ST_HOT              IRAM_ATTR
 /* Tables that needn't be in the (MaTouch's tight) internal RAM */
 #define ST_PSRAM_CALLOC(n)  heap_caps_calloc(1, (n), MALLOC_CAP_SPIRAM)
+#define ST_PSRAM_REALLOC(p, n) heap_caps_realloc((p), (n), MALLOC_CAP_SPIRAM)
 #define ST_LOGI(...)        ESP_LOGI("st", __VA_ARGS__)
 #define ST_LOGW(...)        ESP_LOGW("st", __VA_ARGS__)
 #else
@@ -25,6 +26,7 @@ bool ahdi_partition_space(const diskspace_disk_t *disk, uint64_t base, uint64_t 
 #include <stdlib.h>
 #define ST_HOT
 #define ST_PSRAM_CALLOC(n)  calloc(1, (n))
+#define ST_PSRAM_REALLOC(p, n) realloc((p), (n))
 #define ST_LOGI(fmt, ...)   printf("I st: " fmt "\n", ##__VA_ARGS__)
 #define ST_LOGW(fmt, ...)   printf("W st: " fmt "\n", ##__VA_ARGS__)
 #endif
@@ -276,10 +278,14 @@ int floppy_sector_data(int drive, int index, uint8_t *buf);
 int floppy_sector_timing(int drive, int index, uint16_t *times, int max);
 int floppy_track_image(int drive, uint8_t *buf, int max);
 /* Write a sector of the last floppy_track() (a Pasti image's go to its side
- * file): its size, 0 if refused; a Pasti track can't be formatted
+ * file): its size, 0 if refused
  */
 int floppy_write_data(int drive, int index, const uint8_t *buf, bool deleted);
-bool floppy_formattable(int drive);
+/* A write track's bytes on a Pasti image (into its side file): the sectors
+ * with data it made, 0 if refused; -1 for another image (the controller
+ * stores those sectors by number)
+ */
+int floppy_format_track(int drive, int track, int side, const uint8_t *raw, int len);
 
 /* psg.c */
 void psg_render(int32_t *out, int count, int sample_rate);

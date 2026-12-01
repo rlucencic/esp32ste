@@ -757,9 +757,9 @@ static void read_track_event(void)
     finish();
 }
 
-/* Formatting: find the sectors in the raw track the program wrote
- * ($F5 = sync byte, $FE = ID mark, $FB = data mark, $F7 = CRC) and store
- * their data.
+/* Formatting: a Pasti image takes the track as written (floppy.c); a raw
+ * image, the sectors found in it ($F5 = sync byte, $FE = ID mark, $FB =
+ * data mark, $F7 = CRC), their data stored by number.
  */
 static void write_track_event(void)
 {
@@ -775,6 +775,16 @@ static void write_track_event(void)
             break;
         }
         len += chunk;
+    }
+    int formatted = floppy_format_track(fdc.drive, fdc.head[fdc.drive], fdc.side, buffer, len);
+    if (formatted >= 0) {
+        sectors_written[fdc.drive] += formatted;
+        if (st_debug_fdc) {
+            ST_LOGI("FDC write track: drive %d track %d side %d, %d sectors", fdc.drive,
+                    fdc.head[fdc.drive], fdc.side, formatted);
+        }
+        finish();
+        return;
     }
     int sector = -1;
     for (int i = 1; i < len; i++) {
@@ -915,8 +925,7 @@ static void fdc_command(uint8_t cmd)
         break;
     case 0xA: case 0xB:             /* write sector(s) */
     case 0xF:                       /* write track */
-        if (fdc.drive >= 0 && (write_protected(fdc.drive) ||
-                               ((cmd >> 4) == 0xF && !floppy_formattable(fdc.drive)))) {
+        if (fdc.drive >= 0 && write_protected(fdc.drive)) {
             fdc.status |= ST_WRITE_PROT;
             fdc.busy = COMMAND_TIME;
             fdc.refused = true;

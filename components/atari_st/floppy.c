@@ -13,8 +13,9 @@
  *   .STX  Pasti: each track as the WD1772 read it from an original disk,
  *         copy protection and all (its ID fields where they lie, their
  *         flags, data, fuzzy bits, read times, the raw track). A track's
- *         record is read from the file as the head reaches it; used
- *         write-protected.
+ *         record is read from the file as the head reaches it. The image
+ *         itself is never written: what the ST writes, sectors and
+ *         formatted tracks, goes into a side file beside it.
  *
  * The controller sees a track (floppy_track()): its ID fields in order
  * around it. A raw image's are where TOS formats them.
@@ -62,18 +63,35 @@ typedef struct {
     int written;                        /* its entry in stx_t's written, -1: none */
 } where_t;
 
-/* A sector the ST wrote on a Pasti disk: kept in a side file next to the
- * image (".<name>.STX.st", as an MSA's copy is named), each "STXW" then a
- * record a sector: track, side, sector, size code, its position's bit
- * (2 bytes, little-endian), flags (bit 0: a deleted data mark), 0, data
+/* What the ST wrote on a Pasti disk: kept in a side file next to the image
+ * (".<name>.STX.st", as an MSA's copy is named), "STXW" then records in
+ * the order they were written, each with an 8-byte header:
+ *
+ *   a sector:  track, side, sector, size code, its position's bit (2 bytes,
+ *              little-endian), flags (bit 0: a deleted data mark), 0; data
+ *   a track a write track formatted: track, side, its IDs' count, 0, its
+ *              length (2 bytes, little-endian), 0, 1; then each ID's 12
+ *              bytes (the 6 as on the disk, its $FE's bit, 2 bytes, flags:
+ *              $01 the ID's CRC wrong, $02 no data field, $04 the data's
+ *              CRC wrong, $08 deleted; 3 x 0), then the data fields of
+ *              those with one, one after the other
+ *
+ * A formatted track takes the place of the image's for good: the sectors
+ * written there before it no longer count, those written after do.
  */
 #define WRITTEN_MAX     2048
 #define WRITTEN_HEADER  8
+#define FORMAT_ID       12
+#define KIND_TRACK      1               /* (the header's last byte; 0: a sector) */
+
+#define WRITTEN_DELETED     0x01
+#define WRITTEN_DATA_CRC    0x02        /* (a formatted track's only) */
+#define WRITTEN_IN_TRACK    0x80        /* its data in a formatted track's record */
 
 typedef struct {
     uint8_t track, side, sector, size;
     uint16_t bit;
-    uint8_t flags;
+    uint8_t flags;                      /* WRITTEN_* */
     uint32_t offset;                    /* its data in the side file */
 } written_t;
 
@@ -86,8 +104,9 @@ typedef struct {
     int image, image_size;              /* the track image in it, -1: none */
     char side_path[208];                /* the side file with the ST's writes */
     FILE *side;                         /* (opened at the first write, or found) */
-    written_t *written;
-    int written_count;
+    written_t *written;                 /* the sectors that count, in the order written */
+    int written_count, written_space;   /* (grown as needed: 24 KB for WRITTEN_MAX, the MaTouch's PSRAM) */
+    uint32_t formatted[MAX_TRACKS][2];  /* a formatted track's record in the side file, 0: none */
 } stx_t;
 
 typedef struct {
@@ -379,6 +398,85 @@ static bool open_msa(disk_t *d, const char *path)
 /* STX: the track records found (their offsets by track and side), the
  * buffer for the biggest
  */
+/* Room for n more written sectors */
+static bool written_room(stx_t *x, int n)
+{
+    if (x->written_count + n <= x->written_space) {
+        return true;
+    }
+    int room = x->written_space ? x->written_space : 32;
+    while (room < x->written_count + n) {
+        room *= 2;
+    }
+    room = room > WRITTEN_MAX ? WRITTEN_MAX : room;
+    written_t *w = room >= x->written_count + n ? ST_PSRAM_REALLOC(x->written, room * sizeof(written_t)) : NULL;
+    if (w == NULL) {
+        return false;
+    }
+    x->written = w;
+    x->written_space = room;
+    return true;
+}
+
+/* A written sector that counts now: in place of one at the same ID and
+ * position, else added; its index, -1 when there's no room
+ */
+static int add_written(stx_t *x, written_t w)
+{
+    for (int k = 0; k < x->written_count; k++) {
+        written_t *o = &x->written[k];
+        if (o->track == w.track && o->side == w.side && o->sector == w.sector && o->bit == w.bit) {
+            *o = w;
+            return k;
+        }
+    }
+    if (!written_room(x, 1)) {
+        return -1;
+    }
+    x->written[x->written_count] = w;
+    return x->written_count++;
+}
+
+/* A track formatted again: what was written there before is gone */
+static void forget_track(stx_t *x, int track, int side)
+{
+    int n = 0;
+    for (int k = 0; k < x->written_count; k++) {
+        if (x->written[k].track != track || x->written[k].side != side) {
+            x->written[n++] = x->written[k];
+        }
+    }
+    x->written_count = n;
+}
+
+/* A formatted track's record at `pos` in the side file (its header read):
+ * its sectors with data counted as written; false if it's damaged
+ */
+static bool load_formatted(stx_t *x, uint32_t pos, const uint8_t *h)
+{
+    int track = h[0], side = h[1], count = h[2];
+    if (track >= MAX_TRACKS || side > 1 || count > FLOPPY_MAX_SECTORS) {
+        return false;
+    }
+    forget_track(x, track, side);
+    x->formatted[track][side] = pos;
+    uint32_t data = pos + WRITTEN_HEADER + count * FORMAT_ID;
+    for (int i = 0; i < count; i++) {
+        uint8_t p[FORMAT_ID];
+        if (fread(p, 1, FORMAT_ID, x->side) != FORMAT_ID) {
+            return false;
+        }
+        if (p[8] & FLOPPY_NO_DATA) {
+            continue;
+        }
+        uint8_t flags = WRITTEN_IN_TRACK | ((p[8] & FLOPPY_DELETED) ? WRITTEN_DELETED : 0) |
+                        ((p[8] & FLOPPY_DATA_CRC) ? WRITTEN_DATA_CRC : 0);
+        add_written(x, (written_t){ track, side, p[2], p[3] & 3, le16(p + 6), flags, data });
+        data += 128 << (p[3] & 3);
+    }
+    return fseek(x->side, data, SEEK_SET) == 0;
+}
+
 static bool open_stx(disk_t *d, const char *path)
 {
     d->file = fopen(path, "rb");
@@ -413,8 +511,7 @@ static bool open_stx(disk_t *d, const char *path)
             pos += len;
         }
         x->record = ok ? ST_PSRAM_CALLOC(x->record_max) : NULL;
-        x->written = ok ? ST_PSRAM_CALLOC(WRITTEN_MAX * sizeof(written_t)) : NULL;
-        ok = ok && x->record != NULL && x->written != NULL;
+        ok = ok && x->record != NULL;
     }
     if (ok) {
         /* The ST's writes: kept in the side file (written to as they come;
@@ -433,11 +530,20 @@ static bool open_stx(disk_t *d, const char *path)
             fclose(x->side);            /* (not ours: a new one replaces it at the first write) */
             x->side = NULL;
         }
-        while (x->side && x->written_count < WRITTEN_MAX &&
-               fread(h, 1, WRITTEN_HEADER, x->side) == WRITTEN_HEADER) {
-            written_t *w = &x->written[x->written_count++];
-            *w = (written_t){ h[0], h[1], h[2], h[3] & 3, le16(h + 4), h[6], (uint32_t)ftell(x->side) };
-            fseek(x->side, 128 << w->size, SEEK_CUR);
+        uint32_t at = 4;
+        while (x->side && fread(h, 1, WRITTEN_HEADER, x->side) == WRITTEN_HEADER) {
+            if (h[7] == KIND_TRACK) {
+                if (!load_formatted(x, at, h)) {
+                    ST_LOGW("%s: a formatted track's record damaged, the rest ignored", x->side_path);
+                    break;
+                }
+            } else {
+                written_t w = { h[0], h[1], h[2], h[3] & 3, le16(h + 4), h[6] & WRITTEN_DELETED,
+                                at + WRITTEN_HEADER };
+                add_written(x, w);
+                fseek(x->side, 128 << w.size, SEEK_CUR);
+            }
+            at = (uint32_t)ftell(x->side);
         }
     }
     if (!ok) {
@@ -509,8 +615,13 @@ bool st_floppy_insert(int drive, const char *path)
         st_floppy_flush(drive);
     }
     if (d->stx) {
-        ST_LOGI("drive %c: %s, Pasti, %d tracks, %d side(s), write-protected", 'A' + drive, path,
-                d->tracks, d->sides);
+        int formatted = 0;
+        for (int t = 0; t < MAX_TRACKS; t++) {
+            formatted += (d->stx->formatted[t][0] != 0) + (d->stx->formatted[t][1] != 0);
+        }
+        ST_LOGI("drive %c: %s, Pasti, %d tracks, %d side(s)%s; written: %d sectors, %d tracks formatted",
+                'A' + drive, path, d->tracks, d->sides, d->write_protected ? ", write-protected" : "",
+                d->stx->written_count, formatted);
     } else {
         ST_LOGI("drive %c: %s, %d tracks, %d side(s), %d sectors%s", 'A' + drive, path,
                 d->tracks, d->sides, d->spt, d->write_protected ? ", write-protected" : "");
@@ -701,6 +812,36 @@ static bool stx_track(disk_t *d, int track, int side)
     return true;
 }
 
+/* A track a write track formatted, from its record in the side file */
+static bool formatted_track(disk_t *d, int track, int side)
+{
+    stx_t *x = d->stx;
+    track_cache_t *c = d->cache;
+    x->image = -1;
+    x->record_size = 0;
+    uint8_t h[WRITTEN_HEADER];
+    if (x->side == NULL || fseek(x->side, x->formatted[track][side], SEEK_SET) != 0 ||
+        fread(h, 1, WRITTEN_HEADER, x->side) != WRITTEN_HEADER || h[2] > FLOPPY_MAX_SECTORS) {
+        return false;
+    }
+    c->t.count = h[2];
+    c->t.length = le16(h + 4);
+    for (int i = 0; i < c->t.count; i++) {
+        uint8_t p[FORMAT_ID];
+        if (fread(p, 1, FORMAT_ID, x->side) != FORMAT_ID) {
+            c->t.count = i;
+            return false;
+        }
+        floppy_sector_t *s = &c->t.sector[i];
+        memcpy(s->id, p, 6);
+        s->bit = le16(p + 6);
+        s->flags = p[8] & (FLOPPY_ID_CRC | FLOPPY_NO_DATA | FLOPPY_DATA_CRC | FLOPPY_DELETED);
+        s->read_time = 0;
+        c->at[i] = (where_t){ -1, 128 << (p[3] & 3), -1, -1, -1 };
+    }
+    return true;
+}
+
 /* A sector the ST wrote: its data from the side file, a plain one now */
 static void written_over(track_cache_t *c, int i, int k, const written_t *w)
 {
@@ -708,7 +849,8 @@ static void written_over(track_cache_t *c, int i, int k, const written_t *w)
     c->at[i].written = k;
     c->at[i].size = 128 << w->size;
     c->at[i].fuzzy = -1;
-    s->flags = (s->flags & FLOPPY_ID_CRC) | ((w->flags & 1) ? FLOPPY_DELETED : 0);
+    s->flags = (s->flags & FLOPPY_ID_CRC) | ((w->flags & WRITTEN_DELETED) ? FLOPPY_DELETED : 0) |
+               ((w->flags & WRITTEN_DATA_CRC) ? FLOPPY_DATA_CRC : 0);
     s->read_time = 0;
 }
 
@@ -723,11 +865,12 @@ const floppy_track_t *floppy_track(int drive, int track, int side)
     if (c->key != key) {
         c->key = key;
         if (d->stx) {
-            if (!stx_track(d, track, side)) {
+            stx_t *x = d->stx;
+            bool formatted = track < MAX_TRACKS && x->formatted[track][side];
+            if (!(formatted ? formatted_track(d, track, side) : stx_track(d, track, side))) {
                 ST_LOGW("%s: track %d side %d unreadable", d->path, track, side);
                 c->t.count = 0;
             }
-            stx_t *x = d->stx;
             for (int i = 0; i < c->t.count; i++) {
                 c->at[i].written = -1;
                 for (int k = 0; k < x->written_count; k++) {
@@ -862,6 +1005,23 @@ bool floppy_write_sector(int drive, int track, int side, int sector, const uint8
     return ok;
 }
 
+/* The side file, made at the first write */
+static bool open_side(stx_t *x)
+{
+    if (x->side == NULL) {
+        x->side = fopen(x->side_path, "w+b");
+        if (x->side == NULL || fwrite("STXW", 1, 4, x->side) != 4) {
+            ST_LOGW("%s: can't write", x->side_path);
+            if (x->side) {
+                fclose(x->side);
+                x->side = NULL;
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
 int floppy_write_data(int drive, int index, const uint8_t *buf, bool deleted)
 {
     disk_t *d = &disks[drive];
@@ -875,25 +1035,22 @@ int floppy_write_data(int drive, int index, const uint8_t *buf, bool deleted)
     if (d->stx == NULL) {
         return floppy_write_sector(drive, track, side, s->id[2], buf) ? SECTOR : 0;
     }
-    /* Pasti: into the side file, a sector's record once and then in place */
+    /* Pasti: into the side file, a sector's record once and then in place
+     * (one in a formatted track's record: a sector's record after it)
+     */
     stx_t *x = d->stx;
     int code = s->id[3] & 3, size = 128 << code, k = c->at[index].written;
-    if (x->side == NULL) {
-        x->side = fopen(x->side_path, "w+b");
-        if (x->side == NULL || fwrite("STXW", 1, 4, x->side) != 4) {
-            ST_LOGW("%s: can't write", x->side_path);
-            return 0;
-        }
+    if (!open_side(x)) {
+        return 0;
     }
     bool ok;
-    if (k < 0) {
-        if (x->written_count >= WRITTEN_MAX) {
+    if (k < 0 || (x->written[k].flags & WRITTEN_IN_TRACK)) {
+        if (k < 0 && !written_room(x, 1)) {
             return 0;
         }
         uint8_t h[WRITTEN_HEADER] = { track, side, s->id[2], code, s->bit & 0xFF, s->bit >> 8, deleted, 0 };
         ok = fseek(x->side, 0, SEEK_END) == 0 && fwrite(h, 1, sizeof(h), x->side) == sizeof(h);
-        k = x->written_count++;
-        x->written[k] = (written_t){ track, side, s->id[2], code, s->bit, deleted, (uint32_t)ftell(x->side) };
+        k = add_written(x, (written_t){ track, side, s->id[2], code, s->bit, deleted, (uint32_t)ftell(x->side) });
     } else {
         x->written[k].flags = deleted;
         ok = fseek(x->side, x->written[k].offset - 2, SEEK_SET) == 0 && fputc(deleted, x->side) != EOF;
@@ -906,9 +1063,185 @@ int floppy_write_data(int drive, int index, const uint8_t *buf, bool deleted)
     return ok ? size : 0;
 }
 
-bool floppy_formattable(int drive)
+/* What a write track puts on the disk, a byte at a time from the index
+ * for a turn: $F5 an $A1 sync (the first of a run presets the CRC, so the
+ * three before a mark make it as a read checks it), $F6 a $C2, $F7 the
+ * CRC's two bytes, the rest as written. A copy of the state reads ahead
+ */
+#define AT_SYNC     0x01                /* an $A1 sync */
+#define AT_CRC      0x02                /* the first of an $F7's two */
+
+typedef struct {
+    int16_t i, pos;                     /* the next written byte; the next disk byte's place */
+    int16_t crc_lo;                     /* an $F7's second byte still to come, -1: none */
+    uint16_t crc;
+    uint8_t at;                         /* the last byte's AT_* */
+} stream_t;
+
+static bool next_byte(const uint8_t *raw, int len, stream_t *s, uint8_t *b)
 {
-    return disks[drive].stx == NULL;
+    if (s->pos >= TRACK_BYTES) {
+        return false;
+    }
+    if (s->crc_lo >= 0) {
+        *b = s->crc_lo;
+        s->crc_lo = -1;
+        s->at = 0;
+        s->pos++;
+        return true;
+    }
+    if (s->i >= len) {
+        return false;
+    }
+    uint8_t r = raw[s->i++];
+    if (r == 0xF7) {
+        *b = s->crc >> 8;
+        s->crc_lo = s->crc & 0xFF;
+        s->at = AT_CRC;
+        s->pos++;
+        return true;
+    }
+    if (r == 0xF5 && (s->i == 1 || raw[s->i - 2] != 0xF5)) {
+        s->crc = 0xFFFF;
+    }
+    *b = r == 0xF5 ? 0xA1 : r == 0xF6 ? 0xC2 : r;
+    s->at = r == 0xF5 ? AT_SYNC : 0;
+    s->crc = crc16(s->crc, b, 1);
+    s->pos++;
+    return true;
+}
+
+/* An ID as a read finds it: an $FE after a sync; its CRC right when the
+ * program asked for it right after (and so a data field's after its
+ * bytes); its data mark ($FB, $F8 deleted) after a sync within 43 bytes
+ * of the ID's CRC, the datasheet's window
+ */
+typedef struct {
+    uint8_t id[6];                      /* as on the disk */
+    uint16_t bit;
+    uint8_t flags;                      /* FLOPPY_ID_CRC, _NO_DATA, _DATA_CRC, _DELETED */
+    stream_t data;                      /* at its data field's first byte */
+} found_t;
+
+static bool next_id(const uint8_t *raw, int len, stream_t *s, found_t *f)
+{
+    uint8_t b, at = s->at;
+    while (next_byte(raw, len, s, &b)) {
+        bool after_sync = at & AT_SYNC;
+        at = s->at;
+        if (!after_sync || b != 0xFE) {
+            continue;
+        }
+        memset(f, 0, sizeof(*f));
+        f->bit = (s->pos - 1) * 8;
+        stream_t r = *s;
+        uint8_t crc_at = 0;
+        for (int k = 0; k < 6; k++) {
+            if (!next_byte(raw, len, &r, &f->id[k])) {
+                return false;           /* (cut off by the index) */
+            }
+            crc_at = k == 4 ? r.at : crc_at;
+        }
+        if (crc_at & AT_CRC) {
+            make_id(f->id, f->id[0], f->id[1], f->id[2], f->id[3]);
+        } else {
+            f->flags |= FLOPPY_ID_CRC;
+        }
+        *s = r;                         /* (the next ID may lie anywhere after, a data field's bytes too) */
+        f->flags |= FLOPPY_NO_DATA;
+        uint8_t m = r.at;
+        for (int k = 0; k < 43 && next_byte(raw, len, &r, &b); k++) {
+            bool sync = m & AT_SYNC;
+            m = r.at;
+            if (sync && b == 0xFE) {
+                break;                  /* (the next ID: this one has no data) */
+            }
+            if (sync && (b == 0xFB || b == 0xF8)) {
+                f->flags &= ~FLOPPY_NO_DATA;
+                f->flags |= b == 0xF8 ? FLOPPY_DELETED : 0;
+                f->data = r;
+                int size = 128 << (f->id[3] & 3), n = 0;
+                while (n < size && next_byte(raw, len, &r, &b)) {
+                    n++;
+                }
+                f->flags |= n == size && next_byte(raw, len, &r, &b) && (r.at & AT_CRC) ? 0 : FLOPPY_DATA_CRC;
+                break;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+int floppy_format_track(int drive, int track, int side, const uint8_t *raw, int len)
+{
+    disk_t *d = &disks[drive];
+    if (!floppy_present(drive) || d->stx == NULL) {
+        return -1;
+    }
+    stx_t *x = d->stx;
+    if (d->write_protected || track >= MAX_TRACKS || side > 1 || !open_side(x)) {
+        return 0;
+    }
+    const stream_t from_index = { 0, 0, -1, 0xFFFF, 0 };
+    stream_t s = from_index;
+    found_t f;
+    int count = 0;
+    while (count < FLOPPY_MAX_SECTORS && next_id(raw, len, &s, &f)) {
+        count++;
+    }
+    if (!written_room(x, count)) {
+        ST_LOGW("%s: no room for a formatted track's sectors", x->side_path);
+        return 0;
+    }
+
+    /* Its record at the side file's end: the header, the IDs, the data
+     * fields (what counts from now on)
+     */
+    uint8_t h[WRITTEN_HEADER] = { track, side, count, 0, TRACK_BYTES & 0xFF, TRACK_BYTES >> 8, 0, KIND_TRACK };
+    bool ok = fseek(x->side, 0, SEEK_END) == 0;
+    uint32_t pos = ok ? (uint32_t)ftell(x->side) : 0;
+    ok = ok && fwrite(h, 1, sizeof(h), x->side) == sizeof(h);
+    s = from_index;
+    for (int i = 0; ok && i < count && next_id(raw, len, &s, &f); i++) {
+        uint8_t q[FORMAT_ID] = { 0 };
+        memcpy(q, f.id, 6);
+        q[6] = f.bit & 0xFF;
+        q[7] = f.bit >> 8;
+        q[8] = f.flags;
+        ok = fwrite(q, 1, sizeof(q), x->side) == sizeof(q);
+    }
+    forget_track(x, track, side);
+    x->formatted[track][side] = pos;
+    uint32_t data = pos + WRITTEN_HEADER + count * FORMAT_ID;
+    int sectors = 0;
+    s = from_index;
+    for (int i = 0; ok && i < count && next_id(raw, len, &s, &f); i++) {
+        if (f.flags & FLOPPY_NO_DATA) {
+            continue;
+        }
+        int size = 128 << (f.id[3] & 3);
+        stream_t r = f.data;
+        uint8_t b;
+        for (int k = 0; ok && k < size; k++) {
+            ok = fputc(next_byte(raw, len, &r, &b) ? b : 0x4E, x->side) != EOF;    /* (past the turn: gap) */
+        }
+        uint8_t flags = WRITTEN_IN_TRACK | ((f.flags & FLOPPY_DELETED) ? WRITTEN_DELETED : 0) |
+                        ((f.flags & FLOPPY_DATA_CRC) ? WRITTEN_DATA_CRC : 0);
+        add_written(x, (written_t){ track, side, f.id[2], f.id[3] & 3, f.bit, flags, data });
+        data += size;
+        sectors++;
+    }
+    fflush(x->side);
+    fsync(fileno(x->side));
+    if (!ok) {
+        ST_LOGW("%s: can't write", x->side_path);
+        return 0;
+    }
+    d->tracks = track + 1 > d->tracks ? track + 1 : d->tracks;
+    d->sides = side + 1 > d->sides ? side + 1 : d->sides;
+    d->cache->key = 0;
+    return sectors;
 }
 
 /* ---- free space --------------------------------------------------------- */

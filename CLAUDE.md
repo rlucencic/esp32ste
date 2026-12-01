@@ -134,10 +134,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `main/main.c` | The STE as an `emu_machine_t`: memory, TOS, settings, key map, floppies, status, console commands |
 | `main/settings.c`, `tos_rom.c` | NVS settings, TOS partitions |
 | `components/atari_st/` | The STE itself, platform independent (`include/st.h`) |
-| `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `msa_test.c` .MSA images written back (the packer on every kind of track, then insert, writes, flush, eject, a newer copy, a read-only MSA through the public calls; `make test` runs both), `clock_test.c` the wall clock through any TOS image |
+| `components/atari_st/host/` | Host build of the STE core for testing on the Mac; `blit_test.c` the blitter's fast loops, `msa_test.c` .MSA images written back (the packer on every kind of track, then insert, writes, flush, eject, a newer copy, a read-only MSA through the public calls), `stx_test.c` Pasti tracks formatted (see Testing; `make test` runs the three), `clock_test.c` the wall clock through any TOS image |
 | `tools/scrollboot.py` | Boot disks that scroll the screen (68000, blitter, STE hardware) and their pictures' check |
 | `tools/fdcprobe.py` | A floppy whose AUTO program times the WD1772 directly (spin-up, index, steps, sectors, read address/track, not found, writes) and its results beside a reference's (see Testing, "Floppy timing") |
 | `tools/msa.py` | `.MSA` images written apart from `floppy.c`: `pack`, `unpack`, `check` (each track's coding, against a raw image), for what the board writes back |
+| `tools/fmtprobe.py` | A floppy whose AUTO program formats track 10 of the disk in B: through XBIOS Flopfmt, writes sector 3, reads the nine back and saves what it got (`read`: the read alone, for a later boot); `check` the results (see Testing, "Pasti tracks formatted") |
 | `tools/stx.py` | Pasti images: `dump` one's tracks and sectors (positions, flags, read times, fuzzy, timing, track image), `scan` many (TOSEC's zips of zips) for the format's checks and the features used (see Testing, "Pasti images") |
 | `tools/cpuprobe.py` | A floppy whose AUTO program times instructions, I/O accesses and interrupts on the 200 Hz clock, and its results in cycles beside a reference's (see Testing, "The 68000's timing") |
 | `tools/blitprobe.py` | A floppy whose AUTO program times blits in HOG and the shared mode on the 200 Hz clock, and the cycles a line beside a reference's (see Testing, "The blitter's timing") |
@@ -680,8 +681,18 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   sectors go to a hidden side file `.<name>.STX.st` (`STXW`, then each
   sector's track, side, number, size code, position and data once; Hatari
   keeps them in a `.wd1772` file), so the disk is writable where its image
-  is; formatting a Pasti track is refused (write-protected). Blank disks:
-  720 KB, random serial.
+  is. A write track (formatting, since 2026-12-01) appends the track as
+  written: its IDs where a read finds them (an `$FE` after an `$F5` sync,
+  the ID's CRC right when `$F7` came right after, a data mark within 43
+  bytes of it, a data field's CRC right when `$F7` follows its bytes),
+  their flags and data; from then on that record is the track, the
+  image's and the sectors written there before gone, later writes over
+  it as sector records (`floppy_format_track()`; parsed three times over
+  the written bytes, no buffer: the MaTouch has ~37 KB of PSRAM left
+  with an ST running). The written sectors' table grows as they come (32
+  entries, doubled as needed, 2048 at most): it was 24 KB at every insert,
+  and a Pasti disk in a drive at Start left the MaTouch's runtime no room
+  for its touch task (esp32emu's lessons). Blank disks: 720 KB, random serial.
 
 ### Persistent state
 
@@ -1346,6 +1357,26 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   from the setup screen) the MSA downloaded back decodes with `msa.py
   check` and `fdcprobe.py show` reads its results; Hatari boots our
   written MSA and runs the probe from it (it doesn't save MSAs at exit).
+- **Pasti tracks formatted** (2026-12-01): `stx_test.c` (in `make
+  test`) makes a single-sided STX and formats through the controller's
+  calls: a TOS-style track (the sector written there before gone), odd
+  IDs (a wrong ID CRC, no data field, a deleted mark, a data field shorter
+  than its size, 1024 bytes, another track's number), a write over a
+  formatted sector, all again after an eject and insert, a second format
+  (the last counts; an ID with no data where a sector was reads none), a
+  track the image doesn't have, a write-protected image refusing it; it
+  fails with a format that doesn't forget the track's earlier writes, or
+  with a write over a formatted sector made in place (the record's bytes).
+  `tools/fmtprobe.py make a.st` (and `a2.st read`), with a Pasti game in
+  B: (TOS 2.06, a C: folder so A: boots without the 80 s wait): Flopfmt,
+  Flopwr and Floprd 0 and the track as written, again on a fresh boot
+  from the side file; before, Flopfmt -13 (write-protected). An .ST in B:
+  the same with the old build and the new, the image byte for byte. The
+  145 Pasti titles (`disks/`, `disks2/`, 50 Hz, no input) the same
+  pictures and side files as before. On the MaTouch (its web API: the
+  probes and the STX uploaded, A: downloaded back; its ACSI 0 image
+  boots, so C: is the boot drive and A:'s AUTO never runs: ejected for
+  the test) both checks right.
 - **Pasti images** (2026-12-01, TODO 11; `build/stx-2026-12-01/`, not in
   git). `tools/stx.py scan` over TOSEC's "Atari ST - Games - [STX]" (1442
   disks, on the user's Drive; copied locally, 18 s): every timing record
@@ -1553,8 +1584,7 @@ by hand and Fdatime's dates kept on both drives.
 
 ## Open items
 
-- A Pasti image takes written sectors (its side file) but not
-  formatting. Its titles at real speed only (a TOS-loaded
+- A Pasti image's titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles
   (Testing): Operation Wolf bombs, and doesn't start in Hatari either
   (black, its CPU in TOS at VBL 1500, as an STE with TOS 1.62).
