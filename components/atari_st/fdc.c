@@ -72,6 +72,7 @@
 #define ID_MARK             15
 #define ID_END              22
 #define DATA_START          60
+#define SYNC_ZEROS          12
 
 static const int step_rates[4] = { 6 * MS, 12 * MS, 2 * MS, 3 * MS };
 
@@ -198,7 +199,16 @@ static int to_sector(const floppy_track_t *t, int i, int after)
 {
     int at = bit_time(t, t->sector[i].bit - ID_MARK * 8) - position(after);
     at %= REVOLUTION;
-    return at < 0 ? at + REVOLUTION : at;
+    at = at < 0 ? at + REVOLUTION : at;
+    /* The WD1772 finds an ID by its $A1 syncs: a search that begins in the
+     * 12 zeros before them still gets it (negative: the zeros began that
+     * long ago). TOS reads Kick Off 2's sectors, 584 bytes apart, one by
+     * one so, as on Hatari; it waited a turn for each.
+     */
+    if (at > REVOLUTION - byte_time(t, SYNC_ZEROS)) {
+        at -= REVOLUTION;
+    }
+    return at;
 }
 
 /* Sector i's data bytes read: in their recorded time (its bytes 16 at a

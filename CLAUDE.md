@@ -383,7 +383,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   see Testing, "Floppy timing"; a track's ID fields searched in the order
   they pass the head, by the datasheet: the track and sector registers
   compared, an ID with a wrong CRC sets CRC and the search goes on, as it
-  does past an ID whose data mark doesn't come, five index pulses; a data
+  does past an ID whose data mark doesn't come, five index pulses; an ID
+  still found by a search that begins in the 12 zeros before its $A1
+  syncs (Kick Off 2's sectors lie 584 bytes apart, 10 bytes between one's
+  CRC and the next one's zeros: TOS, reading them one by one, waited a
+  turn for each, its title 750 frames late, until 2026-12-01); a data
   CRC error ends even a multiple read, a deleted mark sets status bit 5;
   read address the next ID, read track the image's picture of the track
   or one made from the IDs. A command written while the motor spins up
@@ -416,7 +420,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   Batman The Movie, Chase HQ, Colorado, Damocles, Lemmings and Manix came
   to run as in Hatari. Off until then: the 50 and 60 Hz surveys the same
   with it but Alien Thing's intro (its animation's phase), the probes the
-  same.
+  same. Its cost: fetched at once (the two words after every branch's
+  target) and inlined in every handler, 11% of the host's time and on the
+  Tab5 core 1 45% -> 57% on the TOS 2.06 desktop (Grotesque 28-48% ->
+  38-54%); lazy since (a queued word read when taken, or just before a
+  write over it), 1-3% on the host.
 - **The picture** (`video.c`): the frame's base, mode, line offset and
   STE fine scroll (`$FF8265`) latched as the frame begins (written in a
   VBL handler: the next frame, all four alike); the mode the one most of
@@ -1238,9 +1246,11 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   hostpass.py`) and in Hatari 2.6.1 (`TOS=st-survey-2026-11-30/
   tos162pal.img hatari_pass.py`), 9000 frames each, every 1000th frame
   compared (`compare.py host4 hatari`): all as Hatari's but Kick Off 2
-  (its title ~1000 frames later) and Tom & Jerry (where its demo is);
-  Operation Wolf bombs here and Hatari recorded nothing; Space Harrier
-  white in both; Arena asks for disk B (as in Hatari), Barbarian,
+  (its title ~1000 frames later, until the sync window above; its last
+  command at frame 3545 against Hatari's 3565 since) and Tom & Jerry
+  (where its demo is); Operation Wolf bombs here and doesn't start in
+  Hatari (no AVI: its debugger's `screenshot` at VBL 1500 black, TOS
+  running); Space Harrier white in both; Arena asks for disk B (as in Hatari), Barbarian,
   Defender of the Crown and Sundog are desktop programs. The .ST surveys,
   the probes and `fdcprobe.py` in Fast, Auto and Real the same as before
   the track view. The host's `ST_FDCLOG` logs each command, a Force
@@ -1382,8 +1392,8 @@ by hand and Fdatime's dates kept on both drives.
 - `.MSA` is read-only. A Pasti image takes written sectors (its side
   file) but not formatting. Its titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles
-  (Testing): Kick Off 2's title ~1000 frames later than Hatari's, not
-  looked into; Operation Wolf bombs (Hatari recorded nothing to compare).
+  (Testing): Operation Wolf bombs, and doesn't start in Hatari either
+  (black, its CPU in TOS at VBL 1500, as an STE with TOS 1.62).
   An .ST's sector still moves through the DMA whole at its end (the
   Pasti path's 16 bytes at a time not tried there: the surveys' timing).
 - A 60 Hz frame held at 50 Hz from its line 233 (`vbprobe.py v60`'s 4
