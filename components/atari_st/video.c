@@ -70,6 +70,12 @@ static struct {
 #define BORDERED_W      416
 #define BORDERED_H      276
 static bool s_bordered;
+static bool s_always_bordered;     /* (st_show_borders()) */
+
+void st_show_borders(bool always)
+{
+    s_always_bordered = always;
+}
 
 /* The frame's base, mode, line offset, fine scroll and memory: changes */
 static uint32_t s_geometry;
@@ -155,6 +161,7 @@ static struct {
     uint8_t shown_mode;                     /* in the last display line's that wasn't high */
     int shown, shown_hi;                    /* this frame's display lines, those high there */
     bool wide, tall;                        /* this frame opened the left/right, top/bottom border */
+    bool tb_tail;                           /* line 309 after an open bottom border: Timer B counts it */
 } glue;
 
 static void glue_reset(void)
@@ -266,14 +273,17 @@ static void vertical(int line)
     }
     bool hz50 = st.lines_per_frame > 300;
     bool at60 = hz60_at(VDE_DECISION);
+    glue.tb_tail = false;
     if (glue.vstate == 0) {
         if ((line == START_60 && at60) || (line == START_50 && !(hz50 && at60))) {
             glue.vstate = 1;
         }
     } else if (glue.vstate == 1) {
-        if ((line == END_60 && at60) || (hz50 && line == END_50 && !at60) ||
-            line == (hz50 ? BOTTOM_LAST : BOTTOM_LAST_60)) {
+        if ((line == END_60 && at60) || (hz50 && line == END_50 && !at60)) {
             glue.vstate = 2;
+        } else if (line == (hz50 ? BOTTOM_LAST : BOTTOM_LAST_60)) {
+            glue.vstate = 2;
+            glue.tb_tail = hz50;
         }
     }
     glue.vde = glue.vstate == 1;
@@ -429,16 +439,25 @@ bool video_hline_end(void)
     return fetched;
 }
 
+/* The line has a display enable for Timer B: it fetches, or it's line 309
+ * of a 50 Hz frame whose bottom border is open. Hatari counts 263 to 309
+ * there, the last two at their usual time though their fetch is cut (308
+ * at cycle 312) or blank (309): Mindbomb's menu waits for line 309's event
+ * to open the next frame's top border, and without it waited to line 63
+ */
 bool video_line_fetches(void)
 {
-    return glue.vde;
+    return glue.vde || glue.tb_tail;
 }
 
-/* This line's display enable's end as decided by now (bus cycles); -1: the
- * line fetches nothing
+/* This line's display enable's end for Timer B as decided by now (bus
+ * cycles); -1: none
  */
 int video_de_end(void)
 {
+    if (glue.tb_tail || (glue.vde && st.lines_per_frame > 300 && st.line == BOTTOM_LAST)) {
+        return 376;
+    }
     if (!glue.vde) {
         return -1;
     }
@@ -488,8 +507,8 @@ void video_start_frame(void)
     uint8_t mode = glue.shown == 0 ? glue.mid_mode :
                    glue.shown_hi * 2 > glue.shown ? 2 : glue.shown_mode;
     glue.shown = glue.shown_hi = 0;
-    bool bordered = (glue.wide || glue.tall) && st.monitor != ST_MONITOR_MONO && mode != 2 &&
-                    st.lines_per_frame > 300;
+    bool bordered = (glue.wide || glue.tall || s_always_bordered) && st.monitor != ST_MONITOR_MONO &&
+                    mode != 2 && st.lines_per_frame > 300;
     if (bordered != s_bordered) {
         s_bordered = bordered;
         s_geometry++;

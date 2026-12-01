@@ -182,7 +182,7 @@ int mfp_ack(void);
 void video_reset(void);
 void video_start_frame(void);
 bool video_hline_end(void);             /* every line's end: its fetch and colours; fetched? */
-bool video_line_fetches(void);          /* this line is in the display vertically */
+bool video_line_fetches(void);          /* this line is in the display vertically (for Timer B) */
 int video_de_end(void);                 /* its display enable's end as decided by now, -1 none */
 int video_line_length(void);            /* its length in bus cycles as decided by now */
 

@@ -196,6 +196,13 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   until 2026-11-30 it came at the line's end, ~110 cycles late (Life's a
   Bitch's bottom border never opened), then 20 cycles after (the probe
   had measured a frame begun at 60 Hz). Monochrome lines: at their end.
+  With the bottom border open (50 Hz) lines 308 and 309 have their event
+  at 400 like the rest though 308's fetch stops at cycle 312 and 309
+  fetches nothing (`video_line_fetches()`, `video_de_end()`; Hatari
+  counts 263-309 there): Mindbomb's menu restarts Timer B at line 309 and
+  waits for its next count to open the next frame's top border; without
+  309's event it waited to line 63, its chain drifted 113 lines a frame
+  and its scroller in the bottom border never showed (2026-12-01).
   Where the 68000 is in the line (its instruction, its access, its
   write) is `buspos.c`'s, from Musashi's state read directly; bus time
   since power-on is `st.line_bus` plus that (`st_bus_now()`).
@@ -296,7 +303,34 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   -DM68K_FAULT_ADDRESS`; `make clean` after changing them), the boards in
   `sdkconfig.defaults`. Before it the 68000
   ran ~20% fast on typical code (Highly Side's parts 248 frames apart
-  instead of Hatari's 309, now 305-310).
+  instead of Hatari's 309, now 305-310). **Pairing** (2026-12-01,
+  Musashi's `M68K_BUS_SLOTS`): only bus accesses keep to the slots, so an
+  instruction ending with an odd 2-cycle internal step (EXG, CMP.L, a
+  register's shift, MULU, ADD.L to a register, BTST, Scc Dn) and one
+  starting with one (a taken branch or DBcc, BSR, an index or
+  predecrement operand read first, JMP/JSR through a displacement) take 4
+  cycles less than both rounded: `cmpa.l a2,a3` + a taken `bne` 16, not
+  20 (Mindbomb's decoder XORs code with the video counter read once a
+  pass: 100 cycles a pass against Hatari's 96, then an address error). Not
+  ANDI.L, CHK or DIVU/DIVS, whose last step is the prefetch.
+  `slot_gaps()` puts such a start's wait in the table for every
+  instruction that has one (`add.l -(a0),d1` 20 alone, its two halves of
+  a slot at both ends; 16 when it pairs with itself). With it: ADD, SUB,
+  AND, OR.L and ADDA/SUBA.L from a register 8 (Musashi's table had 6,
+  which the rounding hid), BCHG/BSET on a data register 6 for a bit in
+  the low word (BCLR 8, the immediate forms 2 more), and the trace
+  exception 36 in slots (its handler read the counter 4 cycles early).
+  `tools/cpuprobe.py KIND=pairs` and `pairs2`: 66 pairs and controls, all
+  Hatari's; the other probes as before (`ioprobe.py`'s sweep 1362 of
+  1372: one more of the values that move). The survey's 51 titles
+  without input: 15 the same at every picture, the rest animations' and
+  loads' phases; Transbeauce 2's waves now whole as Hatari's; The
+  Overscan Demos' sheared frames 10.7% (11.0% before). Tab5 (TOS 1.62,
+  1 MB): the board pass's 13 titles and Mindbomb at 100% median, core 1
+  up to 83% (Swedish New Year II); Mindbomb's intro, loading screen and
+  menu at Hatari's frames. A board pass needs ACSI 0's AHDI image ejected:
+  with it TOS boots from C: and a floppy's AUTO folder never runs (Again,
+  Dungeon Master and Enchanted Land showed the desktop).
 - `mem.c` memory map, `io.c` I/O map (unmapped I/O raises bus errors; TOS
   probes hardware that way; which addresses answer and which fault as
   Hatari's STE has them, `tools/ioprobe.py`'s sweep 1363 of 1372, the rest
@@ -570,6 +604,24 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   And an odd instruction time's gap before the access counts: the index's
   2 cycles, padded, then the YM's.
 
+- **Rounding each instruction to its slots misses pairing** (2026-12-01):
+  a 68000 keeps only its bus accesses on the ST's 4-cycle grid, so an
+  instruction's trailing 2 internal cycles and the next one's leading 2
+  share a slot (cmp + bne 16, not 20). Every single-instruction probe row
+  agreed with Hatari while Mindbomb's decode loop ran 4 cycles a pass
+  long. Time pairs, not only instructions (`cpuprobe.py KIND=pairs`):
+  they also showed two table errors the rounding had hidden (ADD.L Dn,Dn
+  6, BSET's bit number).
+
+- **A border's last lines can count for Timer B without fetching**
+  (2026-12-01): Hatari's Timer B counts lines 263-309 of a 50 Hz frame
+  with the bottom border open, line 309 fetching nothing. Mindbomb's menu
+  waits there for the next count; a model that tied Timer B to the fetch
+  pushed its handler chain 67 lines late, then 113 a frame. Trace a
+  drifting chain to its first frame (`ST_PCLOG` at each handler against
+  Hatari's `trace mfp_exception,video_sync`) before looking at the
+  picture.
+
 - **A frame isn't one line length** (2026-11-30): a line is 508 cycles
   only while it's 60 Hz at its cycles 44 and 48, whatever the frame began
   at. A US TOS's 60 Hz frame that a program switches to 50 Hz at line 5
@@ -726,7 +778,9 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   (with it, D0-A7 and SR each), `ST_PCLOG=<pc>[:<frame>]` (each time
   there: the line and cycle), `ST_STOP=<pc>[:<frame>]`, `ST_WATCH=<addr>` +
   `ST_WATCH_TRAIL`, `ST_RING=<n>`, `ST_DIS=<addr>`, `ST_VEC=<n>`,
-  `ST_BLITLOG`; `ST_ACSI0`/`ST_ACSI1=<image>` (in before the first reset),
+  `ST_BLITLOG`; `ST_BORDERS` (every colour frame's picture with its
+  borders, 416 x 276 as Hatari's, not only those that open one: for
+  comparing); `ST_ACSI0`/`ST_ACSI1=<image>` (in before the first reset),
   `ST_ACSILOG` (each ACSI command). Script lines: `<frame> mouse dx dy btn |
   key <hex> 0|1 | shot <file.ppm> | dump <file> | insert <drive> <path> |
   eject <drive> | acsi <device> [path] | reset`
@@ -765,6 +819,12 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   ... suba.l #2,a1) added 2026-11-30: the word and byte ones were 12 and
   `adda.w` 16 against Hatari's 8 and 12, all within 1% since; Hatari can
   also be started with `--parse <file>` holding the first breakpoint.
+  `KIND=pairs` and `KIND=pairs2` (`make` and `show` alike, 2026-12-01):
+  44 and 26 rows of two instructions in a row (an end with internal steps
+  and a start with them, a taken branch, an index, a predecrement, JMP,
+  JSR, BSR, DBRA run out, and controls), each a test as above: all
+  Hatari's on the host (Musashi's rounded slots gave 4 more for every
+  pair).
 - **The blitter's timing** (`tools/blitprobe.py make out.st`, `show
   <image> [ref.bin]`, the CPU probe's way, 2026-11-29): five blits (a copy,
   an XOR with the destination, a fill, a copy with FXSR and a skew, one
@@ -1163,6 +1223,14 @@ by hand and Fdatime's dates kept on both drives.
   drive's speed (Highly Side's load ~66 s, as on Hatari, not 15), TOS's
   loads fast (Fast: 2 ms a sector; Real: TOS's too, Camels 14 s -> 50 s).
   The setup screen's Floppy row; Testing, "Floppy timing".
+- Prince of Persia (the survey's copy: `\AUTO\POP.PRG`) wants TOS 1.x:
+  its loader indexes its file names' table by D1.w after setting only
+  D1's low byte, and TOS 2.06's trap dispatcher leaves the XBIOS
+  handler's address there ($E01042 after Setscreen; 1.62 leaves 8), so
+  it opens `$10301000`, TOS's scan of the name runs to $400000 and the
+  68000 halts (a double bus fault). Hatari 2.6.1 with TOS 2.06 does the
+  same, to the register (2026-12-01); the folder drive only takes 2.06's
+  80 s hard disk wait away, so the halt comes sooner.
 - TOSEC's TOS 2.06 RU (country 7): "no hard disk spin-up wait" doesn't
   find its bytes (every other 1.62 and 2.06 language does; the clock's
   patches do there too), so it waits as a real one would. Not looked into.

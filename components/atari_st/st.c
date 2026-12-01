@@ -198,7 +198,15 @@ int st_e_wait(int fixed)
  * YM's 1) adds to the padded time: move.l (d8,An,Xn),(An) to the YM 32,
  * not 28 (ULM's music players). Not where the table's time isn't the
  * instruction's start (MULU/DIVU's add theirs) or the low bits no address
- * (branches, MOVEQ, register shifts, lines A and F)
+ * (branches, MOVEQ, register shifts, lines A and F).
+ *
+ * An instruction that starts with such a gap (an index or predecrement
+ * operand read first, JMP and JSR through a displacement: Musashi's
+ * m68k_slot_lead()) has its wait in the table whatever its time, MULU and
+ * DIVU too: one that ends with one as well then rounds up as it ends
+ * (add.l -(a0),d1 20, not 16), and only an instruction that ends with
+ * internal steps ends at mid-slot, where the next one's starting gap fits
+ * (pairing, Musashi's M68K_BUS_SLOTS: exg + bra 16, not 20)
  */
 static void slot_gaps(uint8_t *cycles)
 {
@@ -212,9 +220,14 @@ static void slot_gaps(uint8_t *cycles)
             cycles[op] += 4;
             continue;
         }
+        bool lead = m68k_slot_lead(op) == 1;
+        if (lead && m68k_slot_tail_end(op)) {
+            cycles[op] += 2;
+            continue;
+        }
         bool address = !(top == 0x6 || top == 0x7 || top == 0xA || top == 0xF ||
                          (top == 0xE && (op & 0xC0) != 0xC0) || (op & 0xB0C0) == 0x80C0);
-        if (((address && index) || move_to_index) && (cycles[op] & 3) == 2) {
+        if (((address && index) || move_to_index || lead) && (cycles[op] & 3) == 2) {
             cycles[op] += 2;
         }
     }
@@ -495,8 +508,8 @@ static void run_to(int bus)
  * 2026-11-30, when the probe measured a frame begun at 60 Hz, display
  * enable from 52, as a 50 Hz one). Display enable ends at 372, 376 or 464
  * (the right border open) and is decided by then; one that ended earlier
- * (164: high resolution in mid-line; 312: the bottom border's last line)
- * gets its event at 400, late
+ * (164: high resolution in mid-line) gets its event at 400, late; the
+ * bottom border's last lines theirs at 400 (video_line_fetches())
  */
 #define TIMER_B_DELAY   24
 

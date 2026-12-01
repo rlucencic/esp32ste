@@ -510,6 +510,8 @@ int main(int argc, char **argv)
     if (getenv("ST_TRACE")) {
         trace_pc = strtoul(getenv("ST_TRACE"), NULL, 16);
     }
+    /* ST_BORDERS: every colour frame with its borders, as Hatari shows them */
+    st_show_borders(getenv("ST_BORDERS") != NULL);
 
     /* ST_KEY=frame: tap the space bar at that frame */
     int key_frame = getenv("ST_KEY") ? atoi(getenv("ST_KEY")) : -1;

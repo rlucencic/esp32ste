@@ -109,6 +109,12 @@ unsigned st_cpu_speed(void);
 typedef enum { ST_FLOPPY_FAST, ST_FLOPPY_REAL, ST_FLOPPY_AUTO } st_floppy_timing_t;
 void st_set_floppy_timing(st_floppy_timing_t timing);
 
+/* Every colour frame shown with its borders (416 x 276, as Hatari shows
+ * them), not only those that open one: the host build's ST_BORDERS, for
+ * comparing pictures
+ */
+void st_show_borders(bool always);
+
 void st_get_status(st_status_t *status);
 
 /* ---- The chips' state, for a status page ----

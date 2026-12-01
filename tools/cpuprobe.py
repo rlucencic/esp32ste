@@ -111,6 +111,91 @@ TESTS = [
     # and with HBL (every line) and VBL taken by a bare rte
     (HBL, [0x4E71], 64, 4, []),
 ]
+# KIND=pairs (make and show alike): two instructions in a row, the first
+# ending with an odd 2-cycle internal stretch (EXG, CMP.L, a shift, MULU),
+# the second starting with one (a taken branch, an index or predecrement
+# source), which a 68000 runs back to back: one bus slot less than each
+# rounded alone. And their controls (no internal start, or an even one).
+# a6 = $f0000 for the predecrement rows; a3 = 0 for cmpa's bne
+PAIRS = TESTS[:2] + [
+    ('nop + bra.w (control)', [0x4E71, 0x6000, 0x0002], 32, 14, []),
+    ('exg d2,d3 + bra.w', [0xC543, 0x6000, 0x0002], 32, 16, []),
+    ('cmp.l d0,d1 + beq.w (taken)', [0xB280, 0x6700, 0x0002], 32, 16, []),
+    ('cmpa.l a2,a3 + bne.w (taken)', [0xB7CA, 0x6600, 0x0002], 32, 16, [0x97CB]),
+    ('cmp.l d0,d1 + bne.s + nop (not taken)', [0xB280, 0x6602, 0x4E71], 32, 18, []),
+    ('cmp.l d0,d1 + bne.w (not taken)', [0xB280, 0x6600, 0x0002], 32, 18, []),
+    ('btst #0,d1 + beq.w (taken)', [0x0801, 0x0000, 0x6700, 0x0002], 32, 20, []),
+    ('lsl.w #8,d1 + bra.w', [0xE149, 0x6000, 0x0002], 32, 32, []),
+    ('mulu d2,d1 (0) + bra.w', [0xC2C2, 0x6000, 0x0002], 16, 48, []),
+    ('add.l (a0),d1 + bra.w', [0xD290, 0x6000, 0x0002], 32, 24, []),
+    ('exg d2,d3 + dbra d6 (taken)', [0xC543, 0x51CE, 0x0002], 32, 16, []),
+    ('exg d2,d3 + move.w 0(a0,d0.w),d1', [0xC543, 0x3230, 0x0000], 32, 20, []),
+    ('exg d2,d3 + lea 0(a0,d0.w),a1', [0xC543, 0x43F0, 0x0000], 32, 18, []),
+    ('exg d2,d3 + move.w d1,0(a0,d0.w)', [0xC543, 0x3181, 0x0000], 32, 20, []),
+    ('exg d2,d3 + jmp 2(pc,d0.w)', [0xC543, 0x4EFB, 0x0002], 32, 20, []),
+    ('exg d2,d3 + move.w 2(a0),d1 (control)', [0xC543, 0x3228, 0x0002], 32, 18, []),
+    ('exg d2,d3 + add.w -(a6),d1', [0xC543, 0xD266], 32, 16, [0x2C7C, 0x000F, 0x0000]),
+    ('add.l -(a6),d1 + nop', [0xD2A6, 0x4E71], 32, 20, [0x2C7C, 0x000F, 0x0000]),
+    ('add.l -(a6),d1 + bra.w', [0xD2A6, 0x6000, 0x0002], 32, 26, [0x2C7C, 0x000F, 0x0000]),
+    ('lsl.w #8,d1 + move.w 0(a0,d0.w),d1', [0xE149, 0x3230, 0x0000], 32, 36, []),
+    ('cmp.w d0,d1 + beq.w (control)', [0xB240, 0x6700, 0x0002], 32, 14, []),
+    # the other starts: through a displacement, a counter run out, predecrement
+    ('exg d2,d3 + jmp 2(pc)', [0xC543, 0x4EFA, 0x0002], 32, 16, []),
+    ('exg d2,d3 + bsr.w + addq.l #4,sp', [0xC543, 0x6100, 0x0002, 0x588F], 16, 32, []),
+    ('exg d2,d3 + jsr 2(pc) + addq.l #4,sp', [0xC543, 0x4EBA, 0x0002, 0x588F], 16, 32, []),
+    ('moveq #0,d6 + exg + dbra d6 (run out)', [0x7C00, 0xC543, 0x51CE, 0x0002], 32, 24, []),
+    ('exg d2,d3 + tst.w -(a6)', [0xC543, 0x4A66], 32, 16, [0x2C7C, 0x000F, 0x0000]),
+    ('exg d2,d3 + move.w -(a6),d1', [0xC543, 0x3226], 32, 16, [0x2C7C, 0x000F, 0x0000]),
+    # the other ends: a result in a register
+    ('clr.l d1 + bra.w', [0x4281, 0x6000, 0x0002], 32, 16, []),
+    ('neg.l d1 + bra.w', [0x4481, 0x6000, 0x0002], 32, 16, []),
+    ('move sr,d1 + bra.w', [0x40C1, 0x6000, 0x0002], 32, 16, []),
+    ('st d1 + bra.w', [0x50C1, 0x6000, 0x0002], 32, 16, []),
+    ('abcd d0,d1 + bra.w', [0xC300, 0x6000, 0x0002], 32, 16, []),
+    ('cmpi.l #0,d1 + bra.w', [0x0C81, 0x0000, 0x0000, 0x6000, 0x0002], 32, 24, []),
+    ('andi.l #-1,d1 + bra.w', [0x0281, 0xFFFF, 0xFFFF, 0x6000, 0x0002], 32, 24, []),
+    ('asr.w #2,d1 + bra.w', [0xE441, 0x6000, 0x0002], 32, 20, []),
+    ('chk d2,d1 + bra.w', [0x4382, 0x6000, 0x0002], 32, 20, []),
+    ('move.l a3,d1 + divu d3,d1 (100000 / 7) + bra.w', [0x220B, 0x82C3, 0x6000, 0x0002], 8, 132,
+     [0x267C, 0x0001, 0x86A0, 0x263C, 0x0000, 0x0007]),
+    ('add.l d0,d1 + bra.w (control)', [0xD280, 0x6000, 0x0002], 32, 18, []),
+    ('lsl.w #1,d1 + bra.w (control)', [0xE349, 0x6000, 0x0002], 32, 18, []),
+    ('add.l (a0),d1 + nop (control)', [0xD290, 0x4E71], 32, 18, []),
+    ('swap d1 + bra.w (control)', [0x4841, 0x6000, 0x0002], 32, 14, []),
+]
+# KIND=pairs2: more instructions ending with internal steps, and controls
+PAIRS2 = TESTS[:2] + [
+    ('btst d0,d1 + beq.w', [0x0101, 0x6700, 0x0002], 32, 16, []),
+    ('bclr #1,d1 + bra.w', [0x0881, 0x0001, 0x6000, 0x0002], 32, 24, []),
+    ('bclr d0,d1 + bra.w', [0x0181, 0x6000, 0x0002], 32, 20, []),
+    ('bset d0,d1 + bra.w', [0x01C1, 0x6000, 0x0002], 32, 18, []),
+    ('muls d2,d1 (0) + bra.w', [0xC3C2, 0x6000, 0x0002], 16, 48, []),
+    ('ror.w #2,d1 + bra.w', [0xE459, 0x6000, 0x0002], 32, 20, []),
+    ('lsl.l #1,d1 + bra.w', [0xE389, 0x6000, 0x0002], 32, 20, []),
+    ('asl.w d0,d1 (0) + bra.w', [0xE161, 0x6000, 0x0002], 32, 16, []),
+    ('not.l d1 + bra.w', [0x4681, 0x6000, 0x0002], 32, 16, []),
+    ('nbcd d1 + bra.w', [0x4801, 0x6000, 0x0002], 32, 16, []),
+    ('cmp.l (a0),d1 + bra.w', [0xB290, 0x6000, 0x0002], 32, 24, []),
+    ('cmpa.l (a0),a1 + bra.w', [0xB3D0, 0x6000, 0x0002], 32, 24, []),
+    ('adda.l (a0),a1 + bra.w', [0xD3D0, 0x6000, 0x0002], 32, 24, []),
+    ('sub.l d0,d1 + bra.w (control)', [0x9280, 0x6000, 0x0002], 32, 18, []),
+    ('adda.l a0,a1 + bra.w (control)', [0xD3C8, 0x6000, 0x0002], 32, 18, []),
+    ('ori.l #0,d1 + bra.w (control)', [0x0081, 0x0000, 0x0000, 0x6000, 0x0002], 32, 26, []),
+    ('move.l d0,d1 + bra.w (control)', [0x2200, 0x6000, 0x0002], 32, 14, []),
+    ('sf d1 + bra.w (control)', [0x51C1, 0x6000, 0x0002], 32, 14, []),
+    ('addq.l #1,d1 + bra.w (control)', [0x5281, 0x6000, 0x0002], 32, 18, []),
+    ('eor.l d0,d1 + bra.w (control)', [0xB181, 0x6000, 0x0002], 32, 18, []),
+    ('bset d3,d1 (bit 31) + bra.w', [0x07C1, 0x6000, 0x0002], 32, 18, []),
+    ('bclr #17,d1 + bra.w', [0x0881, 0x0011, 0x6000, 0x0002], 32, 24, []),
+    ('bchg d0,d1 + nop', [0x0141, 0x4E71], 32, 10, []),
+    ('bclr d0,d1 + nop', [0x0181, 0x4E71], 32, 12, []),
+    ('add.l d0,d1 (control)', [0xD280], 64, 8, []),
+    ('adda.l a0,a1 (control)', [0xD3C8], 64, 8, []),
+]
+if os.environ.get('KIND') == 'pairs':
+    TESTS = PAIRS
+elif os.environ.get('KIND') == 'pairs2':
+    TESTS = PAIRS2
 TIMER_A_STOP = [0x4238, 0xFA19, 0x08B8, 0x0005, 0xFA07, 0x08B8, 0x0005, 0xFA13]
 TIMER_A_HZ = 2457600 / 4 / 64
 HBL_HZ = 8016000 / 512             # (PAL lines a second, within 0.1%)
