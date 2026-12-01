@@ -184,7 +184,8 @@ void video_start_frame(void);
 bool video_hline_end(void);             /* every line's end: its fetch and colours; fetched? */
 bool video_line_fetches(void);          /* this line is in the display vertically (for Timer B) */
 int video_de_end(void);                 /* its display enable's end as decided by now, -1 none */
-int video_line_length(void);            /* its length in bus cycles as decided by now */
+int video_line_length(void);
+void video_frame_lines(int cycle);       /* the frame's lines by the frequency at line 0's cycle */            /* its length in bus cycles as decided by now */
 
 /* Writes into the screen memory the frame shows, counted per 512 bytes for
  * the presenter's line keys: video_wrote() after every store to RAM

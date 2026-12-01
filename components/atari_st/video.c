@@ -222,6 +222,18 @@ static de_t line_de(int upto)
         return (de_t){ 0, 0 };
     } else if (upto >= 28 && !hi_at(28) && hz60_at(28)) {
         d.start = 52;
+        /* In a 60 Hz frame, a line begun at 60 Hz and switched to 50 Hz by
+         * its cycle 364 (the end's decision): Hatari counts it from 56, its counter 2 bytes
+         * less from the write on and its fetch 160 bytes (tools/vcprobe.py
+         * KIND=w50c: writes at 36-364 here, Hatari's 40-368). Not in a 50 Hz frame: a line begun
+         * at 60 Hz there and back at 50 Hz by 32-44 stays at 52 (vbprobe's
+         * step), as does a 50 Hz line's 60 Hz from 28 (ovprobe's start60).
+         * Turrican II's crack intro syncs to the counter after such a write
+         * in its first frame (60 Hz, a US TOS's)
+         */
+        if (st.lines_per_frame < 300 && hz60_at(0) && !hz60_at(upto < 364 ? upto : 364)) {
+            d.start = 56;
+        }
     } else if (upto >= 32 && (hi_at(32) || hz60_at(32))) {
         return (de_t){ 0, 0 };
     }
@@ -525,26 +537,43 @@ void video_start_frame(void)
     glue.vde = false;
     glue.vstate = 0;
     update_window();
+    video_frame_lines(0);
+}
 
+/* The frame's lines: by the frequency at line 0's cycle `cycle`, a write
+ * there included. As the frame begins, then again where the VBL comes
+ * (cycle 64): Hatari's (tools/lenprobe.py pulse50, 60 Hz across the
+ * frame's start for a few cycles: 313 lines unless it lasts to cycle 64).
+ * Turrican II's crack intro opens the right border on every line, 60 Hz
+ * from cycle 504 to the next line's 4, its last line's too; decided at
+ * cycle 0 its next frame had 263 lines, its VBL handler ran into the next
+ * frame and never caught up (its text black, its borders shut)
+ */
+void video_frame_lines(int cycle)
+{
+    int line;
     if (st.monitor == ST_MONITOR_MONO) {
         /* SM124: 71.2 Hz, 400 lines */
-        st.line_cycles = 224;
+        line = 224;
         st.lines_per_frame = 501;
         st.first_visible_line = 34;
         st.visible_lines = 400;
         vid.hz = 71;
-    } else if (vid.sync & 0x02) {
-        st.line_cycles = 512;
+    } else if (!hz60_at(cycle)) {
+        line = 512;
         st.lines_per_frame = 313;
         st.first_visible_line = 63;
         st.visible_lines = 200;
         vid.hz = 50;
     } else {
-        st.line_cycles = 508;
+        line = 508;
         st.lines_per_frame = 263;
         st.first_visible_line = 34;
         st.visible_lines = 200;
         vid.hz = 60;
+    }
+    if (cycle == 0) {
+        st.line_cycles = line;              /* (later the line's own: video_line_length()) */
     }
 }
 
@@ -619,6 +648,21 @@ void video_write(uint32_t a, uint8_t v)
     case 0xFF820D:
         vid.base_lo = v & 0xFE;
         break;
+    case 0xFF8205:
+    case 0xFF8207:
+    case 0xFF8209: {
+        /* STE: the video counter is writable, the next fetch comes from
+         * there (Just Musix 2 sets it in its VBL handler, not the base).
+         * The line's first fetch moves by as much, so its fetch goes on
+         * from there and the next line follows (a write in mid-fetch
+         * shows the whole line from the new place)
+         */
+        int shift = a == 0xFF8205 ? 16 : a == 0xFF8207 ? 8 : 0;
+        uint32_t now = video_counter();
+        uint32_t c = ((now & ~(0xFFu << shift)) | ((uint32_t)v << shift)) & 0x3FFFFE;
+        glue.addr += c - now;
+        break;
+    }
     case 0xFF820A:
         vid.sync = v & 0x03;
         glue_write();

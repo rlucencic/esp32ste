@@ -16,7 +16,11 @@ on, 24 passes (lines 100-105); fine50, fine60: the same from cycles 24-72,
 every 4; len60: 60 Hz frames (lines of 508 cycles),
 50 Hz from line 100's cycle c on, the same; frame50: 50 Hz frames, 60 Hz
 from a line around 263 on, passes into the next frame; frame60: 60 Hz
-frames, 50 Hz from a line around 263 (or 100) on, the same. Each test
+frames, 50 Hz from a line around 263 (or 100) on, the same; pulse50: 50 Hz
+frames, 60 Hz for a few cycles across the frame's end (from line 312's or
+311's cycle c to the next line's cycle d), passes to the next frame's line
+280: whether that frame has 313 lines or 263 (Turrican II's crack intro
+opens its right border so on every line, the last too). Each test
 syncs to the display as tools/vcprobe.py does (line 63 cycle 140 at 50 Hz,
 line 34 cycle 136 at 60 Hz), waits to the switch, makes it, runs the
 passes, and switches back. A line's length comes from the passes either
@@ -46,12 +50,29 @@ def timing(kind):
     return (263, 508, 136, 34) if kind.endswith('60') else (313, 512, 140, 63)
 
 
+PULSES = [(312, c, d) for c in (400, 464, 488, 496, 500, 504, 508) for d in (4, 12, 28)] + \
+         [(312, 496, 512 + 24), (312, 504, 512 + 56), (311, 504, 4), (311, 504, 12), (312, 0, 4)]
+# hpulse50: high resolution ($FF8260 = 2) from a line's cycle c to c + 12
+# (the writes' accesses), in line 0 and as a control line 100
+HPULSES = [(0, c) for c in (40, 48, 52, 56, 60, 64, 68, 72, 100)] + [(100, c) for c in (40, 56, 64)]
+if os.environ.get('PULSES') == 'fine':
+    # the 60 Hz ends at line 0's cycle d; or lies within line 0 (from c - 512)
+    PULSES = [(312, 504, d) for d in (32, 40, 48, 52, 56, 60, 64, 68, 72, 76, 80, 96, 128, 256, 504)] + \
+             [(0, c, c + 8) for c in (32, 48, 56, 60, 64, 68, 72, 80, 96)]
+
+
 def tests(kind):
     """(name, the switch's (line, cycle), passes)"""
     if kind in ('len50', 'len60'):
         return [('100:%d' % c, (100, c), 24) for c in range(0, 512 if kind == 'len50' else 508, 8)]
     if kind in ('fine50', 'fine60'):
         return [('100:%d' % c, (100, c), 24) for c in range(24, 76, 4)]
+    if kind == 'hpulse50':
+        return [('hi %d:%d' % (l, c), (l, c - 12), 24) for l, c in HPULSES]
+    if kind == 'pulse50':
+        # (the back write's cycle: d after the next line's start; passes to
+        # the next frame's line 280 at most)
+        return [('%d:%d+%d' % (l, c, d), (l, c), ((313 - l) % 313 + 280) * 4) for l, c, d in PULSES]
     lines = timing(kind)[0]
     out = []
     for line in ((258, 261, 262, 263) if kind == 'frame50' else (100, 230, 261, 262)):
@@ -121,10 +142,20 @@ def program(kind):
     lines, length, start, sync_line = timing(kind)
     for k, (name, (line, cycle), n) in enumerate(tests(kind)):
         w(0x4E96)                           # jsr (a6): sync
-        when = (line - sync_line) * length + cycle - start
+        when = ((line - sync_line) % lines) * length + cycle - start   # (line 0: the next frame's)
         assert when % 4 == 0
         wait(a, when, 'w%d' % k)
+        if kind == 'hpulse50':              # move.b #2,$8260.w / move.b #0,$8260.w
+            w(0x11FC, 0x0002, 0x8260)       # (16 cycles, the write at 12)
+            w(0x11FC, 0x0000, 0x8260)
+            w(0x3C3C, n - 1)
+            w(0x4EB9); a.l(LOOP)
+            continue
         w(0x1085 if v60 else 0x1084)        # the switch
+        if kind == 'pulse50':               # (8 cycles: its write the last 4)
+            l, c, d = PULSES[k]
+            wait(a, d - c - 8 if l == 0 else 512 - c + d - 8, 'p%d' % k)
+            w(0x1085)                       # back to 50 Hz
         w(0x3C3C, n - 1)                    # move.w #n-1,d6
         w(0x4EB9); a.l(LOOP)                # jsr LOOP
         w(0x1084 if v60 else 0x1085)        # back
@@ -198,10 +229,16 @@ def results(path, kind):
             if l1 == l0 + 1:
                 if PASS - c1 + c0 != nominal:
                     odd[l0] = PASS - c1 + c0
+            elif l1 == 0 and kind == 'pulse50':
+                last = l0 if last is None else (last, l0)
             elif l1 == 0 and last is None:
                 last = l0
                 if PASS - c1 + c0 != nominal:
                     odd[l0] = PASS - c1 + c0
+        if kind == 'pulse50':
+            odd = {}                        # (the frames' lines only)
+            if not isinstance(last, tuple):
+                last = (last, None)         # (the next frame still going at its line 280)
         out.append((name, odd, last))
     if i != len(p):
         print('(%d passes, %d expected)' % (len(p), i))
@@ -217,6 +254,8 @@ def show(kind, path, ref=None):
             if o is None:
                 return 'missing'
             s = ' '.join('%d:%d' % (x, o[x]) for x in sorted(o)) or '-'
+            if isinstance(l, tuple):
+                return 'ends %s, next %s' % l
             return s + ('  last %d' % l if l is not None else '')
         line = '%-8s %-40s' % (name, fmt(odd, last))
         if theirs:

@@ -417,7 +417,18 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   last line in the bottom one. Demos sync to it (`lsl` by the low byte)
   and loaders decode with it: `tools/vcprobe.py`'s records and ULM's
   loader's 384 reads are Hatari's. Until then a line's 160 bytes were
-  spread over all 512 cycles.
+  spread over all 512 cycles. The STE's counter is writable too
+  (2026-12-01): a byte written there moves the counter, and the line's
+  first fetch with it, so the line's fetch goes on and the next line
+  follows from the new place (a write in mid-fetch shows that whole line
+  from there; not compared with Hatari). Until then writes were ignored:
+  Just Musix 2 and Paradox's Again set the counter in their VBL handlers,
+  not the base, and showed other memory (both now as Hatari's, on the
+  host and the Tab5 at 100%). In a 60 Hz frame, a line begun
+  at 60 Hz (fetching from 52) and set to 50 Hz by its cycle 364 counts
+  from 56 as Hatari has it: its counter 2 bytes less from the write on,
+  160 bytes (`vcprobe.py KIND=w50c`; not in a 50 Hz frame, `vbprobe.py`'s
+  step and ovprobe's start60 keep 52 there).
   **The GLUE and the borders** (2026-11-30, `video.c`): display enable is
   decided line by line from the sync and mode registers as written up to
   a few fixed cycles (a write counts from its access's cycle; the writes
@@ -612,6 +623,14 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   long. Time pairs, not only instructions (`cpuprobe.py KIND=pairs`):
   they also showed two table errors the rounding had hidden (ADD.L Dn,Dn
   6, BSET's bit number).
+
+- **A frame's lines are decided at its VBL, not its first cycle**
+  (2026-12-01): Hatari counts a frame 263 or 313 lines by the frequency
+  at line 0's cycle 64. A demo that opens the right border on every line
+  (60 Hz from cycle 504 to the next line's 4) has 60 Hz at the frame's
+  first cycle each time; decided there, every frame of Turrican II's
+  intro came out 263 lines. Probe the moments between events, not only
+  the events (`lenprobe.py pulse50`).
 
 - **A border's last lines can count for Timer B without fetching**
   (2026-12-01): Hatari's Timer B counts lines 263-309 of a 50 Hz frame
@@ -900,6 +919,17 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   508-cycle line makes it 512, at 52 not; a frame held at the other
   frequency keeps its count of lines (`frame50`: a test's frame is the
   one its sync lands in, whose start the test before may have changed).
+  `pulse50` (2026-12-01; `PULSES=fine` for the finer set, both make and
+  show): 60 Hz for a few cycles across a 50 Hz frame's end; the next
+  frame has 263 lines, and its line 0 508 cycles, only when it's 60 Hz at
+  line 0's cycle 64, where the VBL comes (`video_frame_lines()`; decided
+  at cycle 0 before, every pulse over the boundary gave 263): 50 tests,
+  frames' ends and lines' lengths all Hatari's. `hpulse50`: high
+  resolution for 12 cycles in line 0: Hatari makes line 0 224 cycles for
+  some (at 60 and 68, not 56, 64 or 72: where its VBL event falls between
+  instructions), not modelled (10 of 12). `tools/vcprobe.py KIND=w50` and
+  `w50c`: the counter after 50 Hz is written in a 60 Hz frame's display
+  line, at cycles 0-380: all Hatari's (24 rows; see the video counter).
 - **The I/O map and the VBL** (2026-11-30): `tools/ioprobe.py` (`KIND=sweep
   make`, `show`; the Hatari breakpoint saving 4 KB from $60000), 1363 of
   1372 addresses as Hatari's (931 before), the rest moving values (the
@@ -1231,6 +1261,12 @@ by hand and Fdatime's dates kept on both drives.
   68000 halts (a double bus fault). Hatari 2.6.1 with TOS 2.06 does the
   same, to the register (2026-12-01); the folder drive only takes 2.06's
   80 s hard disk wait away, so the halt comes sooner.
+- Froggies Over the Fence's main menu at 60 Hz (a US TOS, the survey's):
+  its sample player, armed from the main loop, comes 19 lines later each
+  frame, and ~40 frames in its HBL handler takes $F2FE from past its table
+  and reads $FFF2FE: bus errors down the stack, a double bus fault. Hatari
+  does the same, the same instruction and address (VBL 8572 there, its
+  menu loaded ~150 frames later than here; 2026-12-01). At 50 Hz it runs.
 - TOSEC's TOS 2.06 RU (country 7): "no hard disk spin-up wait" doesn't
   find its bytes (every other 1.62 and 2.06 language does; the clock's
   patches do there too), so it waits as a real one would. Not looked into.

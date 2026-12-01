@@ -24,17 +24,23 @@ Terror and Punish your Machine (lines' lengths, the bus error frame's
 address and flags, the YM's wait, ADDQ.W #n,An); on 2026-12-01 Mindbomb
 (pairing, the trace exception's slots, Timer B on line 309: its intro and
 menu as Hatari's; Prince of Persia's halt on TOS 2.06 is the game's,
-Hatari's too: CLAUDE.md, Open items). Left:
+Hatari's too: CLAUDE.md, Open items) and Just Musix 2 (the STE's
+writable video counter); Froggies Over the Fence's menu at 60 Hz is the
+demo's (Hatari's faults alike: CLAUDE.md, Open items). Left:
 
-- Just Musix 2 (STE): waits for a flag an interrupt never sets, Timer C
-  stopped.
-- Froggies Over the Fence: at 60 Hz (a US TOS) its main menu, loaded at
-  frame ~8300, goes wrong (bus errors; black at frame 9000 since
-  2026-11-30); Hatari is in the menu at frame 8500 ($0C20E6). It reached
-  the menu at 50 Hz.
-- Turrican II's crack intro: its text black, Hatari's
-  white (the boot sector sets colours 0-3 black at frame 141 and nothing
-  writes them after here), its top border closed at frame 1000 where
-  Hatari's is open.
+- Turrican II's crack intro: its text black, Hatari's white, its top
+  border shut. Its VBL handler is the full screen (about 290 lines from
+  line 0, a fade-in in the main loop between frames). Its first frame is
+  60 Hz (the survey's US TOS; 263 lines), so the handler runs into the
+  next frame, starts ~15 lines late from then on and never catches up:
+  the main loop never runs its fade, the borders stay shut. Hatari's runs
+  into the next frame too but catches up there, because its line 0 is 224
+  cycles long: the handler writes high resolution around cycle 64, where
+  Hatari's VBL event falls (`lenprobe.py hpulse50`: 224 for some cycles,
+  not others; not modelled). The rest of the frame now matches Hatari to
+  the cycle (2026-12-01: the frame's lines and line 0's length decided at
+  line 0's cycle 64, the counter after a 50 Hz write in a 60 Hz frame).
+  With a 50 Hz TOS its first frame would be 50 Hz: not tried (no PAL TOS
+  1.62 image here).
 
 Medium: a day or so each.

@@ -548,6 +548,13 @@ static void run_line(void)
     st_line_length(video_line_length());
     if (st.line == 0) {
         run_to(VBL_DELAY);
+        video_frame_lines(VBL_DELAY);
+        if (st.monitor != ST_MONITOR_MONO) {
+            /* (line 0's length goes with the frame's: 508 when it's 60 Hz
+             * at cycle 64, Hatari's; tools/lenprobe.py pulse50)
+             */
+            st_line_length(st.lines_per_frame > 300 ? 512 : 508);
+        }
         st.vbl_pending = true;
         st_update_irq();
     }

@@ -41,6 +41,19 @@ TESTS = [   # (name, offset in BUF, records)
     ('fine scroll 4', 0x1800, N),
     ('line offset 4', 0x2300, N),
 ]
+# KIND=w50 (make and show alike): a 60 Hz frame, synced to its first line
+# as above, then 50 Hz written in that line (at once, or after 32 or 64
+# cycles of NOPs): the counter through the rest of the frame (Turrican II's
+# crack intro syncs after such a write)
+W50 = [('60 Hz', 0x0000, N), ('60 Hz, 50 Hz at once', 0x0B00, N),
+       ('60 Hz, 50 Hz after 32', 0x1600, N), ('60 Hz, 50 Hz after 64', 0x2100, N)]
+# KIND=w50c: the same, 50 Hz written at the next line's cycle c (its
+# access), 300 records from there
+W50C = [0, 16, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 100, 200, 300, 356, 364, 368, 372, 380]
+if os.environ.get('KIND') == 'w50':
+    TESTS = W50
+elif os.environ.get('KIND') == 'w50c':
+    TESTS = [('50 Hz at %d' % c, k * 0x200, 300) for k, c in enumerate(W50C)]
 
 
 def program():
@@ -66,6 +79,39 @@ def program():
         for _ in range(n):
             w(0x10D1)                       # move.b (a1),(a0)+
 
+    if os.environ.get('KIND') == 'w50':
+        for name, off, n in W50:
+            w(0x11FC, 0x0000, 0x820A)       # 60 Hz
+            w(0x41F9); a.l(BUF + off)
+            a.bsr('sync')
+            if name != '60 Hz':
+                nops = 0 if name.endswith('once') else int(name.split()[-1]) // 4
+                w(*[0x4E71] * nops)
+                w(0x11FC, 0x0002, 0x820A)   # 50 Hz
+            for _ in range(n):
+                w(0x10D1)
+            w(0x11FC, 0x0002, 0x820A)       # 50 Hz
+        return finish(a)
+    if os.environ.get('KIND') == 'w50c':
+        for k, c in enumerate(W50C):
+            w(0x11FC, 0x0000, 0x820A)       # 60 Hz
+            w(0x41F9); a.l(BUF + k * 0x200)
+            a.bsr('sync')                   # (leaves at line 34's cycle 136: 60 Hz)
+            # move.b #2,$820a.w (16 cycles) writes at its start + 12:
+            # start at the next line's (508 cycles) c - 12
+            n = 508 - 136 + c - 12
+            k16 = (n - 12) // 16            # move.w #k-1,d3 (8), k passes of nop / dbra (16, the last 20)
+            w(0x363C, k16 - 1)
+            a.label('wc%d' % k)
+            w(0x4E71)
+            a.branch(0x51CB, 'wc%d' % k)
+            rest = n - 12 - 16 * k16
+            assert rest % 4 == 0 and rest >= 0
+            w(*[0x4E71] * (rest // 4))
+            w(0x11FC, 0x0002, 0x820A)       # 50 Hz
+            for _ in range(300):
+                w(0x10D1)
+        return finish(a)
     record('50 Hz', N)
     # HBL: wake from STOP on HBL (its handler returns with interrupts masked), 64 records, 8 times
     w(0x41F9); a.l(BUF + TESTS[1][1])
@@ -88,6 +134,11 @@ def program():
     w(0x11FC, 0x0004, 0x820F)               # line offset 4 words
     record('line offset 4', N)
     w(0x4238, 0x820F)
+    return finish(a)
+
+
+def finish(a):
+    w = a.w
     w(0x21F9); a.l(RES + 0xF0); w(0x0068)   # vectors back
     w(0x21F9); a.l(RES + 0xF4); w(0x0070)
     w(0x11F9); a.l(RES + 0xE8); w(0xFA07)   # IERA, IERB back
