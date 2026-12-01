@@ -1117,7 +1117,7 @@ static void native_gettime(void)
         return;
     }
     uint16_t t, d;
-    dos_datetime(time(NULL), &t, &d);
+    dos_datetime(ikbd_clock_now(), &t, &d);
     m68k_set_reg(M68K_REG_D0, ((uint32_t)d << 16) | t);
 }
 

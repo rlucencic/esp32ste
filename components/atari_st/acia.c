@@ -251,8 +251,23 @@ static void ikbd_reset(void)
     ikbd.out_head = ikbd.out_tail = 0;
 }
 
+/* The host build's clock: from its start (ST_TIME, or the host's time) on
+ * by emulated time, not the host's: the host runs far faster than real
+ * time, and as fast as its load lets it (a program may time something by
+ * the clock); -1 on the boards (their time is real time)
+ */
+time_t st_clock_base = -1;
+
+static time_t emulated_seconds(void)
+{
+    return (time_t)(st.frames / 50);
+}
+
 static time_t monotonic_seconds(void)
 {
+    if (st_clock_base >= 0) {
+        return emulated_seconds();
+    }
     struct timespec now;
     return clock_gettime(CLOCK_MONOTONIC, &now) == 0 ? now.tv_sec : 0;
 }
@@ -268,7 +283,7 @@ time_t ikbd_clock_now(void)
     if (offset) {
         return offset + monotonic_seconds();
     }
-    time_t now = time(NULL);
+    time_t now = st_clock_base >= 0 ? st_clock_base + emulated_seconds() : time(NULL);
     return now >= epoch ? now : epoch + monotonic_seconds();
 }
 

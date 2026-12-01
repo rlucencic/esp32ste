@@ -493,39 +493,54 @@ static uint16_t crc16(uint16_t crc, const uint8_t *p, int len)
 /* Restore, seek, step, step in, step out: start (lead: real timing's spin-up) */
 static void type1_start(uint8_t cmd, int lead)
 {
+    /* The datasheet's type I flow: restore and seek step until the track
+     * register equals the data register (restore: $FF to TR, 0 to DR); a
+     * step out with the head at track 0 (TR00) sets TR to 0 and steps no
+     * more. TOS seeking from where it last left the head (TR 79) to 2,
+     * with a program's own commands having put the head at 2, stops at
+     * track 0 with TR 0 and its verify passes (Time Bandit), as on Hatari
+     */
     int steps = 0;
-    int target = fdc.drive >= 0 ? fdc.head[fdc.drive] : 0;
-    switch (cmd >> 4) {
-    case 0x0:                   /* restore */
-        steps = target;
-        target = 0;
-        fdc.track = 0;
-        break;
-    case 0x1:                   /* seek to the data register's track */
-        steps = fdc.data - fdc.track;
-        target += steps;
-        fdc.track = fdc.data;
-        break;
-    default:
+    int head = fdc.drive >= 0 ? fdc.head[fdc.drive] : -1;   /* (-1: no drive, no TR00) */
+    if ((cmd >> 4) <= 0x1) {
+        if ((cmd >> 4) == 0x0) {
+            fdc.track = 0xFF;
+            fdc.data = 0;
+        }
+        while (fdc.track != fdc.data) {
+            fdc.step_dir = fdc.data > fdc.track ? 1 : -1;
+            fdc.track = (fdc.track + fdc.step_dir) & 0xFF;
+            if (fdc.step_dir < 0 && head == 0) {
+                fdc.track = 0;
+                break;
+            }
+            steps++;
+            if (head >= 0) {
+                head += fdc.step_dir;
+                head = head > 85 ? 85 : head;   /* (the end stop) */
+            }
+        }
+    } else {
         if ((cmd >> 5) == 2) {
             fdc.step_dir = 1;   /* step in */
         } else if ((cmd >> 5) == 3) {
             fdc.step_dir = -1;  /* step out */
         }
-        steps = fdc.step_dir;
-        target += steps;
         if (cmd & 0x10) {       /* update the track register */
-            fdc.track += steps;
+            fdc.track = (fdc.track + fdc.step_dir) & 0xFF;
         }
-        break;
+        if (fdc.step_dir < 0 && head == 0) {
+            fdc.track = 0;
+        } else {
+            steps = 1;
+            if (head >= 0) {
+                head += fdc.step_dir;
+                head = head > 85 ? 85 : head;
+            }
+        }
     }
-    /* The head stops at the end stops, the track register doesn't */
-    target = target < 0 ? 0 : target > 85 ? 85 : target;
     if (fdc.drive >= 0) {
-        fdc.head[fdc.drive] = target;
-    }
-    if (steps < 0) {
-        steps = -steps;
+        fdc.head[fdc.drive] = head;
     }
     fdc.busy = lead + COMMAND_TIME + steps * step_rates[cmd & 3];
     if (fdc.real && (cmd & 0x04) && fdc.drive >= 0 && floppy_present(fdc.drive)) {

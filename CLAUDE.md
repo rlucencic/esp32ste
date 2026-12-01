@@ -402,7 +402,14 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   DMA still takes the controller's bytes, they just don't reach RAM
   (Super Hang-On reads one sector by a multiple read, stops it, checks
   status bits 1-3: ours had bit 2 and it retried forever; Hatari's
-  status has none). A Pasti image always at a real drive's speed; its
+  status has none). Type I commands step as the datasheet's flow does:
+  restore puts $FF in the track register and 0 in the data register,
+  restore and seek step until they're equal, and a step out with the head
+  at track 0 (TR00) sets the track register to 0 and steps no more (TOS,
+  seeking from where it last left the head, TR 79, to track 2 while a
+  program's own commands had put the head at 2, used to end with TR 2
+  over track 0 and fail the verify: Time Bandit; now TR 0 and the verify
+  passes, as on Hatari). A Pasti image always at a real drive's speed; its
   sectors' and tracks' bytes reach the DMA and RAM 16 at a time as they
   come, at the sector's recorded read time or timing values (Macrodos,
   Speedlock), the DMA address and sector count moving with them: loaders
@@ -946,7 +953,13 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   `ST_ACSILOG` (each ACSI command), `ST_FDCLOG` (each floppy command with
   the registers, DMA, frame and PC; a Force Interrupt's stop; each end
   with its status and the sector found), `ST_IKBDLOG` (each byte to and
-  from the IKBD with its frame and line). Script lines: `<frame> mouse dx dy btn |
+  from the IKBD with its frame and line), `ST_TIME=<seconds since 1970>`
+  (the IKBD clock's start; else the host's time; since 2026-12-01 it runs
+  by emulated time in the host build either way: by the host's, a
+  program timing something with the clock would see the host's speed and
+  load. The one input a run didn't fix: Ranx once wrote a file through
+  GEMDOS, 56 sectors, and went black in a survey run, not seen in four
+  runs since, two with each build). Script lines: `<frame> mouse dx dy btn |
   key <hex> 0|1 | shot <file.ppm> | dump <file> | insert <drive> <path> |
   eject <drive> | acsi <device> [path] | reset`
   (arguments up to 63 characters, up to 4096 lines). The mouse is relative:
@@ -1285,7 +1298,16 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   AVI's numbering, yet its debugger's `screenshot` at VBL 2300 and 4800
   shows the scenes ours has at 2250 and 4750 (its floppy commands within
   44 frames of ours too). Times against Hatari: from its trace's VBLs or
-  a `b VBL = n` screenshot, not the AVI's frame number. On the Tab5
+  a `b VBL = n` screenshot, not the AVI's frame number. A third (150
+  more, `picks3.txt`, `disks3/`, `host13x` against `hatari3`): Time Bandit
+  fixed (TR00 when stepping out); Italy 1990 bombs here and runs in
+  Hatari, a race of its own: it calls Super() a second time in supervisor
+  mode with the IPL at 0 and its HBL vector an RTE, and an HBL between
+  two of TOS's stack moves there (28 cycles of a 512-cycle line) puts its
+  frame over the return address (a real ST would crash one boot in ~18
+  so); Victory Road "doesn't work with TOS 1.06 or later" (TOSEC's own
+  note: blank here, Hatari recorded nothing); Bombuzal, Esprit, Exolon,
+  Lords of Doom and Renegade fail in both. On the Tab5
   (`board_pass.py` with the Pasti disks, TOS 1.62 at 50 Hz): Turrican,
   Toki, Rick Dangerous, Dungeon Master, Oids, Batman The Movie, Stunt Car
   Racer, Kick Off 2, Super Hang-On, Projectyle and Taipan as on the host,

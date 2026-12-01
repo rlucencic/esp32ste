@@ -531,6 +531,13 @@ int main(int argc, char **argv)
     st_debug_acsi = getenv("ST_ACSILOG") != NULL;
     extern bool st_debug_fdc;
     st_debug_fdc = getenv("ST_FDCLOG") != NULL;
+    /* ST_TIME=<seconds since 1970>: the clock's start (runs that must
+     * match); else now. Either way it runs by emulated time here, not the
+     * host's (a program timing something by the IKBD's clock would see the
+     * host's load: runs of eight at once came out otherwise)
+     */
+    extern time_t st_clock_base;
+    st_clock_base = getenv("ST_TIME") ? (time_t)atoll(getenv("ST_TIME")) : time(NULL);
     extern bool st_debug_ikbd;
     st_debug_ikbd = getenv("ST_IKBDLOG") != NULL;
     bool quiet = getenv("ST_QUIET") != NULL;
