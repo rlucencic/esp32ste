@@ -152,7 +152,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/lenprobe.py` | A floppy that switches the frequency at a line and cycle and keeps it, then runs 128-cycle passes at $7F002: each line's length and the frame's last line, from the host's `ST_PCLOG=7f002` or Hatari's breakpoint log (`len50`, `len60`, `fine50`, `fine60`, `frame50`, `frame60`; `pulse50`, `hpulse50`: short switches; `hblwin50`, `hblwin50m`, `hblwin50t`, `hblwin50s`: when a STOP wakes on a masked HBL) |
 | `tools/vblprobe.py` | A floppy that waits in STOP with VBL and HBL handlers at $7F000 and $7F100: where they begin, from breakpoints |
 | `tools/ioprobe.py` | A floppy that reads I/O addresses with its own bus error handler (`KIND=sweep`: 1372 of them): which answer, which raise a bus error, beside a reference's |
-| `tools/palprobe.py` | A floppy that writes a colour at a sweep of cycles, a position a line, with `move.w`, `move.l`, `movem.l` or `clr.w`: where a palette write shows (see Testing, "Colours within a line") |
+| `tools/palprobe.py` | A floppy that writes a colour at a sweep of cycles, a position a line, with `move.w`, `move.l`, `movem.l`, `clr.w`, `move.l` or `move.w` to -(An): where a palette write shows (see Testing, "Colours within a line") |
 | `tools/spcref.py` | A Spectrum 512 `.SPC` picture as its format says it shows (the colours' places in a line), and a host's or board's picture checked against it pixel by pixel |
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
@@ -492,9 +492,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   pixel Hatari's). A write's bus cycle (`st_write_cycle_in_line()`): the
   instruction's start, then 4 cycles for each extension word before it,
   each source read of a MOVE (two for a long), a read-modify-write's
-  reads and prefetch (CLR, ADD, ...: `clr.w (a5)` +8), and each word the
-  instruction wrote before (`move.l (a3),(a4)`: +8 and +12; `movem.l
-  d1/d3,(a4)`: +4, +8, ...). Every palette word comes through it, a
+  reads and prefetch (CLR, ADD, ...: `clr.w (a5)` +8), a MOVE to -(An)'s
+  prefetch (it comes before the writes there: `move.l d1,-(a3)` +4 and
+  +8, the low word first, as Musashi writes it; until 2026-12-01 both 4
+  pixels early), and each word the instruction wrote before (`move.l
+  (a3),(a4)`: +8 and +12; `movem.l d1/d3,(a4)`: +4, +8, ...). Every palette word comes through it, a
   write that changes nothing too: the next word's place counts it (a
   Spectrum 512 viewer's `move.l` whose high word changed nothing put its
   low word's colour 4 pixels early). Each line's record (from line 34)
@@ -1155,7 +1157,10 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   multi-access forms, ADDQ/SUBQ to An added) all Hatari's. All three now
   run their screens; Dark Side of the Spoon its overscan.
 - **Colours within a line** (2026-11-30; `tools/palprobe.py make out.st
-  w|l|m|c`, `show <picture> [Hatari's frame]`): the probe never ends, so
+  w|l|m|c|p|q`, `show <picture> [Hatari's frame]`; p and q, MOVE to
+  -(An), since 2026-12-01: 10 of 208 lines as Hatari's before, all now,
+  on the host and the Tab5's screenshots; in the surveys only one pixel
+  of Delirious 4 moved, to Hatari's): the probe never ends, so
   each emulator's frame 1491 (the host's `out.ppm`, Hatari's AVI frame,
   `--borders true`, halved) is compared, a bordered 416 x 276 both. All
   four kinds' 208 swept lines the same as Hatari's, and the pictures pixel
@@ -1307,7 +1312,9 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   duplicate IDs 18, read times 1130, bit widths 63; `features.tsv` lists
   each disk's. 45 titles (`picks.txt`: each feature, and well-known
   protected games) on the host at 50 Hz with no input (`ST_PAL=1 INPUT=0
-  hostpass.py`) and in Hatari 2.6.1 (`TOS=st-survey-2026-11-30/
+  hostpass.py`, `ST_TIME` fixed since 2026-12-01: European Space
+  Simulator and Paris-Dakar 1990 read the clock and moved from run to
+  run) and in Hatari 2.6.1 (`TOS=st-survey-2026-11-30/
   tos162pal.img hatari_pass.py`), 9000 frames each, every 1000th frame
   compared (`compare.py host4 hatari`): all as Hatari's but Kick Off 2
   (its title ~1000 frames later, until the sync window above; its last
@@ -1522,9 +1529,8 @@ by hand and Fdatime's dates kept on both drives.
   poll, which `tools/acprobe.py` finds Hatari's) are spread otherwise
   (8-32 there, 12-32 here); not found why.
 - A palette write's place in its instruction is worked out for the
-  common forms (MOVE, MOVEM, read-modify-write); `move.l` to -(An)
-  writes its low word first on a 68000, here its high word first (4
-  pixels apart). The GLUE's and the counter's accesses still take an
+  common forms (MOVE, MOVEM, read-modify-write). The GLUE's and the
+  counter's accesses still take an
   instruction's first data access (`st_access_cycle_in_line()`), right
   for the `move.b Dn,(An)` and `move.b (An),...` forms demos use.
 - Decade Demo's intro alternates its text and a black screen frame by

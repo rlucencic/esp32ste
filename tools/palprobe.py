@@ -23,6 +23,10 @@ same X). The kind is the white write's instruction:
   l   move.l (a3),(a4): colour 0 then 1 (both lines' kinds the same), after
       the source's two reads
   m   movem.l d1/d3,(a4): colours 0-3, after the mask's fetch
+  p   move.l d1,-(a3), a3 at colour 2 (set at the block's start): the low
+      word first, colour 1 then 0 (the reverse of l)
+  q   move.w d1,-(a3), a3 one word past the colour (set at the block's
+      start)
   c   white at the block's start, clr.w (a5) or (a4) at X: black from it
       (a read first)
 In line 262's block 60 Hz over cycles 472-496 opens the bottom border, so
@@ -51,6 +55,10 @@ ROW0, LEFT = 34, 8                          # the picture's first line and cycle
 MOVEW0, MOVEW1 = (0x3881, 8), (0x3A81, 8)   # move.w d1,(a4) / (a5): white
 BLACKW0, BLACKW1 = (0x3880, 8), (0x3A80, 8)  # move.w d0,(a4) / (a5)
 BLACKL = (0x2880, 12)                       # move.l d0,(a4): colours 0 and 1
+BLACKL_A3 = ((0x2880, 0x47F8, 0x8244), 20)  # the same, lea $8244.w,a3
+MOVEL_PD = ((0x2701,), 12)                  # move.l d1,-(a3)
+BLACKL_A3_1 = ((0x2880, 0x47F8, 0x8242), 20)  # move.l d0,(a4), lea $8242.w,a3
+MOVEW_PD = ((0x3701,), 8)                   # move.w d1,-(a3)
 # kind: (the block's first write, colour 1 lines; colour 0 lines), the same
 # for the write at X
 KINDS = {
@@ -58,6 +66,8 @@ KINDS = {
     'l': ((BLACKL, BLACKL), ((0x2893, 20),) * 2),                   # move.l (a3),(a4)
     'm': ((BLACKL, BLACKL), (((0x48D4, 0x000A), 24),) * 2),         # movem.l d1/d3,(a4)
     'c': ((MOVEW1, MOVEW0), ((0x4255, 12), (0x4254, 12))),         # clr.w (a5) / (a4)
+    'p': ((BLACKL_A3, BLACKL_A3), (MOVEL_PD, MOVEL_PD)),            # move.l d1,-(a3)
+    'q': ((BLACKL_A3, BLACKL_A3_1), (MOVEW_PD, MOVEW_PD)),          # move.w d1,-(a3)
 }
 
 

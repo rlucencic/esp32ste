@@ -86,9 +86,11 @@ int st_access_cycle_in_line(void)
  * tools/palprobe.py, as Hatari has them): after the instruction's
  * extension words, its source's reads for a MOVE (two for a long), the
  * operand's read and a prefetch for a read-modify-write (CLR, ADD, ...;
- * two reads for a long), none more for MOVEM; each further word the same
- * instruction writes 4 cycles later (move.l: the high word, then the low;
- * movem: in its order). Every word written must come here, so the next
+ * two reads for a long), none more for MOVEM; a MOVE to -(An) its
+ * prefetch before its writes (np nw nW: to (An) they come first); each
+ * further word the same instruction writes 4 cycles later (move.l: the
+ * high word, then the low; to -(An) the low, then the high: Musashi's
+ * order; movem: in its order). Every word written must come here, so the next
  * one knows its place (a Spectrum 512 viewer's move.l whose high word
  * changed nothing: its low word's change 4 pixels early); `need` false:
  * only that
@@ -122,6 +124,9 @@ int st_write_cycle_in_line(uint32_t a, bool need)
             unsigned mode = (ir >> 3) & 7, reg = ir & 7;
             if ((mode >= 2 && mode <= 6) || (mode == 7 && reg <= 3)) {
                 before += (ir >> 12) == 2 ? 2 : 1;          /* MOVE: the source's reads */
+            }
+            if (((ir >> 6) & 7) == 4) {
+                before++;                                   /* to -(An): the prefetch first */
             }
         } else if ((ir & 0xFB80) != 0x4880) {
             before += ((ir >> 6) & 3) == 2 ? 3 : 2;         /* read-modify-write: reads, prefetch */
