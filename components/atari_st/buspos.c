@@ -29,7 +29,7 @@ static inline int to_bus(int c)
     if (st.cpu_line_cycles == st.line_cycles || st.cpu_line_cycles == 0) {
         return c;
     }
-    return (int)((int64_t)c * st.line_cycles / st.cpu_line_cycles);
+    return (int)((uint32_t)c * (uint32_t)st.line_cycles / (uint32_t)st.cpu_line_cycles);  /* (c >= 0, small) */
 }
 
 int st_bus_cycle_in_line(void)
@@ -46,6 +46,14 @@ bool st_cpu_reads_first(void)
     unsigned ir = REG_IR;
     return (ir & 0xFF00) == 0x4200 || (ir & 0xFFC0) == 0x40C0 ||
            ((ir & 0xF0C0) == 0x50C0 && (ir & 0x38) != 0x08);
+}
+
+/* The 68000's instruction is a program's in RAM (not TOS's in ROM, nor the
+ * folder drive's cartridge's own)
+ */
+bool st_cpu_in_ram(void)
+{
+    return st.cpu_running && (REG_PPC & 0xFFFFFF) < st.ram_size;
 }
 
 uint64_t st_bus_now(void)

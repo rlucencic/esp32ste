@@ -36,7 +36,7 @@ typedef struct {
     uint8_t reload;         /* data register (0 means 256) */
     uint8_t counter;
     uint32_t prescale_acc;  /* MFP clocks towards the next count */
-    uint64_t clock_frac;    /* bus-to-MFP clock conversion remainder, from its start */
+    uint32_t clock_frac;    /* bus-to-MFP clock conversion remainder (< ST_CPU_HZ), from its start */
 } mfp_timer_t;
 
 static struct {
@@ -47,6 +47,8 @@ static struct {
     mfp_timer_t timer[4];
     uint8_t scr, ucr, rsr, tsr;
     uint64_t time;          /* the bus time the timers are counted to */
+    uint64_t next;          /* mfp_next_event()'s answer, while next_stale is false */
+    bool next_stale;        /* (an underflow, a timer or IER/IMR written since) */
 } mfp;
 
 /* Highest pending, unmasked channel allowed through by the in-service bits */
@@ -125,6 +127,7 @@ void mfp_reset(void)
     }
     memset(&mfp, 0, sizeof(mfp));
     mfp.time = st_bus_now();
+    mfp.next_stale = true;
     mfp.gpip_in = lines;
     mfp.tsr = TSR_BUFFER_EMPTY;
 }
@@ -156,6 +159,7 @@ static void timer_set_mode(int t, uint8_t mode)
         tm->clock_frac = 0;
     }
     tm->mode = mode;
+    mfp.next_stale = true;
 }
 
 static void timer_write_data(int t, uint8_t value)
@@ -165,6 +169,7 @@ static void timer_write_data(int t, uint8_t value)
     if (tm->mode == 0) {
         tm->counter = value;
     }
+    mfp.next_stale = true;
 }
 
 /* Count `counts` decrements; on reaching zero reload and interrupt */
@@ -179,6 +184,7 @@ static void timer_count(int t, uint32_t counts)
     uint32_t period = tm->reload ? tm->reload : 256;
     counts -= counter;
     tm->counter = (uint8_t)(period - counts % period);
+    mfp.next_stale = true;
     request(timer_channel[t]);
 }
 
@@ -189,6 +195,10 @@ void mfp_timer_event(int t)
     }
 }
 
+/* (Between syncs a line passes at most, so the MFP clocks are counted in 32
+ * bits, the division by the bus clock a multiplication: the P4 divides 64
+ * bits in software; a longer gap the slow way)
+ */
 void mfp_sync(uint64_t now)
 {
     if (now <= mfp.time) {
@@ -202,14 +212,23 @@ void mfp_sync(uint64_t now)
             continue;
         }
         /* Delay mode (1-7) and pulse width mode (9-15, treated as delay) */
-        tm->clock_frac += bus * ST_MFP_HZ;
-        uint64_t ticks = tm->clock_frac / ST_CPU_HZ;
-        tm->clock_frac %= ST_CPU_HZ;
+        uint32_t ticks;
+        if (bus < 1700) {
+            uint32_t f = tm->clock_frac + (uint32_t)bus * ST_MFP_HZ;
+            ticks = f / ST_CPU_HZ;
+            tm->clock_frac = f - ticks * ST_CPU_HZ;
+        } else {
+            uint64_t f = tm->clock_frac + bus * ST_MFP_HZ;
+            ticks = (uint32_t)(f / ST_CPU_HZ);
+            tm->clock_frac = (uint32_t)(f % ST_CPU_HZ);
+        }
         uint32_t div = prescale[tm->mode & 7];
-        uint64_t acc = tm->prescale_acc + ticks;
-        tm->prescale_acc = acc % div;
-        if (acc >= div) {
-            timer_count(t, (uint32_t)(acc / div));
+        uint32_t acc = tm->prescale_acc + ticks;
+        if (acc < div) {
+            tm->prescale_acc = acc;
+        } else {
+            tm->prescale_acc = acc % div;
+            timer_count(t, acc / div);
         }
     }
 }
@@ -225,6 +244,10 @@ void mfp_sync(uint64_t now)
 
 uint64_t mfp_next_event(void)
 {
+    if (!mfp.next_stale) {
+        return mfp.next;
+    }
+    mfp.next_stale = false;
     uint64_t next = ~(uint64_t)0;
     for (int t = 0; t < 4; t++) {
         mfp_timer_t *tm = &mfp.timer[t];
@@ -241,6 +264,7 @@ uint64_t mfp_next_event(void)
             next = mfp.time + bus + IRQ_DELAY;
         }
     }
+    mfp.next = next;
     return next;
 }
 
@@ -300,10 +324,12 @@ void mfp_write(uint32_t a, uint8_t v)
         mfp.ddr = v;
         break;
     case REG_IERA:
+        mfp.next_stale = true;
         mfp.ier = (mfp.ier & 0x00FF) | (v << 8);
         mfp.ipr &= mfp.ier;
         break;
     case REG_IERB:
+        mfp.next_stale = true;
         mfp.ier = (mfp.ier & 0xFF00) | v;
         mfp.ipr &= mfp.ier;
         break;
@@ -320,9 +346,11 @@ void mfp_write(uint32_t a, uint8_t v)
         mfp.isr &= 0xFF00 | v;
         break;
     case REG_IMRA:
+        mfp.next_stale = true;
         mfp.imr = (mfp.imr & 0x00FF) | (v << 8);
         break;
     case REG_IMRB:
+        mfp.next_stale = true;
         mfp.imr = (mfp.imr & 0xFF00) | v;
         break;
     case REG_VR:
@@ -353,10 +381,12 @@ void mfp_write(uint32_t a, uint8_t v)
     }
     st_update_irq();
     /* A timer started or changed, an interrupt enabled: the next event may
-     * come sooner than the frame loop planned the 68000's slice for
+     * now come before the end the frame loop planned the 68000's slice to
+     * (only then: a raster handler writes Timer B three times a line)
      */
     if (st.cpu_running && (reg == REG_IERA || reg == REG_IERB || reg == REG_IMRA || reg == REG_IMRB ||
-                           (reg >= REG_TACR && reg <= REG_TDDR))) {
+                           (reg >= REG_TACR && reg <= REG_TDDR)) &&
+        mfp_next_event() < st.slice_end_bus) {
         m68k_end_timeslice();
     }
 }

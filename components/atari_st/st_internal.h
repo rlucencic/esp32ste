@@ -101,6 +101,7 @@ typedef struct {
     int visible_lines;
     int cycle_in_line;              /* CPU cycles run in the current line */
     uint64_t line_bus;              /* bus cycles since power-on as the current line began */
+    uint64_t slice_end_bus;         /* the bus time the running 68000 slice is to end at */
     int e_phase;                    /* bus cycles since the E clock's last edge as the line began */
     bool cpu_running;               /* inside m68k_execute() */
     uint32_t frames;
@@ -118,9 +119,11 @@ int st_bus_cycle_in_line(void);     /* where the current line is, in bus cycles 
 int st_access_cycle_in_line(void);  /* the same for the bus cycle the CPU's access is in */
 int st_write_cycle_in_line(uint32_t a, bool need);  /* its write of the word at a (the palette) */
 bool st_cpu_reads_first(void);      /* the instruction's write a 68000 reads first (CLR, Scc) */
+bool st_cpu_in_ram(void);           /* the instruction is a program's in RAM */
 uint64_t st_bus_now(void);          /* bus cycles since power-on: the CPU's instruction */
 uint64_t st_access_now(void);       /* the same for its access */
 void st_cpu_wait(int bus_cycles);   /* the 68000 waits (I/O, interrupt acknowledge) */
+void st_line_length(int bus_cycles); /* the current line's length (the GLUE's decision) */
 int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
 bool st_supervisor(void);
 
@@ -161,6 +164,7 @@ void st_io_write8(uint32_t address, uint8_t value);
 void st_io_write16(uint32_t address, uint16_t value);
 void st_io_reset(void);
 void st_io_wait(uint32_t address);  /* the wait states of an access there */
+bool st_io_byte_read_faults(uint32_t address);  /* a byte read there a bus error (a word's not) */
 void st_count_accesses(bool on);    /* mem.c: every 68000 access through blitter_cpu_access() */
 
 /* mfp.c */
@@ -180,6 +184,7 @@ void video_start_frame(void);
 bool video_hline_end(void);             /* every line's end: its fetch and colours; fetched? */
 bool video_line_fetches(void);          /* this line is in the display vertically */
 int video_de_end(void);                 /* its display enable's end as decided by now, -1 none */
+int video_line_length(void);            /* its length in bus cycles as decided by now */
 
 /* Writes into the screen memory the frame shows, counted per 512 bytes for
  * the presenter's line keys: video_wrote() after every store to RAM

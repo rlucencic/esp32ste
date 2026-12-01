@@ -5,7 +5,7 @@ one position a frame, and records the video counter (middle and low bytes)
 at cycle 300 of each line around the border, for comparing an emulator
 with a reference (Hatari, cycle exact) or a real STE.
 
-  vbprobe.py make out.st [coarse|fine|step|start34]
+  vbprobe.py make out.st [coarse|fine|step|start34|v60|mid50|len|len2]
                                  a 720 KB floppy, AUTO\\VBPROBE.PRG
   vbprobe.py show dump.bin [ref.bin]
                                  each position's first and last line that
@@ -24,7 +24,11 @@ resolution. A control first: the counter at frame N+1's line 100, cycle
 start34: the same on line 34 (50 Hz at 16, 24, 32), its counter read at
 cycles 76-104: when its fetch begins (all 25 reads Hatari's; a low byte
 read 12 cycles after the middle byte's at 84, or 80, sees the base in both).
-When done the probe writes $600DF00D at
+v60: in 60 Hz frames (the sync at line 34, cycle 136; lines of 508
+cycles) 50 Hz for 8 cycles at line 33 or 233, or from 233 for good;
+mid50: in 50 Hz frames 60 Hz for 8 cycles at line 62 or 233. All kinds
+wait two frames after setting the frequency. When done the probe writes
+$600DF00D at
 $780FC, then the records to A:\\VBRES.BIN, and loops (save 16 KB from
 $60000 at the breakpoint).
 """
@@ -44,6 +48,13 @@ BUF = 0x60000
 SIZE = 0x4000
 LINES, LINE, START, SYNC_LINE = 313, 512, 140, 63
 READ_AT = 300
+
+
+def timing(kind):
+    """(lines a frame, cycles a line, the sync's end cycle, its line):
+    the 60 Hz kinds' frames 263 lines of 508 cycles, display enable from
+    52 of line 34"""
+    return (263, 508, 136, 34) if kind.startswith('v60') else (LINES, LINE, START, SYNC_LINE)
 FREQ60, FREQ50 = 0x1084, 0x1085             # move.b d4,(a0) / move.b d5,(a0)
 NOP = 0x4E71
 SLOT = 0x100                                # bytes of records a test
@@ -60,6 +71,32 @@ def tests(kind):
         for line in (259, 260, 261, 262, 263, 264):
             for cycle in range(0, 512, 128):
                 out.append(('bottom %d:%d' % (line, cycle), 0, (line, cycle), 128, list(range(250, 313))))
+    elif kind == 'v60':
+        # a 60 Hz frame: 50 Hz for 8 cycles where its display starts (line
+        # 33) and ends (233)
+        for cycle in range(384, 508, 8):
+            out.append(('top 33:%d' % cycle, 1, (33, cycle), 8, list(range(25, 71))))
+        for cycle in range(384, 508, 8):
+            out.append(('bottom 233:%d' % cycle, 0, (233, cycle), 8, list(range(220, 263))))
+        # 50 Hz from 233:448 for good: where its display ends then
+        for last in (240, 250, 258, 261):
+            out.append(('50 Hz 233-%d' % last, 0, (233, 448), (last - 233) * 508, list(range(220, 263))))
+    elif kind == 'mid50':
+        # a 50 Hz frame: 60 Hz for 8 cycles where a 60 Hz frame's display
+        # ends (233) and where its own starts (62)
+        for cycle in range(384, 512, 8):
+            out.append(('end 233:%d' % cycle, 0, (233, cycle), 8, list(range(220, 270))))
+        for cycle in range(384, 512, 8):
+            out.append(('start 62:%d' % cycle, 1, (62, cycle), 8, list(range(25, 90))))
+    elif kind == 'len':
+        # a 50 Hz frame: 60 Hz for 8 cycles at a sweep of line 100's cycles,
+        # the lines after it read: a line of 508 cycles moves every read after
+        for cycle in list(range(0, 288, 8)) + list(range(328, 512, 8)):   # (the read at 300-324)
+            out.append(('len 100:%d' % cycle, 1, (100, cycle), 8, list(range(98, 106))))
+    elif kind == 'len2':
+        # the same, the reads at cycle 100 (the window len's reads hid)
+        for cycle in range(136, 512, 8):
+            out.append(('len 100:%d' % cycle, 1, (100, cycle), 8, [(l, 100) for l in range(98, 106)]))
     elif kind == 'start34':
         # the counter on the top border's first line, read at cycle r
         # (its middle byte; the low byte 12 cycles later)
@@ -95,9 +132,10 @@ def wait(a, n, label):
     a.w(*[NOP] * ((n - 12 - 16 * k) // 4))
 
 
-def at(frame, line, cycle):
+def at(frame, line, cycle, kind='coarse'):
     """cycles from the sync's end (frame N's line 63, cycle 140)"""
-    return (frame * LINES + line - SYNC_LINE) * LINE + cycle - START
+    lines, length, start, sync_line = timing(kind)
+    return (frame * lines + line - sync_line) * length + cycle - start
 
 
 def program(kind):
@@ -116,7 +154,16 @@ def program(kind):
     w(0x4DFA); a.fixups.append((len(a.words), 'sync')); w(0)   # lea sync(pc),a6
     w(0x42A7, 0x3F3C, 0x0020, 0x4E41, 0x5C8F)   # Super(0)
     w(0x46FC, 0x2700)
-    w(0x11FC, 0x0002, 0x820A)               # 50 Hz
+    v60 = kind.startswith('v60')
+    w(0x11FC, 0x0000 if v60 else 0x0002, 0x820A)   # 60 Hz or 50 Hz
+    # two frames on (VBLs, TOS's _frclock): the frames then that frequency's
+    w(0x46FC, 0x2300)
+    w(0x2038, 0x0466)                       # move.l $466.w,d0
+    w(0x5480)                               # addq.l #2,d0
+    a.label('frames')
+    w(0xB0B8, 0x0466)                       # cmp.l $466.w,d0
+    a.branch(0x6E00, 'frames')              # bgt.w frames
+    w(0x46FC, 0x2700)
     w(0x13F8, 0xFA07); a.l(RES + 0xE8)
     w(0x13F8, 0xFA09); a.l(RES + 0xE9)
     w(0x4238, 0xFA07, 0x4238, 0xFA09)
@@ -127,9 +174,11 @@ def program(kind):
     for k, (name, frame, switch, length, lines) in enumerate(tests(kind)):
         w(0x47F9); a.l(BUF + k * SLOT)      # lea buf,a3
         w(0x4E96)                           # jsr (a6): sync
-        events = [(at(frame, l, READ_AT) if isinstance(l, int) else at(frame, *l), 'read') for l in lines]
+        events = [(at(frame, l, READ_AT, kind) if isinstance(l, int) else at(frame, *l, kind), 'read')
+                  for l in lines]
         if switch:
-            events += [(at(frame, *switch), FREQ60), (at(frame, *switch) + length, FREQ50)]
+            pulse, back = (FREQ50, FREQ60) if v60 else (FREQ60, FREQ50)
+            events += [(at(frame, *switch, kind), pulse), (at(frame, *switch, kind) + length, back)]
         events.sort(key=lambda e: e[0])
         t = 0
         for j, (when, what) in enumerate(events):
@@ -142,7 +191,7 @@ def program(kind):
             else:
                 w(what)
                 t += 8
-        w(0x1085)                           # 50 Hz again
+        w(0x1084 if v60 else 0x1085)        # the frequency again
     w(0x11F9); a.l(RES + 0xE8); w(0xFA07)
     w(0x11F9); a.l(RES + 0xE9); w(0xFA09)
     w(0x46FC, 0x2300)
@@ -189,6 +238,7 @@ def results(path, kind):
         vals = [raw[k * SLOT + 2 * i] << 8 | raw[k * SLOT + 2 * i + 1] for i in range(len(lines))]
         moving = [lines[i] for i in range(1, len(vals)) if vals[i] != vals[i - 1]] if \
             all(isinstance(l, int) for l in lines) else []
+        moving = moving if all(isinstance(m, int) for m in moving) else [m[0] for m in moving]
         out.append((name, vals, (moving[0] - 1, moving[-1]) if moving else None))
     return out
 

@@ -344,6 +344,9 @@ void blitter_reset(void)
 
 uint8_t blitter_read(uint32_t a)
 {
+    if (a >= 0xFF8A3E) {
+        return 0xFF;                        /* (past the registers: as Hatari's STE) */
+    }
     return regs[(a - 0xFF8A00) & 0x3F];
 }
 

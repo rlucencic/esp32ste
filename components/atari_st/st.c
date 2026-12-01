@@ -193,18 +193,29 @@ int st_e_wait(int fixed)
  * with two loses 4 more: LEA and PEA with an index ((d8,An,Xn),
  * (d8,PC,Xn): LEA 16, not 12) and MOVE with an index on both sides
  * (MOVE.W 28, not 24), as Hatari's cycle-exact 68000 has them
- * (tools/cpuprobe.py)
+ * (tools/cpuprobe.py). An index's one gap comes before the operand's
+ * access: padded in the table too, the same alone, but a wait there (the
+ * YM's 1) adds to the padded time: move.l (d8,An,Xn),(An) to the YM 32,
+ * not 28 (ULM's music players). Not where the table's time isn't the
+ * instruction's start (MULU/DIVU's add theirs) or the low bits no address
+ * (branches, MOVEQ, register shifts, lines A and F)
  */
 static void slot_gaps(uint8_t *cycles)
 {
     for (int op = 0; op < 0x10000; op++) {
-        int mode = (op >> 3) & 7, reg = op & 7;
+        int mode = (op >> 3) & 7, reg = op & 7, top = op >> 12;
         bool index = mode == 6 || (mode == 7 && reg == 3);
         bool lea = (op & 0xF1C0) == 0x41C0;
         bool pea = (op & 0xFFC0) == 0x4840;
         bool move_to_index = (op & 0xC000) == 0 && (op & 0x3000) != 0 && ((op >> 6) & 7) == 6;
         if (index && (lea || pea || move_to_index)) {
             cycles[op] += 4;
+            continue;
+        }
+        bool address = !(top == 0x6 || top == 0x7 || top == 0xA || top == 0xF ||
+                         (top == 0xE && (op & 0xC0) != 0xC0) || (op & 0xB0C0) == 0x80C0);
+        if (((address && index) || move_to_index) && (cycles[op] & 3) == 2) {
+            cycles[op] += 2;
         }
     }
 }
@@ -299,6 +310,12 @@ bool st_init(const st_config_t *config)
     }
 
     memset(&st, 0, sizeof(st));
+    /* The E clock's phase at power-on, as Hatari's: tools/acprobe.py's
+     * interrupts over an ACIA poll (20 frames, five phases) all Hatari's
+     * with 8, none of its phases' pattern with 0 (The Overscan Demos'
+     * main loop: 28% of its frames sheared, Hatari 8%)
+     */
+    st.e_phase = 8;
     st.ram = config->ram;
     st.ram_size = config->ram_size;
     st_count_accesses(false);
@@ -423,8 +440,12 @@ unsigned st_cpu_speed(void)
  * overshoot of the previous line, and keeps this run's), stopping at each
  * MFP timer's underflow whose interrupt is enabled: the MFP brought up to
  * then requests it, and the 68000 takes it after the instruction it was
- * in (Musashi samples the interrupt lines as a slice starts)
+ * in (Musashi samples the interrupt lines as a slice starts). LINE_END:
+ * the line's end as it is when each slice starts (a $FF820A write early in
+ * the line changes the line's length: st_line_length())
  */
+#define LINE_END    0x7FFFFFFF
+
 static void run_to(int bus)
 {
     if (st.halted) {
@@ -434,9 +455,15 @@ static void run_to(int bus)
         st.cycle_in_line = 0;
         return;
     }
-    int cycles = bus >= st.line_cycles ? st.cpu_line_cycles :
-                 (int)((int64_t)bus * st.cpu_line_cycles / st.line_cycles);
-    while (st.cycle_in_line < cycles) {
+    for (;;) {
+        /* (32 bits: a line's cycles times its CPU cycles fit; the P4
+         * divides 64 bits in software)
+         */
+        int cycles = bus >= st.line_cycles ? st.cpu_line_cycles :
+                     (int)((uint32_t)bus * (uint32_t)st.cpu_line_cycles / (uint32_t)st.line_cycles);
+        if (st.cycle_in_line >= cycles) {
+            break;
+        }
         uint64_t now = st_bus_now();
         uint64_t event = mfp_next_event();
         if (event <= now) {
@@ -450,10 +477,12 @@ static void run_to(int bus)
              * after it off the line's bus slots)
              */
             int at = (int)(event - st.line_bus);
-            int cpu = (int)(((int64_t)at * st.cpu_line_cycles + st.line_cycles - 1) / st.line_cycles + 3) & ~3;
+            int cpu = (int)(((uint32_t)at * (uint32_t)st.cpu_line_cycles + st.line_cycles - 1) /
+                            (uint32_t)st.line_cycles + 3) & ~3;
             limit = cpu < limit ? cpu : limit;
             limit = limit > st.cycle_in_line ? limit : st.cycle_in_line + 1;
         }
+        st.slice_end_bus = st.line_bus + (uint32_t)limit * (uint32_t)st.line_cycles / (uint32_t)st.cpu_line_cycles;
         st.cpu_running = true;
         int used = m68k_execute(limit - st.cycle_in_line);
         st.cpu_running = false;
@@ -476,8 +505,39 @@ static void timer_b(void)
     mfp_timer_event(MFP_TIMER_B);
 }
 
+/* The VBL interrupt comes 64 cycles into line 0 (tools/vblprobe.py: the
+ * 68000 stopped, its handler from cycle 124 as Hatari's; HBL's at a line's
+ * start, from 56-60). Until 2026-11-30 at line 0's start: Phaleon's VBL
+ * handler opened the top border 64 cycles early, missed it, and ran into
+ * the next frame for good
+ */
+#define VBL_DELAY   64
+
+/* The line's length in bus cycles (video_line_length(): the GLUE's, from
+ * the frequency at its cycles 44 and 48), set as the line begins and again
+ * by a $FF820A write up to cycle 48; the 68000's slice then ends, its
+ * planned end the old one
+ */
+void st_line_length(int n)
+{
+    if (n == st.line_cycles) {
+        return;
+    }
+    st.line_cycles = n;
+    st.cpu_line_cycles = (int)(((uint64_t)n * st.cpu_speed + ST_CPU_SPEED_8MHZ / 2) / ST_CPU_SPEED_8MHZ);
+    if (st.cpu_running) {
+        m68k_end_timeslice();
+    }
+}
+
 static void run_line(void)
 {
+    st_line_length(video_line_length());
+    if (st.line == 0) {
+        run_to(VBL_DELAY);
+        st.vbl_pending = true;
+        st_update_irq();
+    }
     bool fired = false;
     if (video_line_fetches() && st.monitor != ST_MONITOR_MONO) {
         static const int ends[] = { 372, 376, 464 };
@@ -493,7 +553,7 @@ static void run_line(void)
             }
         }
     }
-    run_to(st.line_cycles);
+    run_to(LINE_END);
     st.cycle_in_line = st.halted ? 0 : st.cycle_in_line - st.cpu_line_cycles;
     st.line_bus += st.line_cycles;          /* (the overshoot is the next line's) */
     bool fetched = video_hline_end();
@@ -508,7 +568,6 @@ void st_run_frame(void)
     video_start_frame();
     st.cpu_line_cycles = (int)(((uint64_t)st.line_cycles * st.cpu_speed + ST_CPU_SPEED_8MHZ / 2) /
                                ST_CPU_SPEED_8MHZ);
-    st.vbl_pending = true;
 
     for (st.line = 0; st.line < st.lines_per_frame; st.line++) {
         st.hbl_pending = true;

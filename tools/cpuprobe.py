@@ -63,6 +63,8 @@ TESTS = [
     ('and.w #$ffff,d1', [0xC27C, 0xFFFF], 32, 8, []),
     ('or.w #0,d1', [0x827C, 0x0000], 32, 8, []),
     ('add.l #1,d1', [0xD2BC, 0x0000, 0x0001], 32, 16, []),
+    ('addq.w #1,a1', [0x5249], 64, 8, []),
+    ('subq.w #1,a1', [0x5349], 64, 8, []),
     ('adda.w #2,a1', [0xD2FC, 0x0002], 32, 12, []),
     ('suba.l #2,a1', [0x93FC, 0x0000, 0x0002], 32, 16, []),
     ('move.w (a2),d1 (ROM)', [0x3212], 64, 8, []),
@@ -83,6 +85,14 @@ TESTS = [
     ('move.b $fa01.w,d1 (MFP)', [0x1238, 0xFA01], 16, 12, []),
     ('move.b $8800.w,d1 (YM)', [0x1238, 0x8800], 16, 12, []),
     ('move.b d2,$8800.w (YM select)', [0x11C2, 0x8800], 16, 12, []),
+    # the YM's accesses in a row (a4 = $ff8800; d2 = 0: register 0 set to 0):
+    # music players' move.l and movep.l
+    ('move.w d2,(a4) (YM)', [0x3882], 16, 8, [0x49F8, 0x8800]),
+    ('move.l d2,(a4) (YM, 2 words)', [0x2882], 16, 12, [0x49F8, 0x8800]),
+    ('movep.w d2,0(a4) (YM, 2 bytes)', [0x058C, 0x0000], 16, 16, [0x49F8, 0x8800]),
+    ('movep.l d2,0(a4) (YM, 4 bytes)', [0x05CC, 0x0000], 16, 24, [0x49F8, 0x8800]),
+    ('movep.l 0(a4),d1 (YM, 4 bytes)', [0x034C, 0x0000], 16, 24, [0x49F8, 0x8800]),
+    ('movep.l 1(a4),d1 (MFP, 4 bytes)', [0x034C, 0x0001], 16, 24, [0x49F8, 0xFA00]),
     ('move.b $fc00.w,d1 (ACIA)', [0x1238, 0xFC00], 16, 12, []),
     ('move.b $8209.w,d1 (video counter)', [0x1238, 0x8209], 16, 12, []),
     ('move.w $8240.w,d1 (palette)', [0x3238, 0x8240], 16, 12, []),

@@ -187,13 +187,14 @@ void m68k_host_instruction(unsigned int pc)
         if (count == 0) {
             count = atoi(strchr(getenv("ST_TRACE"), ':') + 1);
         }
+        printf("%3d:%3d", st.line, st_bus_cycle_in_line());
         disassemble(pc, 1);
         if (getenv("ST_REGS")) {
-            printf("            D0=%08x D1=%08x D2=%08x A0=%08x A4=%08x A5=%08x A6=%08x A7=%08x\n",
-                   m68k_get_reg(NULL, M68K_REG_D0), m68k_get_reg(NULL, M68K_REG_D1),
-                   m68k_get_reg(NULL, M68K_REG_D2), m68k_get_reg(NULL, M68K_REG_A0),
-                   m68k_get_reg(NULL, M68K_REG_A4), m68k_get_reg(NULL, M68K_REG_A5),
-                   m68k_get_reg(NULL, M68K_REG_A6), m68k_get_reg(NULL, M68K_REG_A7));
+            printf("           ");
+            for (int r = M68K_REG_D0; r <= M68K_REG_A7; r++) {
+                printf(" %c%d=%08x", r < M68K_REG_A0 ? 'D' : 'A', (r - M68K_REG_D0) & 7, m68k_get_reg(NULL, r));
+            }
+            printf(" SR=%04x\n", m68k_get_reg(NULL, M68K_REG_SR));
         }
         if (--count == 0) {
             trace_left = 1;

@@ -60,7 +60,11 @@ static uint8_t slow_read8(uint32_t a)
         return st.rom[(a - st.rom_base) ^ 1];
     }
     if (in_cart(a)) {
-        return st.cart[(a - CART_START) ^ 1];
+        /* The folder drive's cartridge (gemdos.c) answers TOS's scan and its
+         * own code; a program in RAM finds the port empty, as with no
+         * cartridge in (European Demos quit, taking it for a freezer)
+         */
+        return st_cpu_in_ram() ? 0xFF : st.cart[(a - CART_START) ^ 1];
     }
     if (a >= CART_START && a < CART_END) {
         return 0xFF;
@@ -70,6 +74,10 @@ static uint8_t slow_read8(uint32_t a)
             st_bus_error(a, false);
         }
         st_io_wait(a);
+        if (st_io_byte_read_faults(a)) {
+            st_bus_error(a, false);
+            return 0xFF;
+        }
         return st_io_read8(a);
     }
     st_bus_error(a, false);
@@ -97,7 +105,7 @@ static uint16_t slow_read16(uint32_t a)
         return rd16(st.rom, a - st.rom_base);
     }
     if (in_cart(a)) {
-        return rd16(st.cart, a - CART_START);
+        return st_cpu_in_ram() ? 0xFFFF : rd16(st.cart, a - CART_START);   /* (above) */
     }
     if (a >= CART_START && a < CART_END) {
         return 0xFFFF;

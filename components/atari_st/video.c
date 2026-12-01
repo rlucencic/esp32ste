@@ -138,6 +138,7 @@ static int line_stride(void)
  */
 #define MAX_WRITES  16
 #define BOTTOM_LAST     308         /* (the vertical display, below) */
+#define BOTTOM_LAST_60  258
 #define BOTTOM_CUT      312
 static struct {
     struct {
@@ -217,7 +218,7 @@ static de_t line_de(int upto)
     } else if (upto >= 32 && (hi_at(32) || hz60_at(32))) {
         return (de_t){ 0, 0 };
     }
-    if (st.line == BOTTOM_LAST) {
+    if (st.line == (st.lines_per_frame > 300 ? BOTTOM_LAST : BOTTOM_LAST_60)) {
         d.end = BOTTOM_CUT;                 /* (the bottom border's last line, cut) */
     } else if (upto >= 156 && hi_at(156)) {
         d.end = 164;
@@ -236,16 +237,25 @@ static int scroll_extra(void)
 }
 
 /* The display vertically (tools/vbprobe.py's sweeps, as Hatari has it):
- * decided at cycle 488 of a line for the next. A 50 Hz frame's display
- * begins at line 63, or at 34 when it's 60 Hz at line 33's decision (the
- * top border open); ends after line 262, or when it's 60 Hz at line 262's
- * decision after 308, whose fetch stops at cycle 312 (the bottom border
- * open). At 60 Hz lines 34 to 233. The counter takes the screen's base
- * again at line 310.
+ * decided at cycle 488 of a line for the next, by the frequency then.
+ * It begins at line 34 when it's 60 Hz at line 33's decision (in a 50 Hz
+ * frame: the top border open), else at 63: in a 60 Hz frame whatever the
+ * frequency at 62, in a 50 Hz frame only if it's 50 Hz there (else no
+ * display that frame). It ends after line 233 when it's 60 Hz at its
+ * decision (a 50 Hz frame's too), else after 262 (a 50 Hz frame's, if 50
+ * Hz then); else (the bottom border open) after 308, or 258 in a 60 Hz
+ * frame, whose fetch stops at cycle 312. The counter takes the screen's
+ * base again at line 310, 260 in a 60 Hz frame. A 60 Hz frame held at 50
+ * Hz from line 233 has lines of 512 cycles in Hatari: not modelled (a
+ * frame's lines here are one length).
  */
 #define VDE_DECISION    488
-#define TOP_OPEN_LINE   33
+#define START_60        33          /* (the decisions' lines, the display from the next) */
+#define START_50        62
+#define END_60          233
+#define END_50          262
 #define RELOAD_LINE     310
+#define RELOAD_LINE_60  260
 
 static void vertical(int line)
 {
@@ -255,19 +265,19 @@ static void vertical(int line)
         return;
     }
     bool hz50 = st.lines_per_frame > 300;
-    int last = st.first_visible_line + st.visible_lines - 1;
+    bool at60 = hz60_at(VDE_DECISION);
     if (glue.vstate == 0) {
-        if (line == st.first_visible_line - 1 ||
-            (hz50 && line == TOP_OPEN_LINE && hz60_at(VDE_DECISION))) {
+        if ((line == START_60 && at60) || (line == START_50 && !(hz50 && at60))) {
             glue.vstate = 1;
         }
     } else if (glue.vstate == 1) {
-        if ((line == last && !(hz50 && hz60_at(VDE_DECISION))) || line == BOTTOM_LAST) {
+        if ((line == END_60 && at60) || (hz50 && line == END_50 && !at60) ||
+            line == (hz50 ? BOTTOM_LAST : BOTTOM_LAST_60)) {
             glue.vstate = 2;
         }
     }
     glue.vde = glue.vstate == 1;
-    if (hz50 && line + 1 == RELOAD_LINE) {
+    if (line + 1 == (hz50 ? RELOAD_LINE : RELOAD_LINE_60)) {
         glue.addr = ((uint32_t)vid.base_hi << 16) | (vid.base_mid << 8) | (vid.base_lo & 0xFE);
     }
 }
@@ -436,13 +446,34 @@ int video_de_end(void)
     return d.end > d.start ? d.end : -1;
 }
 
+/* A line's length (tools/lenprobe.py's sweeps, as Hatari has it): 508
+ * cycles when it's 60 Hz at both cycle 44 and 48, else 512. A 50 Hz frame
+ * switched to 60 Hz has lines of 508 from there on, a 60 Hz frame switched
+ * to 50 Hz lines of 512 (Syntax Terror's loader times its key so), the
+ * frame's count of lines staying as it began; 60 Hz for 8 cycles changes
+ * no line (`vbprobe.py len`). Monochrome lines: 224
+ */
+#define LEN_LAST    48
+
+int video_line_length(void)
+{
+    if (st.monitor == ST_MONITOR_MONO) {
+        return st.line_cycles;
+    }
+    return hz60_at(LEN_LAST - 4) && hz60_at(LEN_LAST) ? 508 : 512;
+}
+
 static void glue_write(void)
 {
     if (glue.n < MAX_WRITES) {
-        glue.w[glue.n].cycle = (int16_t)st_access_cycle_in_line();
+        int cycle = st_access_cycle_in_line();
+        glue.w[glue.n].cycle = (int16_t)cycle;
         glue.w[glue.n].sync = vid.sync;
         glue.w[glue.n].mode = vid.shift_mode;
         glue.n++;
+        if (cycle <= LEN_LAST) {
+            st_line_length(video_line_length());
+        }
     }
 }
 
@@ -542,6 +573,9 @@ uint8_t video_read(uint32_t a)
     case 0xFF820F: return vid.line_offset;
     case 0xFF8260: return vid.shift_mode;   /* (its other bits 0, as Hatari has them) */
     case 0xFF8265: return vid.hscroll;
+    }
+    if (a == 0xFF820B || (a >= 0xFF8261 && a <= 0xFF827F)) {
+        return 0x00;                        /* (as Hatari's STE: tools/ioprobe.py) */
     }
     return 0xFF;
 }

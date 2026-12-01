@@ -97,7 +97,6 @@ static struct {
     uint64_t mw_start;                  /* bus cycles: the Microwire transfer's start (0 none) */
     int8_t master_db, left_db, right_db;    /* the LMC1992 as set (for the status) */
     uint8_t mix;
-    uint64_t frame_base;                /* CPU cycles at the start of this frame */
     uint64_t now;                       /* output samples up to now */
     bool enabled;                       /* the render side consumes events */
 
@@ -127,8 +126,7 @@ static void push_event(uint8_t type, uint8_t reg, uint16_t value, uint32_t value
 
 static uint64_t now_cycles(void)
 {
-    uint32_t c = st.line * st.line_cycles + st_bus_cycle_in_line();
-    return emu.frame_base + c;
+    return st_bus_now();                /* (bus cycles since power-on: lines of any length) */
 }
 
 /* The Microwire shifts a bit out a microsecond (8 bus cycles) from the
@@ -145,7 +143,7 @@ static int microwire_shifted(void)
     if (emu.mw_start == 0) {
         return 16;
     }
-    uint64_t t = emu.frame_base + st.line * st.line_cycles + st_access_cycle_in_line() - emu.mw_start;
+    uint64_t t = st_access_now() - emu.mw_start;
     return t >= 16 * MW_BIT_CYCLES ? 16 : (int)(t / MW_BIT_CYCLES);
 }
 
@@ -194,7 +192,6 @@ void audio_sync(void)
 void audio_frame_end(void)
 {
     audio_sync();
-    emu.frame_base += (uint64_t)st.lines_per_frame * st.line_cycles;
 }
 
 void audio_reset(void)
@@ -273,7 +270,7 @@ uint8_t audio_read(uint32_t a)
     case 0xFF8924: return microwire_mask() >> 8;
     case 0xFF8925: return microwire_mask();
     }
-    return 0;
+    return a == 0xFF8900 || a == 0xFF8920 ? 0x00 : 0xFF;   /* (the rest $ff, as Hatari's STE: tools/ioprobe.py) */
 }
 
 void audio_write(uint32_t a, uint8_t v)
@@ -299,7 +296,7 @@ void audio_write(uint32_t a, uint8_t v)
     case 0xFF8922: emu.mw_data = (emu.mw_data & 0x00FF) | (v << 8); break;
     case 0xFF8923:
         emu.mw_data = (emu.mw_data & 0xFF00) | v;
-        emu.mw_start = emu.frame_base + st.line * st.line_cycles + st_access_cycle_in_line();
+        emu.mw_start = st_access_now();
         emu.mw_start += emu.mw_start == 0;
         microwire_send();
         break;
