@@ -1475,9 +1475,11 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   cache, the LCD's DMA reading PSRAM beside), the read callbacks 10%,
   `setjmp` 5% plus 2% (two a slice, the register windows spilled; a slice
   a line at least, 501 lines a frame), the line's end 3%, the MFP's events
-  4%. More would mean the tables out of PSRAM's way (a 16-bit handler
-  index, the cycles in the handlers) or fewer `setjmp`s: Musashi, every
-  project.
+  4%. Musashi's one `setjmp` a slice since (esp32emu's patch 0023):
+  `setjmp` 2.6%, the desktop 39.4 -> 40.2-41.6 frames a second (60 s
+  counts from the fps lines, two runs each; the 5 s lines' whole fps
+  can't show it). More would mean the tables out of PSRAM's way (a 16-bit
+  handler index, the cycles in the handlers): Musashi, every project.
 - **Free disk space** (web page, under each drive): A: and B: from the
   floppy's FAT (`st_floppy_space()`, esp32emu's `diskspace`), counted at
   insert and on the emulation task a second after the drive's last write;
