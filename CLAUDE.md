@@ -294,7 +294,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   instruction); 4 more for LEA/PEA with an index and MOVE with an index on
   both sides, whose two internal 2-cycle gaps are each padded
   (`slot_gaps()` in `st.c`, on the table copy: `st_init()` makes one when
-  the caller gives none); an index's one gap padded in the table too (the
+  the caller gives none; then `m68k_cycles_changed()`, so Musashi's packed
+  table on the MaTouch has them: without it 9 of the 45 Pasti titles'
+  pictures moved); an index's one gap padded in the table too (the
   same alone, but a wait after it adds to the padded time: `move.l
   (d8,An,Xn),(An)` to the YM 32, 2026-11-30); ADDQ.W #n,An 8 (the fork's
   table had 4, SUBQ 8: fixed in esp32emu's `m68k_in.c` for every 68000,
@@ -1478,8 +1480,13 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   4%. Musashi's one `setjmp` a slice since (esp32emu's patch 0023):
   `setjmp` 2.6%, the desktop 39.4 -> 40.2-41.6 frames a second (60 s
   counts from the fps lines, two runs each; the 5 s lines' whole fps
-  can't show it). More would mean the tables out of PSRAM's way (a 16-bit
-  handler index, the cycles in the handlers): Musashi, every project.
+  can't show it). Musashi's packed table (esp32emu's
+  `CONFIG_M68K_PACKED_TABLE`, the S3's: a handler's offset and cycles in
+  one word an opcode, one load instead of two): 45.2 frames a second,
+  63-65%, `m68k_execute` 30% -> 26% of core 1; the 145 Pasti titles'
+  pictures the same with and without it on the host. Next in line there:
+  a 16-bit handler index (128 KB instead of 256) might take more of the
+  jump table's misses.
 - **Free disk space** (web page, under each drive): A: and B: from the
   floppy's FAT (`st_floppy_space()`, esp32emu's `diskspace`), counted at
   insert and on the emulation task a second after the drive's last write;

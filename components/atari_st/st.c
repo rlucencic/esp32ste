@@ -390,6 +390,8 @@ bool st_init(const st_config_t *config)
     if (tables != NULL) {
         m68k_use_table_copies(tables);
         slot_gaps((uint8_t *)tables + 0x10000 * sizeof(void *));
+        m68k_cycles_changed();          /* (Musashi's packed table, the S3's: these cycles) */
+        ST_LOGI("68000 tables copied%s", m68k_packed_dispatch() ? ", packed (a handler and its cycles a word)" : "");
     }
     m68k_set_int_ack_callback(int_ack);
     m68k_set_reset_instr_callback(reset_instruction);
