@@ -1573,8 +1573,6 @@ by hand and Fdatime's dates kept on both drives.
 - ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
   "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's
   2 GB" above); the host build takes up to 2^32 sectors.
-- Some Musashi changes are not yet in `patches/`: listed in
-  `../esp32emu/components/musashi/README.md`.
 - README images: `setup.png` (the MaTouch's setup screen: two rows, no CPU
   choice there; checked identical to a capture on 2026-10-17; the old
   `setup-cpu.png` with a MaTouch CPU row is gone), `gembench.png` (8 MHz,
