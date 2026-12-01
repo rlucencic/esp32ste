@@ -65,6 +65,7 @@ typedef struct {
     uint32_t ram_size;
     uint32_t fast_span;             /* the RAM the fast paths take, past low memory (mem.c) */
     uint32_t fast_span32;           /* (the same for a long: 2 less) */
+    uint32_t rom_span, rom_span32;  /* the ROM the fast paths read (0 while counting) */
     bool counting;                  /* the 68000's accesses counted: a shared blit (blitter.c) */
     uint8_t *rom;
     uint32_t rom_base;

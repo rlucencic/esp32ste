@@ -353,10 +353,10 @@ bool st_init(const st_config_t *config)
     st.e_phase = 8;
     st.ram = config->ram;
     st.ram_size = config->ram_size;
-    st_count_accesses(false);
     st.rom = config->rom;
     st.rom_base = base;
     st.rom_size = config->tos_size;
+    st_count_accesses(false);           /* (after the sizes: the fast paths' spans) */
     st.boot_monitor = config->monitor;
     st.any_resolution = config->any_resolution;
     st.blitter = !config->no_blitter;

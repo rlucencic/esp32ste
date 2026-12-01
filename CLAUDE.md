@@ -1465,6 +1465,19 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   in high resolution (71 Hz) without the prefetch, 49-51% with it
   (2026-12-01, speaker-on builds); the first version, before the bus
   slots and the I/O waits, had 83-85% there and 77-81% with TOS 1.62.
+  The ROM's reads in the callbacks' fast paths (2026-12-01; TOS runs
+  from there, and every word went out of line into `slow_read16()`, in
+  flash, 11% of core 1): 56-58% (the host's desktop 7% faster, the
+  pictures and the 145 Pasti titles the same). Its profile then (an
+  autostart build, `build-prof`, the console on the UART; core 0 89%
+  idle): `m68k_execute` 31% (the jump table's load and call 15%, the
+  cycle table's 8%: 256 KB and 64 KB in PSRAM against the S3's 32 KB data
+  cache, the LCD's DMA reading PSRAM beside), the read callbacks 10%,
+  `setjmp` 5% plus 2% (two a slice, the register windows spilled; a slice
+  a line at least, 501 lines a frame), the line's end 3%, the MFP's events
+  4%. More would mean the tables out of PSRAM's way (a 16-bit handler
+  index, the cycles in the handlers) or fewer `setjmp`s: Musashi, every
+  project.
 - **Free disk space** (web page, under each drive): A: and B: from the
   floppy's FAT (`st_floppy_space()`, esp32emu's `diskspace`), counted at
   insert and on the emulation task a second after the drive's last write;

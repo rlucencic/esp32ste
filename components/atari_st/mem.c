@@ -202,21 +202,32 @@ static void slow_write16(uint32_t a, uint16_t v)
 /* The 68000's bus accesses counted (a shared blit: the blitter takes the
  * bus back after 64 of them, blitter.c): the fast paths below take none, so
  * each comes through the slow ones above. Off, the fast paths take all RAM
- * above the protected low memory
+ * above the protected low memory, and the ROM's reads
  */
 void st_count_accesses(bool on)
 {
     st.counting = on;
     st.fast_span = on ? 0 : st.ram_size - LOW_MEM_END;
     st.fast_span32 = on ? 0 : st.ram_size - LOW_MEM_END - 2;
+    st.rom_span = on ? 0 : st.rom_size;
+    st.rom_span32 = on || st.rom_size < 2 ? 0 : st.rom_size - 2;
 }
 
-/* ---- Musashi callbacks: fast path for plain RAM ---- */
+/* ---- Musashi callbacks: fast paths for plain RAM and the ROM ----
+ *
+ * The ROM's: TOS's code runs from there, every instruction word read
+ * through these (the MaTouch's TOS 2.06 desktop spent 11% of core 1 in
+ * slow_read16(), in flash, walking past low memory, RAM and the empty
+ * space first, 2026-12-01)
+ */
 
 unsigned int ST_HOT m68k_read_memory_8(unsigned int a)
 {
     if (a - LOW_MEM_END < st.fast_span) {
         return st.ram[a ^ 1];
+    }
+    if (a - st.rom_base < st.rom_span) {
+        return st.rom[(a - st.rom_base) ^ 1];
     }
     return slow_read8(a);
 }
@@ -226,6 +237,9 @@ unsigned int ST_HOT m68k_read_memory_16(unsigned int a)
     if (a - LOW_MEM_END < st.fast_span) {
         return rd16(st.ram, a);
     }
+    if (a - st.rom_base < st.rom_span) {
+        return rd16(st.rom, a - st.rom_base);
+    }
     return slow_read16(a);
 }
 
@@ -233,6 +247,10 @@ unsigned int ST_HOT m68k_read_memory_32(unsigned int a)
 {
     if (a - LOW_MEM_END < st.fast_span32) {
         return ((uint32_t)rd16(st.ram, a) << 16) | rd16(st.ram, a + 2);
+    }
+    if (a - st.rom_base < st.rom_span32) {
+        uint32_t r = a - st.rom_base;
+        return ((uint32_t)rd16(st.rom, r) << 16) | rd16(st.rom, r + 2);
     }
     uint32_t hi = slow_read16(a);
     return (hi << 16) | slow_read16((a + 2) & 0xFFFFFF);
