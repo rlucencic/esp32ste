@@ -17,6 +17,9 @@ the survey against Hatari found failing, 2026-11-30 to 2026-12-01,
 60 Hz or on TOS 2.06 as in Hatari, CLAUDE.md Open items; before it
 overscan, 2026-11-30).
 
-No item is open: the next work comes from CLAUDE.md's Open items, or a
-wider Pasti survey (more of the 1442 disks against Hatari, by
-protection), or the MaTouch with the prefetch (its speed not measured).
+No item is open: the next work comes from CLAUDE.md's Open items. Done
+since: the wider Pasti survey (three more passes, 400 disks in all:
+CLAUDE.md Testing "Pasti images"; the last found a halted 68000 running
+on, fixed in esp32emu's Musashi) and the MaTouch with the prefetch
+(49-51% against 59-61% on the TOS 2.06 high-resolution desktop: CLAUDE.md,
+"The 68000's prefetch").

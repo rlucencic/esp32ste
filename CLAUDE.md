@@ -442,7 +442,17 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   38-54%); lazy since (a queued word read when taken, or just before a
   write over it), 1-3% on the host, on the Tab5 the desktop's core 1
   51-52%, Grotesque's 33-51% (98-102% speed throughout; Kick Off 2, Toki
-  and Rick Dangerous as on the host). The MaTouch not measured.
+  and Rick Dangerous as on the host). On the MaTouch (2026-12-01,
+  speaker-on builds with and without it, the console on the UART; core 1
+  flat out there) the TOS 2.06 desktop in high resolution at 71 Hz runs
+  49-51% with it, 59-61% without; TOS 2.06's boot at 50 Hz 38% against
+  40-42%. Its profiles (8000 samples each) have the same shares: the cost
+  is spread over the whole core (per frame `m68k_execute` +11%,
+  `slow_read16` +8%, the write and read functions out of line now 3.6%),
+  the opcode handlers 207 KB instead of 181 KB. The MaTouch's
+  `build/sdkconfig` was older than `sdkconfig.defaults` (the prefetch
+  and the speaker off): both on there since 2026-12-01, as the defaults
+  have them.
 - **The picture** (`video.c`): the frame's base, mode, line offset and
   STE fine scroll (`$FF8265`) latched as the frame begins (written in a
   VBL handler: the next frame, all four alike); the mode the one most of
@@ -1307,7 +1317,23 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   frame over the return address (a real ST would crash one boot in ~18
   so); Victory Road "doesn't work with TOS 1.06 or later" (TOSEC's own
   note: blank here, Hatari recorded nothing); Bombuzal, Esprit, Exolon,
-  Lords of Doom and Renegade fail in both. On the Tab5
+  Lords of Doom and Renegade fail in both. A fourth (150 more,
+  `picks5.txt`, `disks5/`, `host16y` against `hatari5`): nothing that
+  runs in Hatari fails here. F16 Combat Pilot and Slayer crash in both
+  (white: a double bus fault) and hung the host build, a halted 68000
+  running on (Musashi, fixed: esp32emu's Musashi README, 2026-12-01;
+  on the Tab5 both now end "halted" at 98-102% speed, core 1 7%, the
+  web page answering);
+  New Zealand Story, Passing Shot, Beverly Hills Cop and Roller Coaster
+  Rumbler share a loader (a trace decoder at $AA36, its bus error handler
+  at $AB9C reading past 4 MB from $ABEA) that bombs or halts here and
+  stays white in Hatari; Licence to Kill bombs and returns to the desktop
+  here, white in Hatari; X-Out reaches its title here, black in Hatari.
+  `flag.py` takes Hatari's bordered desktop for content: ~40 titles whose
+  DESKTOP.INF opens a window are the same on both. The fix changed only
+  New Zealand Story's pictures in the four surveys and the 50 and 60 Hz
+  ones (green, its stack's writes into the palette, before; white as in
+  Hatari now), the probes the same. On the Tab5
   (`board_pass.py` with the Pasti disks, TOS 1.62 at 50 Hz): Turrican,
   Toki, Rick Dangerous, Dungeon Master, Oids, Batman The Movie, Stunt Car
   Racer, Kick Off 2, Super Hang-On, Projectyle and Taipan as on the host,
@@ -1323,8 +1349,10 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   move; the cause wasn't found (no Bluetooth device was connected, the
   console's 50 small `m` moves landed exactly), and twelve drags after it
   were right.
-- Speed: on the MaTouch about 83-85% of a real STE on the TOS 2.06 desktop
-  in high resolution, 77-81% with TOS 1.62; on the Tab5 100%.
+- Speed: on the Tab5 100%. On the MaTouch 59-61% on the TOS 2.06 desktop
+  in high resolution (71 Hz) without the prefetch, 49-51% with it
+  (2026-12-01, speaker-on builds); the first version, before the bus
+  slots and the I/O waits, had 83-85% there and 77-81% with TOS 1.62.
 - **Free disk space** (web page, under each drive): A: and B: from the
   floppy's FAT (`st_floppy_space()`, esp32emu's `diskspace`), counted at
   insert and on the emulation task a second after the drive's last write;
