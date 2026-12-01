@@ -131,7 +131,9 @@ static const patch_block_t tos206_blocks[] = {
  * timeouts, ~10 s). TOS 2.06 waits for hard disks to spin up (until 80 s
  * after power-on, the memory test and a bar a key skips, asking no drive),
  * which an image never needs: skipped with either. Applied or undone at
- * each reset (tos_patch_hd()), as images come and go.
+ * each reset (tos_patch_hd()), as images come and go; only where the ROM
+ * came with the original code (TOSEC's TOS 2.06 RU waits 0 already: undone
+ * there, the patch put in a wait it never had).
  */
 static const uint8_t t162_dmaboot_old[] = { 0x7E, 0x00, 0x2F, 0x39 };   /* moveq #0,d7 ... */
 static const uint8_t t162_dmaboot_new[] = { 0x4E, 0x75, 0x2F, 0x39 };   /* rts */
@@ -211,20 +213,39 @@ static patch_block_t reversed(const patch_block_t *b)
     return r;
 }
 
+static bool is_hd_feature(const tos_patch_t *p)
+{
+    return p->feature == FEATURE_NO_HD_SCAN || p->feature == FEATURE_NO_HD_WAIT;
+}
+
+/* All of a fixed patch's blocks as the ROM has them (patched false) or as
+ * the patch makes them (true)
+ */
+static bool blocks_are(const tos_patch_t *p, bool patched)
+{
+    for (int b = 0; b < p->count; b++) {
+        patch_block_t r = reversed(&p->blocks[b]);
+        if (!block_matches(patched ? &r : &p->blocks[b])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The hard disk patches the loaded ROM has the original code for: the
+ * only ones tos_patch_hd() applies or undoes
+ */
+static bool hd_original[COUNT(patches)];
+
 void tos_patch_hd(uint16_t version, bool no_scan, bool no_wait)
 {
     for (size_t i = 0; i < COUNT(patches); i++) {
         const tos_patch_t *p = &patches[i];
-        if (p->version != version || (p->feature != FEATURE_NO_HD_SCAN && p->feature != FEATURE_NO_HD_WAIT)) {
+        if (p->version != version || !is_hd_feature(p) || !hd_original[i]) {
             continue;
         }
         bool skip = p->feature == FEATURE_NO_HD_SCAN ? no_scan : no_wait;
-        bool done = true, undone = true;
-        for (int b = 0; b < p->count; b++) {
-            patch_block_t r = reversed(&p->blocks[b]);
-            done &= block_matches(&r);
-            undone &= block_matches(&p->blocks[b]);
-        }
+        bool done = blocks_are(p, true), undone = blocks_are(p, false);
         if (skip ? done : undone) {
             continue;                   /* as wanted already */
         }
@@ -348,6 +369,18 @@ void tos_patch_apply(uint16_t version, bool any_resolution)
 {
     for (size_t i = 0; i < COUNT(patches); i++) {
         const tos_patch_t *p = &patches[i];
+        hd_original[i] = false;
+        if (p->version == version && is_hd_feature(p)) {
+            hd_original[i] = blocks_are(p, false);
+            if (!hd_original[i]) {
+                if (blocks_are(p, true)) {
+                    ST_LOGI("TOS came so already: %s", p->what);
+                } else {
+                    ST_LOGW("TOS patch skipped, code differs: %s", p->what);
+                }
+            }
+            continue;
+        }
         bool wanted = p->feature == FEATURE_ALWAYS ||
                       (p->feature == FEATURE_ANY_RESOLUTION && any_resolution);
         if (p->version != version || !wanted) {

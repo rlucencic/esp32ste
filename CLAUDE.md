@@ -620,8 +620,13 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   resolution), no ACSI boot scan (1.62: when C: is present and no hard disk
   image is in), no hard disk spin-up wait (2.06: with C: or an image; it
   waits until 80 s after power-on whatever is on the bus), both applied or
-  undone at each reset (`tos_patch_hd()`); no ROM CRC check (2.06: the
-  patched copy failed it).
+  undone at each reset (`tos_patch_hd()`), but only where the ROM came
+  with the original code: TOSEC's TOS 2.06 RU already waits 0 (`move.l
+  #0,d7`, the patch's own bytes), and undoing the patch there (no C:, no
+  image) put in an 80 s wait it never had; it logs "TOS came so already"
+  now (2026-12-01; the silence of an already-applied patch had passed for
+  one that didn't find its bytes). No ROM CRC check (2.06: the patched
+  copy failed it).
 - **C: drive** (`gemdos.c`): a cartridge at `$FA0000` (init with ca_init bit
   3) installs a GEMDOS trap hook; native calls are illegal opcodes
   `$000A`-`$000E` honoured only inside the cartridge. Files map to the SD
@@ -1607,9 +1612,6 @@ by hand and Fdatime's dates kept on both drives.
   for some cycles and not others; not modelled). The rest of that frame
   matches Hatari to the cycle. At 50 Hz (os_conf PAL) it runs as
   Hatari's picture shows it (2026-12-01).
-- TOSEC's TOS 2.06 RU (country 7): "no hard disk spin-up wait" doesn't
-  find its bytes (every other 1.62 and 2.06 language does; the clock's
-  patches do there too), so it waits as a real one would. Not looked into.
 - Public on GitHub (`github.com/rlucencic/esp32ste`, pushed to `main`).
   Licence: MIT (`LICENSE`), like Musashi.
 
