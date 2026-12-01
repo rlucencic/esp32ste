@@ -481,7 +481,13 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   images the boards flash are US ones. The host's `ST_PAL=1`/`0`, unset
   as the image (the survey's Hatari references run the US TOS); the web
   page's ROM row says which. Turrican II's crack intro, Froggies Over the
-  Fence's menu and Decade Demo's intro run at 50 Hz (Open items), on the
+  Fence's menu and Decade Demo's intro run at 50 Hz (Open items; Decade
+  Demo: TODO 14, 2026-12-01, against Hatari's debugger screenshots, its
+  recording having stopped as the picture's size changed: at 50 Hz its
+  intro the same pixel for pixel, 106 frames later there (Hatari's boot),
+  no frame black in 1601; at 60 Hz black in both. The frame-by-frame
+  black of the note before came with d804ae4, 2026-11-30, and went with
+  the next morning's commits; Tab5 100-102%), on the
   host and the Tab5 (100%; the setup screen's fifth row, the ROM row
   "starts at 50 Hz (PAL)" with no `video` key in NVS yet); GEMBench 99%
   either way. Hatari's survey with the same patched TOS
@@ -1563,11 +1569,6 @@ by hand and Fdatime's dates kept on both drives.
   counter's accesses still take an
   instruction's first data access (`st_access_cycle_in_line()`), right
   for the `move.b Dn,(An)` and `move.b (An),...` forms demos use.
-- Decade Demo's intro alternates its text and a black screen frame by
-  frame here (two screens swapped in its VBL, one drawn): not compared
-  with Hatari, whose recording of it failed. Started at 60 Hz (the
-  survey's US TOS) without input it stays black; at 50 Hz (TODO 9) its
-  intro shows.
 - No FPU, no MIDI, no Mega STE features.
 - ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
   "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's

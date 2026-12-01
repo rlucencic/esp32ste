@@ -3,8 +3,11 @@
 In order: "what's next" is the first item here. Each one says why, where,
 how, how it's checked, and roughly how big it is. Done items leave this
 list (what they taught goes into CLAUDE.md); the others keep their
-numbers. Smaller open points are in CLAUDE.md, "Open items". Items 1-13
-are done (the last, 13, The Overscan Demos' sheared frames, 2026-12-01:
+numbers. Smaller open points are in CLAUDE.md, "Open items". Items 1-14
+are done (the last, 14, Decade Demo's intro, 2026-12-01: as Hatari's pixel
+for pixel at 50 Hz, black in both at 60 Hz; its frame-by-frame black had
+gone with the commits after 2026-11-30; CLAUDE.md, the 50 Hz start; 13,
+The Overscan Demos' sheared frames, 2026-12-01:
 the MFP's interrupt 7 cycles after the count, not 8, and Timer B's
 event-count step seen by a read whose data comes after it; 9.4-10.5% of
 its frames over the E clock's five power-on phases against Hatari's
