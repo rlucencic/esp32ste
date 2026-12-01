@@ -1280,7 +1280,16 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   as an original should, not checked on a real ST); Hatari recorded
   nothing for International Karate+, Time Soldier and Twin World
   (screenshots from its debugger: Twin World the same plain screen as
-  ours).
+  ours). Hatari's AVI frames run ahead of its VBLs in a long run: Shadow
+  of the Beast II's scenes looked ~1000 frames late here against the
+  AVI's numbering, yet its debugger's `screenshot` at VBL 2300 and 4800
+  shows the scenes ours has at 2250 and 4750 (its floppy commands within
+  44 frames of ours too). Times against Hatari: from its trace's VBLs or
+  a `b VBL = n` screenshot, not the AVI's frame number. On the Tab5
+  (`board_pass.py` with the Pasti disks, TOS 1.62 at 50 Hz): Turrican,
+  Toki, Rick Dangerous, Dungeon Master, Oids, Batman The Movie, Stunt Car
+  Racer, Kick Off 2, Super Hang-On, Projectyle and Taipan as on the host,
+  98-102% speed, core 1 ~40% in play (up to 83% while loading).
 - **On the board:** status via the web API, screenshots via the console,
   the setup screen via `t x y` touches. Things that only the user can see
   (the panel itself, touch feel, audio) need them to check.
@@ -1417,11 +1426,7 @@ by hand and Fdatime's dates kept on both drives.
   file) but not formatting. Its titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles
   (Testing): Operation Wolf bombs, and doesn't start in Hatari either
-  (black, its CPU in TOS at VBL 1500, as an STE with TOS 1.62). Shadow of
-  the Beast II's intro reaches its disk 2 request ~1000 frames after
-  Hatari's though every floppy command comes within 44 frames of
-  Hatari's: the animation between the loads is slower here (not the
-  disk; not looked into).
+  (black, its CPU in TOS at VBL 1500, as an STE with TOS 1.62).
   An .ST's sector still moves through the DMA whole at its end (the
   Pasti path's 16 bytes at a time not tried there: the surveys' timing).
 - A 60 Hz frame held at 50 Hz from its line 233 (`vbprobe.py v60`'s 4
