@@ -257,6 +257,7 @@ static bool start(void)
     s_cfg.tos_size = tos.size;
     s_cfg.start_resolution = settings.resolution;
     s_cfg.resolution_changed = resolution_changed;
+    s_cfg.start_hz = settings.video == SETTINGS_VIDEO_60HZ ? ST_START_60HZ : ST_START_50HZ;
 
     bool ok = s_cfg.ram != NULL && s_cfg.rom != NULL && st_init(&s_cfg);
     if (ok) {
@@ -458,6 +459,25 @@ static void floppy_set(int i)
     }
 }
 
+/* The frequency TOS starts at (os_conf's PAL bit, tos_patch.c): at the
+ * next start. Both flashed images are US ones; 50 Hz is a European STE's,
+ * which most demos and many games expect
+ */
+static const char *const video_names[] = { "50 Hz", "60 Hz", "" };
+
+static int video_get(void)
+{
+    return settings.video;
+}
+
+static void video_set(int i)
+{
+    if (i >= SETTINGS_VIDEO_50HZ && i <= SETTINGS_VIDEO_60HZ) {
+        settings.video = i;
+        settings_save();
+    }
+}
+
 static const emu_choice_t choices[] = {
     { "System", tos_names, tos_get, tos_set, false },
     { "Memory", ram_names, ram_get, ram_set, false },
@@ -465,6 +485,7 @@ static const emu_choice_t choices[] = {
     { "CPU", cpu_names, cpu_get, cpu_set, true },        /* live */
 #endif
     { "Floppy", floppy_names, floppy_get, floppy_set, true },   /* live */
+    { "Video", video_names, video_get, video_set, false },
 };
 
 /* ---- Disks: floppies in A: and B:, hard disk images on ACSI 0 and 1 ---- */
@@ -646,10 +667,11 @@ static void status_rows(emu_json_t *j)
         "Turkish", "Finnish", "Norwegian", "Danish", "Saudi", "Dutch", "Czech", "Hungarian",
     };
     unsigned country = st_peek16(s.rom_base + 0x1C) >> 1;
-    snprintf(text, sizeof(text), "TOS %x.%02x (%s%s%x), %lu KB at $%06lX", s_tos_version >> 8, s_tos_version & 0xFF,
-             country < sizeof(countries) / sizeof(countries[0]) ? countries[country] : "",
+    snprintf(text, sizeof(text), "TOS %x.%02x (%s%s%x), %lu KB at $%06lX, starts at %s", s_tos_version >> 8,
+             s_tos_version & 0xFF, country < sizeof(countries) / sizeof(countries[0]) ? countries[country] : "",
              country < sizeof(countries) / sizeof(countries[0]) ? ", " : "", st_peek16(s.rom_base + 0x1A),
-             (unsigned long)(s.rom_size / 1024), (unsigned long)s.rom_base);
+             (unsigned long)(s.rom_size / 1024), (unsigned long)s.rom_base,
+             st_peek16(s.rom_base + 0x1C) & 1 ? "50 Hz (PAL)" : "60 Hz (US)");
     emu_json_row(j, "ROM", text);
 
     /* The MMU's banks (%00 128 KB, %01 512 KB, %10 2 MB), TOS's program area */

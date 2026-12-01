@@ -372,7 +372,16 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   instruction's too) leaves the sync at 60 Hz and the mode at low (or
   high on a monochrome monitor): TOS writes 50 Hz only when its header's
   os_conf says PAL, so a US TOS runs at 60 Hz, as a real one and Hatari
-  (until 2026-11-30 the reset gave 50 Hz). `$FF8260` reads the mode with
+  (until 2026-11-30 the reset gave 50 Hz). **The Video row** (2026-12-01,
+  TODO 9, `st_config_t.start_hz`, `tos_patch_start_hz()`): os_conf's PAL
+  bit set (50 Hz, the default: a European STE, which most demos and many
+  games expect) or cleared (60 Hz, a US STE) in the working copy of the
+  ROM; programs that read os_conf through _sysbase see the same. Both
+  images the boards flash are US ones. The host's `ST_PAL=1`/`0`, unset
+  as the image (the survey's Hatari references run the US TOS); the web
+  page's ROM row says which. Turrican II's crack intro, Froggies Over the
+  Fence's menu and Decade Demo's intro run at 50 Hz (Open items);
+  GEMBench 99% either way. `$FF8260` reads the mode with
   its other bits 0, `$FF820A` the sync with them 1, as Hatari has them. With fine scroll the
   shifter reads one 16-pixel group more a line (8 bytes in low
   resolution, 4 in medium, 2 in high; programs take those words off the
@@ -518,7 +527,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 - NVS `atari`: `tos` (0/1), `ram_kb`, `rez` (last desktop resolution),
   `cpu` (0 8 MHz, 1 16 MHz; 2, the old Fastest, reads as 16 MHz; read on
   the Tab5 only), `floppy` (the floppy's timing: 0 fast, 1 auto, the
-  default, 2 real; the live Floppy row).
+  default, 2 real; the live Floppy row), `video` (the frequency TOS starts
+  at: 0 50 Hz, the default, 1 60 Hz; the Video row, at the next start).
 - NVS `floppy`: `disk_a`, `disk_b` (floppies), `disk_c`, `disk_d` (ACSI 0
   and 1), `empty_n` (last EMPTYnnnn).
 - NVS `blehid`: `known` (paired devices); NimBLE keeps bonds itself. Shared
@@ -790,6 +800,7 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
 - **Host build** of the STE core: `make -C components/atari_st/host`, then
   `build/st_host <tos.img> [frames] [out.ppm] [ram_kb] [mono]`. Runs far
   faster than real time. Environment options: `ST_ANYRES`, `ST_REZ=0|1|2`,
+  `ST_PAL=1|0` (TOS starts at 50 or 60 Hz; unset: as the image),
   `ST_HD=<folder>` (C:), `ST_FLOPPY_A/B=<image>`, `ST_NEWDISK=<path>`,
   `ST_NOBLIT`, `ST_WAV=<file>`, `ST_QUIET`, `ST_SCRIPT=<file>`; debugging:
   `ST_GEMDOS=<frame>` (trace GEMDOS calls), `ST_TRACE=<pc>:<n>` +
@@ -1236,7 +1247,9 @@ by hand and Fdatime's dates kept on both drives.
   for the `move.b Dn,(An)` and `move.b (An),...` forms demos use.
 - Decade Demo's intro alternates its text and a black screen frame by
   frame here (two screens swapped in its VBL, one drawn): not compared
-  with Hatari, whose recording of it failed.
+  with Hatari, whose recording of it failed. Started at 60 Hz (the
+  survey's US TOS) without input it stays black; at 50 Hz (TODO 9) its
+  intro shows.
 - No FPU, no MIDI, no Mega STE features.
 - ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
   "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's
@@ -1266,7 +1279,17 @@ by hand and Fdatime's dates kept on both drives.
   frame, and ~40 frames in its HBL handler takes $F2FE from past its table
   and reads $FFF2FE: bus errors down the stack, a double bus fault. Hatari
   does the same, the same instruction and address (VBL 8572 there, its
-  menu loaded ~150 frames later than here; 2026-12-01). At 50 Hz it runs.
+  menu loaded ~150 frames later than here; 2026-12-01). At 50 Hz it runs
+  (a TOS copy whose os_conf says PAL: in its menu from frame ~7000).
+- Turrican II's crack intro at 60 Hz (a US TOS): its full-screen VBL
+  handler, ~290 lines from line 0, runs past its first frame (60 Hz,
+  263 lines), starts ~15 lines late from then on and never catches up:
+  the main loop never runs its fade-in (its text black), the top border
+  stays shut. Hatari's catches up because its line 0 there is 224 cycles
+  (high resolution written around its VBL event: `lenprobe.py hpulse50`,
+  for some cycles and not others; not modelled). The rest of that frame
+  matches Hatari to the cycle. At 50 Hz (os_conf PAL) it runs as
+  Hatari's picture shows it (2026-12-01).
 - TOSEC's TOS 2.06 RU (country 7): "no hard disk spin-up wait" doesn't
   find its bytes (every other 1.62 and 2.06 language does; the clock's
   patches do there too), so it waits as a real one would. Not looked into.

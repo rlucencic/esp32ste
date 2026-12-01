@@ -20,10 +20,12 @@ typedef struct {
     int8_t resolution;      /* last desktop resolution: 0 low, 1 medium, 2 high, -1 none */
     uint8_t cpu;            /* 68000 speed: SETTINGS_CPU_8MHZ, _16MHZ */
     uint8_t floppy;         /* floppy timing: SETTINGS_FLOPPY_FAST, _AUTO, _REAL */
+    uint8_t video;          /* TOS's start: SETTINGS_VIDEO_50HZ (a European STE's), _60HZ (US) */
 } settings_t;
 
 enum { SETTINGS_CPU_8MHZ, SETTINGS_CPU_16MHZ };
 enum { SETTINGS_FLOPPY_FAST, SETTINGS_FLOPPY_AUTO, SETTINGS_FLOPPY_REAL };
+enum { SETTINGS_VIDEO_50HZ, SETTINGS_VIDEO_60HZ };
 
 extern settings_t settings;
 

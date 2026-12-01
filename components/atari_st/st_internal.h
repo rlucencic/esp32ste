@@ -157,6 +157,7 @@ void st_update_gpip7(void);
  */
 void tos_patch_apply(uint16_t version, bool any_resolution);
 void tos_patch_hd(uint16_t version, bool no_scan, bool no_wait);
+void tos_patch_start_hz(st_start_hz_t hz);   /* os_conf's PAL bit */
 
 /* io.c: $FF8000-$FFFFFF, byte accesses (words are split high byte first) */
 uint8_t st_io_read8(uint32_t address);

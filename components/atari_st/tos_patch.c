@@ -240,6 +240,25 @@ void tos_patch_hd(uint16_t version, bool no_scan, bool no_wait)
     }
 }
 
+/* The frequency TOS starts at: it writes 50 Hz to $FF820A as it starts
+ * when its header's os_conf (the word at $1C: country << 1 | PAL) says
+ * PAL, else leaves the GLUE at a reset's 60 Hz. Programs read the same
+ * word through _sysbase to tell a PAL machine from a US one
+ */
+void tos_patch_start_hz(st_start_hz_t hz)
+{
+    if (hz == ST_START_AS_TOS) {
+        return;
+    }
+    uint16_t *os_conf = (uint16_t *)(st.rom + 0x1C);   /* (host order: the working copy's) */
+    uint16_t want = hz == ST_START_50HZ ? (*os_conf | 1) : (*os_conf & ~1);
+    if (want != *os_conf) {
+        *os_conf = want;
+        ST_LOGI("TOS patch: os_conf %s (%s start)", hz == ST_START_50HZ ? "PAL" : "NTSC",
+                hz == ST_START_50HZ ? "50 Hz" : "60 Hz");
+    }
+}
+
 /* Locate GEMDOS's tick handler by its code. The RAM addresses and the
  * handler's ROM offset can differ between language versions. */
 static void patch_clock(void)

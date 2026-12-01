@@ -464,6 +464,11 @@ int main(int argc, char **argv)
         .hd_boot = getenv("ST_HD") != NULL,
         .no_blitter = getenv("ST_NOBLIT") != NULL,
         .start_resolution = getenv("ST_REZ") ? atoi(getenv("ST_REZ")) : -1,
+        /* ST_PAL=1: TOS starts at 50 Hz (os_conf PAL), 0: at 60 Hz; unset:
+         * as the image has it (Hatari's references here run a US TOS)
+         */
+        .start_hz = !getenv("ST_PAL") ? ST_START_AS_TOS :
+                    atoi(getenv("ST_PAL")) ? ST_START_50HZ : ST_START_60HZ,
     };
     cfg.tos = load_file(argv[1], &cfg.tos_size);
     if (cfg.tos == NULL) {

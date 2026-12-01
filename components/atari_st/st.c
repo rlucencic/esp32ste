@@ -351,6 +351,7 @@ bool st_init(const st_config_t *config)
     st.tos_version = (tos[2] << 8) | tos[3];
     st.hd_folder = config->hd_path != NULL;
     tos_patch_apply(st.tos_version, st.any_resolution);
+    tos_patch_start_hz(config->start_hz);
     audio_init();
     gemdos_init(config->hd_path, config->hd_boot);
 

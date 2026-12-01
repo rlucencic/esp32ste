@@ -19,6 +19,12 @@ typedef enum {
 
 #define ST_OPCODE_TABLES_SIZE   (0x10000 * sizeof(void *) + 0x10000)
 
+typedef enum {
+    ST_START_AS_TOS,        /* as the image's os_conf says */
+    ST_START_50HZ,          /* a European STE's (os_conf PAL) */
+    ST_START_60HZ,          /* a US STE's */
+} st_start_hz_t;
+
 typedef struct {
     uint8_t *ram;           /* ram_size bytes */
     uint32_t ram_size;      /* 512 KB, 1, 2, 2.5 or 4 MB */
@@ -58,6 +64,13 @@ typedef struct {
      */
     int start_resolution;
     void (*resolution_changed)(int resolution);
+
+    /* The frequency TOS starts at: its header's os_conf says PAL (bit 0:
+     * TOS writes 50 Hz as it starts) or not, set in the working copy.
+     * Both images the boards flash are US ones (60 Hz); most demos and
+     * many games are European and expect 50 Hz from power-on
+     */
+    st_start_hz_t start_hz;
 } st_config_t;
 
 typedef struct {
