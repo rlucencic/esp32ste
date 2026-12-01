@@ -235,6 +235,15 @@ static void slot_gaps(uint8_t *cycles)
 
 #define HBL_ACK 20      /* (bus cycles into an interrupt's exception) */
 
+/* An autovector's acknowledge: 10 cycles, then E's next edge, and the
+ * exception's next access on the bus's 4-cycle grid (Hatari's 56, 60 or
+ * 64 an interrupt)
+ */
+static int vpa_ack_wait(void)
+{
+    return (st_e_wait(10) + 3) & ~3;
+}
+
 static int int_ack(int level)
 {
     int vector = M68K_INT_ACK_AUTOVECTOR;
@@ -251,7 +260,7 @@ static int int_ack(int level)
         break;
     case ST_IRQ_VBL:
         st.vbl_pending = false;
-        st_cpu_wait(st_e_wait(10));
+        st_cpu_wait(vpa_ack_wait());
         break;
     case ST_IRQ_HBL:
         st.hbl_pending = false;
@@ -266,7 +275,7 @@ static int int_ack(int level)
         if (st_bus_cycle_in_line() + HBL_ACK >= st.line_cycles) {
             st.hbl_acked_next = true;
         }
-        st_cpu_wait(st_e_wait(10));
+        st_cpu_wait(vpa_ack_wait());
         break;
     default:
         vector = M68K_INT_ACK_SPURIOUS;

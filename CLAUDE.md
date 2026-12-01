@@ -304,8 +304,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   phase is `st.e_phase`, a line's start, bus time / 10, 8 at power-on as
   Hatari's: `tools/acprobe.py`); the interrupt
   acknowledge: the MFP's 12 more (56 an interrupt; Musashi charged 4
-  through a user vector, see Lessons), HBL's and VBL's 10 then E's edge
-  (56, 60 or 64). A bus error's group 0 frame as a 68000 stacks it: the
+  through a user vector, see Lessons), HBL's and VBL's 10 then E's edge,
+  rounded up to the 4-cycle grid (56, 60 or 64; not rounded until
+  2026-12-01). A bus error's group 0 frame as a 68000 stacks it: the
   status word with the instruction register's upper 11 bits, the access
   address with the top byte its 24-bit bus leaves off
   (`CONFIG_M68K_FAULT_ADDRESS`: each data access notes its whole
@@ -998,8 +999,13 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   1372 addresses as Hatari's (931 before), the rest moving values (the
   counter, the MFP's timers). `tools/vblprobe.py`: Hatari's VBL handler
   begins at cycle 124-140 of line 0, ours at 118-126 (54-62 before);
-  its HBL entries 56/60, ours 54-62 (the acknowledge's E clock wait isn't
-  on the 4-cycle grid here).
+  its HBL entries 56/60/64, ours 54-62 until the acknowledge's E clock
+  wait went onto the bus's 4-cycle grid (`vpa_ack_wait()`, 2026-12-01:
+  56/60/64, the VBL's 120-136; the surveys' pictures the same). Breakpoints
+  on the handlers in both (`lenprobe.py hblwin50t`): a STOP that lowers the
+  mask under a pending interrupt takes 60-72 cycles to its handler in
+  Hatari, 60-68 here; Hatari's STOP breakpoint then hits twice (4 cycles
+  more, and E's edge another), not modelled.
 - **ULM's loaders** (2026-11-30; Dark Side of the Spoon, Syntax Terror,
   Punish your Machine): our instruction path against Hatari's (`trace
   cpu_disasm` from a `b pc = $10000 :once` breakpoint; the host's
