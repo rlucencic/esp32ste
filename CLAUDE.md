@@ -1484,9 +1484,13 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   `CONFIG_M68K_PACKED_TABLE`, the S3's: a handler's offset and cycles in
   one word an opcode, one load instead of two): 45.2 frames a second,
   63-65%, `m68k_execute` 30% -> 26% of core 1; the 145 Pasti titles'
-  pictures the same with and without it on the host. Next in line there:
-  a 16-bit handler index (128 KB instead of 256) might take more of the
-  jump table's misses.
+  pictures the same with and without it on the host. A 16-bit index an
+  opcode into the distinct words instead (128 KB and 1968 words, 8 KB;
+  2026-12-02) was slower: 41.6 frames a second against 45.2 in the same
+  session, the second load waiting on the first. What's left there: the
+  packed word's load 8.8% of core 1 and the handler's call 5.3% (its
+  code through the 16 KB instruction cache), the ST's memory reads ~13%,
+  its line's work ~10%.
 - **Free disk space** (web page, under each drive): A: and B: from the
   floppy's FAT (`st_floppy_space()`, esp32emu's `diskspace`), counted at
   insert and on the emulation task a second after the drive's last write;
