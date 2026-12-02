@@ -11,6 +11,11 @@ include("${CMAKE_CURRENT_LIST_DIR}/../esp32emu/components.cmake")
 if(IDF_TARGET STREQUAL "esp32p4" OR "$ENV{IDF_TARGET}" STREQUAL "esp32p4")
     set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults"
                            "${CMAKE_CURRENT_LIST_DIR}/../esp32emu/boards/m5stack_tab5/sdkconfig.defaults")
+else()
+    # The MaTouch: flash and PSRAM at 120 MHz (an existing build's sdkconfig
+    # keeps what it has: delete it once, or set these values in it)
+    set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults"
+                           "${CMAKE_CURRENT_LIST_DIR}/../esp32emu/boards/matouch_120mhz/sdkconfig.defaults")
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

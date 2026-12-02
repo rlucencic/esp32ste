@@ -1490,7 +1490,12 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   session, the second load waiting on the first. What's left there: the
   packed word's load 8.8% of core 1 and the handler's call 5.3% (its
   code through the 16 KB instruction cache), the ST's memory reads ~13%,
-  its line's work ~10%.
+  its line's work ~10%. Flash and PSRAM at 120 MHz (esp32emu's
+  `boards/matouch_120mhz`, 2026-12-02): 56.8-58.7 frames a second, 79-83%
+  (two A/B runs, 45.1-45.2 at 80 MHz); clean through 20 min warm, 25 min
+  from 41 C and 30 min from a cold power-on (35 -> 44 C), an 8 MB upload
+  and download identical each time. Internal RAM 33.7 KB free (2.8 KB
+  less), 4.8 KB at its lowest during an 8 MB upload.
 - **Free disk space** (web page, under each drive): A: and B: from the
   floppy's FAT (`st_floppy_space()`, esp32emu's `diskspace`), counted at
   insert and on the emulation task a second after the drive's last write;
