@@ -295,10 +295,10 @@ TOS is patched in RAM, with every patch checked against the expected bytes:
 all resolutions in Set Preferences, no ACSI boot scan when C: is the SD card
 and no hard disk image is in, no wait for hard disks to spin up, and no ROM
 checksum test. Drive C: works at GEMDOS level through a small cartridge
-program, so programs on the SD card run without a disk image or hard disk
-driver. Hard disk images sit on the ACSI bus behind the same DMA chip as the
-floppies; the 6-byte ACSI commands and ICD's extended ones (READ CAPACITY,
-10-byte READ and WRITE) are answered.
+program (EMUDRIVE.TOS in TOS's Cartridge window), so programs on the SD card
+run without a disk image or hard disk driver. Hard disk images sit on the ACSI
+bus behind the same DMA chip as the floppies; the 6-byte ACSI commands and
+ICD's extended ones (READ CAPACITY, 10-byte READ and WRITE) are answered.
 
 ## Development
 

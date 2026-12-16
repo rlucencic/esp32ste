@@ -703,7 +703,8 @@ have it):
   one that didn't find its bytes). No ROM CRC check (2.06: the patched
   copy failed it).
 - **C: drive** (`gemdos.c`): a cartridge at `$FA0000` (init with ca_init bit
-  3) installs a GEMDOS trap hook; native calls are illegal opcodes
+  3; its program EMUDRIVE.TOS, as TOS's Cartridge window lists it: 0 bytes,
+  ca_run only returns; STEHOST.TOS until 2026-12-16) installs a GEMDOS trap hook; native calls are illegal opcodes
   `$000A`-`$000E` honoured only inside the cartridge. Files map to the SD
   card with 8.3 names. Programs start with TOS's help: Pexec 5 (basepage) +
   native load/relocate, then the caller's own call is rewritten into

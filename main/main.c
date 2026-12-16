@@ -897,7 +897,8 @@ static void status_rows(emu_json_t *j)
 
     n = snprintf(text, sizeof(text), "A:, B: WD1772 (.ST, .MSA, .STX); ACSI 0, 1 (.IMG, .HD)");
     if (s_cfg.hd_path != NULL) {
-        snprintf(text + n, sizeof(text) - n, "; %c: the SD card (GEMDOS)", st_hd_drive());
+        snprintf(text + n, sizeof(text) - n,
+                 "; %c: the SD card (GEMDOS, through the emulator's cartridge EMUDRIVE.TOS)", st_hd_drive());
     }
     emu_json_row(j, "Disks", text);
 }

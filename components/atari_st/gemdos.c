@@ -103,7 +103,8 @@ static const uint8_t cart_code[] = {
     0x00, 0xFA, 0x00, CART_INIT + 0x26, /* 0c ca_run: just rts */
     0x00, 0x00, 0x00, 0x00,             /* 10 ca_time, ca_date */
     0x00, 0x00, 0x00, 0x00,             /* 14 ca_size */
-    'S', 'T', 'E', 'H', 'O', 'S', 'T', '.', 'T', 'O', 'S', 0, 0, 0, /* 18 ca_name */
+    'E', 'M', 'U', 'D', 'R', 'I', 'V', 'E', '.', 'T', 'O', 'S', 0, 0, /* 18 ca_name: what TOS's
+                                         Cartridge window lists (0 bytes; ca_run does nothing) */
     0x00, 0x00,                         /* 26 */
     0x00, 0x0B,                         /* 28 init:  native INSTALL (C: hook) */
     0x00, 0x0D,                         /* 2a        native GETTIME: d0 = date.w:time.w */
