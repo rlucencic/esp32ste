@@ -92,6 +92,7 @@ void st_io_reset(void)
         ttmfp_reset();
         tt_scsi_reset();
         tt_rtc_reset();
+        tt_scc_reset();
     }
 #endif
     audio_reset();

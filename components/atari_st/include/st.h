@@ -442,3 +442,15 @@ void st_tt_nvram_set(const uint8_t nvram[ST_TT_NVRAM_SIZE]);
 int64_t st_tt_clock_offset(void);
 void st_tt_set_clock_offset(int64_t seconds);
 #endif
+
+#ifdef ST_TT
+/* ---- The TT's SCC lines (channel 0 A: Serial 2 / LAN, 1 B: Modem 2) ----
+ *
+ * Characters the TT sends come out through tx (on the emulation task, as
+ * their last bit goes); st_tt_scc_receive() queues one for a channel's
+ * receiver (it lands at the line's rate): call it between frames. False if
+ * the queue is full.
+ */
+void st_tt_scc_tx(void (*tx)(int channel, uint8_t byte));
+bool st_tt_scc_receive(int channel, uint8_t byte);
+#endif

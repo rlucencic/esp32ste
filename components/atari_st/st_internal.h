@@ -388,3 +388,12 @@ void tt_rtc_line(uint64_t bus_now);         /* each line: its interrupts */
 void tt_rtc_reset(void);
 time_t tt_rtc_now(void);                    /* the clock's time: the TT's wall clock */
 #endif
+
+#ifdef ST_TT
+/* tt.c's SCC (esp32emu's Z8530): level 5 */
+#define ST_IRQ_SCC          5
+void tt_scc_reset(void);
+void tt_scc_line(uint64_t bus_now);
+bool tt_scc_irq(void);
+int tt_scc_ack(void);                       /* the vector, -1: the autovector */
+#endif

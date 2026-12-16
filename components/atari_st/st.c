@@ -153,8 +153,10 @@ void m68k_host_halted(void)
 void st_update_irq(void)
 {
 #ifdef ST_TT
-    bool mfp_level = mfp_irq() || (st.model == ST_MODEL_TT && ttmfp_irq());   /* (both MFPs at 6) */
+    bool tt = st.model == ST_MODEL_TT;
+    bool mfp_level = mfp_irq() || (tt && ttmfp_irq());   /* (both MFPs at 6) */
     int level = mfp_level ? ST_IRQ_MFP :
+                tt && tt_scc_irq() ? ST_IRQ_SCC :      /* (the TT's SCC at 5) */
 #else
     int level = mfp_irq() ? ST_IRQ_MFP :
 #endif
@@ -293,6 +295,13 @@ static int int_ack(int level)
         }
         st_cpu_wait(vpa_ack_wait());
         break;
+#ifdef ST_TT
+    case ST_IRQ_SCC: {
+        int v = tt_scc_ack();
+        vector = v >= 0 ? v : M68K_INT_ACK_AUTOVECTOR;
+        break;
+    }
+#endif
     default:
         vector = M68K_INT_ACK_SPURIOUS;
         break;
@@ -766,6 +775,7 @@ void st_run_frame(void)
         if (st.model == ST_MODEL_TT) {
             ttmfp_sync(st.line_bus);
             tt_rtc_line(st.line_bus);
+            tt_scc_line(st.line_bus);
         }
 #endif
         acia_advance(st.line_cycles);

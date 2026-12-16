@@ -433,6 +433,33 @@ static void drain_audio(void)
     }
 }
 
+#ifdef ST_TT
+static void scc_out(int channel, uint8_t byte)
+{
+    printf("SCC %c out: $%02x '%c'\n", channel ? 'B' : 'A', byte, byte >= 32 && byte < 127 ? byte : '.');
+}
+
+/* ST_SCC_IN's text into its channel at its frame */
+static void scc_in(uint32_t frame)
+{
+    static int channel = -1;
+    static uint32_t at;
+    static const char *text;
+    if (channel < 0 && getenv("ST_SCC_IN")) {
+        char *end;
+        channel = (int)strtol(getenv("ST_SCC_IN"), &end, 10);
+        at = (uint32_t)strtoul(end + 1, &end, 10);
+        text = end + 1;
+    }
+    if (channel >= 0 && frame == at && text) {
+        for (const char *p = text; *p; p++) {
+            st_tt_scc_receive(channel, (uint8_t)*p);
+        }
+        text = NULL;
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--prepare-ahdi") == 0) {
@@ -519,6 +546,10 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    /* The SCC's lines: what the TT sends printed; ST_SCC_IN=<channel 0 A,
+     * 1 B>:<frame>:<text> typed into one at that frame
+     */
+    st_tt_scc_tx(scc_out);
     for (int d = 0; d < ST_SCSI_DEVICES; d++) {
         char name[16];
         snprintf(name, sizeof(name), "ST_SCSI%d", d);
@@ -608,6 +639,9 @@ int main(int argc, char **argv)
             st_ikbd_key(0x39, false);
         }
         run_script(i);
+#ifdef ST_TT
+        scc_in((uint32_t)i);
+#endif
         vec_frame_now = i;
         st_run_frame();
         drain_audio();

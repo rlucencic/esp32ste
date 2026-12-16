@@ -293,8 +293,17 @@ original code, not a rewritten one.
   200, ST High 640 x 400, TT Medium 640 x 480, TT Low 320 x 480 with 8
   planes, TT High 1280 x 960; the frame as the registers are, no raster
   model, every line drawn each frame); the SCU; the configuration switches at $FF9200
-  (TOS 3's `_SWI`: $FF); register-level SCC ($FF8C80) and its DMA
-  ($FF8C00-$FF8C1F).
+  (TOS 3's `_SWI`: $FF); the SCC ($FF8C81-$FF8C87, since 2026-12-17
+  esp32emu's Z8530: PCLK 8 MHz, RTxC 3.672 MHz, timed by the bus clock,
+  synced each line; its interrupt the 68030's level 5, between the MFPs'
+  6 and the VBL's 4, vectored: `z8530_vector()` in the acknowledge, the
+  autovector if WR9 says no vector; its lines the front end's,
+  `st_tt_scc_tx()` and `st_tt_scc_receive()`; checked with an AUTO probe:
+  TOS's BIOS sent "Hi" on device 7, Modem 2 = SCC B, and "A" on 9, Serial
+  2 = SCC A, and took "ok" typed into SCC B through its receive
+  interrupts; the host's `ST_SCC_IN=<channel>:<frame>:<text>` types,
+  what's sent is printed) and its DMA ($FF8C00-$FF8C1F, kept). The MFPs'
+  own USARTs (Modem 1, Serial 1) are still the ST's stub.
 - `tt_rtc.c` (2026-12-17, after esp32pc's `rtc.c`): the MC146818 at
   $FF8961/$FF8963. The time is the host's plus an offset that setting it
   moves (TOS 3.06 raises SET in B, writes binary 24-hour fields with the
