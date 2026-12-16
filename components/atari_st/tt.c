@@ -541,6 +541,29 @@ void tt_render_rgb565(uint16_t *dst, int stride)
     }
 }
 
+/* The colours the mode shows, as $0RGB (4 bits a gun): TT Low's 256, the
+ * bank's 16 (ST Low, TT Medium) or 4 (ST Medium), ST High's and TT High's
+ * two (paper, then ink: colour 0's lowest bit swaps them); how many. Plain
+ * copies, for the front end's status on its own task
+ */
+int st_tt_palette(uint16_t rgb[256])
+{
+    int w, h, planes;
+    mode_geometry(&w, &h, &planes);
+    if (planes == 1) {
+        bool invert = tt.palette[(tt.mode & 15) * 16] & 1;
+        rgb[0] = invert ? 0x0FFF : 0x0000;
+        rgb[1] = invert ? 0x0000 : 0x0FFF;
+        return 2;
+    }
+    const uint16_t *pal = planes == 8 ? tt.palette : &tt.palette[(tt.mode & 15) * 16];
+    int n = 1 << planes;
+    for (int i = 0; i < n; i++) {
+        rgb[i] = pal[i] & 0x0FFF;
+    }
+    return n;
+}
+
 /* Every term only grows: the picture's geometry, its registers' writes
  * (palette, mode, base) and the writes into its screen memory
  */

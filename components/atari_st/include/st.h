@@ -454,3 +454,10 @@ void st_tt_set_clock_offset(int64_t seconds);
 void st_tt_scc_tx(void (*tx)(int channel, uint8_t byte));
 bool st_tt_scc_receive(int channel, uint8_t byte);
 #endif
+
+#ifdef ST_TT
+/* The TT's colours as its mode shows them ($0RGB, 4 bits a gun: TT Low's
+ * 256, the bank's 16 or 4, the monochrome modes' paper and ink); how many
+ */
+int st_tt_palette(uint16_t rgb[256]);
+#endif

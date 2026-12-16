@@ -433,7 +433,7 @@ bool st_init(const st_config_t *config)
 #ifdef ST_TT
     /* The TT's 68030 with its MMU, and the 68882 beside it */
     m68k_set_cpu_type(M68K_CPU_TYPE_68030);
-    m68k_set_fpu(st.model == ST_MODEL_TT);
+    m68k_set_fpu(st.model == ST_MODEL_TT ? 2 : 0);   /* (2: a 68882, its FSAVE frames) */
 #else
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
 #endif

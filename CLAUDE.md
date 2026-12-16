@@ -273,7 +273,13 @@ original code, not a rewritten one.
 - `ST_MODEL_TT` (`st.h`), `st_config_t.tt_ram`/`tt_ram_size`: TOS 3.06,
   512 KB at $E00000 (`st_init()` takes that size for the TT only), the
   68030 at 32 MHz (`cpu_speed` 4 x 8 MHz; Musashi's 68030 timing, the
-  TT's own frame below), no blitter (the TT has none: TOS 3.06 probes
+  TT's own frame below), the 68882 (`m68k_set_fpu(2)`, since 2026-12-17:
+  FSAVE's IDLE frame the 68882's, $1F38 and 60 bytes, not the 68881's 28,
+  as programs size the chip; an AUTO probe's FSAVE -(a7)/FRESTORE (a7)+
+  saw that and FMUL still multiplied. TOS 3.06's `_FPU` cookie is
+  $00020000, "a 68881 or 68882", whichever: its probe runs one FPU
+  instruction, $E00460), no VME card (its spaces bus errors, the SCU's
+  VME masks registers only), no blitter (the TT has none: TOS 3.06 probes
   $FF8A00 and gets its bus error). At reset TT-RAM's `ramtop` ($5A4) and
   `ramvalid` ($5A8 = $1357BD13) as after a warm reset, as ST-RAM's
   `memvalid`: TOS takes the size without probing. **Memory sizes**
@@ -291,6 +297,9 @@ original code, not a rewritten one.
   256 MB, the screen at $9DA700, ST-RAM to there and TT-RAM's 256 MB
   ($01000000-$11000000) read back; 8 MB with 128, 10 MB with none, 4 MB
   with 256 to the desktop; sdltt with 10 MB and 256 MB at 101%.
+  `st_tt_palette()` (2026-12-17): the colours the mode shows, for sdltt's
+  web page (TT Low's 256, the bank's 16 or 4, the monochrome modes' paper
+  and ink).
 - `mem.c`: a 68030's addresses are 32 bits. The slow paths (`tt_address()`):
   TT-RAM from $01000000, the 24-bit space again at $FF000000, bus errors
   between (VME too); words and longs at odd addresses (the 68030 allows
