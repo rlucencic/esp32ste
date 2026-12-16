@@ -474,6 +474,16 @@ int main(int argc, char **argv)
                  strcmp(getenv("ST_MODEL"), "st") == 0 ? ST_MODEL_ST :
                  strcmp(getenv("ST_MODEL"), "megaste") == 0 ? ST_MODEL_MEGA_STE : ST_MODEL_STE,
     };
+#ifdef ST_TT
+    /* tt_host (an ST_TT build): ST_MODEL=tt the TT030 (the default here),
+     * ST_TTRAM=<MB> its TT-RAM (4 unset, 0 none)
+     */
+    if (!getenv("ST_MODEL") || strcmp(getenv("ST_MODEL"), "tt") == 0) {
+        cfg.model = ST_MODEL_TT;
+        cfg.tt_ram_size = (getenv("ST_TTRAM") ? atoi(getenv("ST_TTRAM")) : 4) * 1024 * 1024;
+        cfg.tt_ram = cfg.tt_ram_size ? malloc(cfg.tt_ram_size) : NULL;
+    }
+#endif
     cfg.tos = load_file(argv[1], &cfg.tos_size);
     if (cfg.tos == NULL) {
         return 1;

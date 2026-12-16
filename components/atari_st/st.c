@@ -16,6 +16,10 @@
 #define SV_VBCLOCK      0x462
 #define SV_HZ_200       0x4BA
 #define SV_MEMVAL3      0x51A
+#ifdef ST_TT
+#define SV_RAMTOP       0x5A4           /* the TT-RAM's end (TOS 3), valid with... */
+#define SV_RAMVALID     0x5A8           /* ...$1357BD13 here */
+#endif
 
 #define BUS_ERROR_ADDRESSES     24      /* distinct addresses logged */
 #define BUS_ERROR_REPORT_FRAMES 250     /* summary at most every ~5 s */
@@ -102,7 +106,7 @@ void m68k_host_exception(unsigned int vector)
         return;
     }
     uint32_t sp = m68k_get_reg(NULL, M68K_REG_A7);
-    uint32_t args = (st_peek16(sp) & 0x2000) ? sp + 6 : m68k_get_reg(NULL, M68K_REG_USP);
+    uint32_t args = (st_peek16(sp) & 0x2000) ? sp + ST_EXC_FRAME : m68k_get_reg(NULL, M68K_REG_USP);
     if (st_peek16(args) == 0) {
         st.mpb = st_peek32(args + 2);
     }
@@ -148,7 +152,12 @@ void m68k_host_halted(void)
 
 void st_update_irq(void)
 {
+#ifdef ST_TT
+    bool mfp_level = mfp_irq() || (st.model == ST_MODEL_TT && ttmfp_irq());   /* (both MFPs at 6) */
+    int level = mfp_level ? ST_IRQ_MFP :
+#else
     int level = mfp_irq() ? ST_IRQ_MFP :
+#endif
                 st.vbl_pending ? ST_IRQ_VBL :
                 st.hbl_pending ? ST_IRQ_HBL : 0;
     if (level != st.irq_level) {
@@ -208,6 +217,7 @@ int st_e_wait(int fixed)
  * internal steps ends at mid-slot, where the next one's starting gap fits
  * (pairing, Musashi's M68K_BUS_SLOTS: exg + bra 16, not 20)
  */
+#ifndef ST_TT
 static void slot_gaps(uint8_t *cycles)
 {
     for (int op = 0; op < 0x10000; op++) {
@@ -232,6 +242,7 @@ static void slot_gaps(uint8_t *cycles)
         }
     }
 }
+#endif
 
 #define HBL_ACK 20      /* (bus cycles into an interrupt's exception) */
 
@@ -255,7 +266,12 @@ static int int_ack(int level)
      */
     switch (level) {
     case ST_IRQ_MFP:
+#ifdef ST_TT
+        /* (the ST's MFP first, then the TT-MFP) */
+        vector = st.model == ST_MODEL_TT && !mfp_irq() && ttmfp_irq() ? ttmfp_ack() : mfp_ack();
+#else
         vector = mfp_ack();
+#endif
         st_cpu_wait(12);
         break;
     case ST_IRQ_VBL:
@@ -337,8 +353,16 @@ bool st_init(const st_config_t *config)
     const uint8_t *tos = config->tos;
     uint32_t base = ((uint32_t)tos[8] << 24) | (tos[9] << 16) | (tos[10] << 8) | tos[11];
 
+#ifdef ST_TT
+    bool tos_size_ok = config->tos_size == 192 * 1024 || config->tos_size == 256 * 1024;
+    if (config->model == ST_MODEL_TT) {
+        tos_size_ok = config->tos_size == 512 * 1024 && base == 0xE00000;   /* (TOS 3.06) */
+    }
+    if (tos[0] != 0x60 || (base != 0xE00000 && base != 0xFC0000) || !tos_size_ok) {
+#else
     if (tos[0] != 0x60 || (base != 0xE00000 && base != 0xFC0000) ||
         (config->tos_size != 192 * 1024 && config->tos_size != 256 * 1024)) {
+#endif
         ST_LOGW("unsupported TOS image (base $%06lx, %lu bytes)",
                 (unsigned long)base, (unsigned long)config->tos_size);
         return false;
@@ -361,11 +385,23 @@ bool st_init(const st_config_t *config)
     st.any_resolution = config->any_resolution;
     st.model = config->model;
     st.blitter = !config->no_blitter && st.model != ST_MODEL_ST;     /* (an ST has none) */
+#ifdef ST_TT
+    st.tt_ram = config->tt_ram;
+    st.tt_ram_size = config->tt_ram != NULL ? config->tt_ram_size : 0;
+    if (st.model == ST_MODEL_TT) {
+        st.blitter = false;             /* (the TT has none) */
+    }
+#endif
     st.start_resolution = config->start_resolution;
     st.resolution_changed = config->resolution_changed;
     st.desktop_resolution = -1;
     st.cpu_speed = st.cpu_speed_want = ST_CPU_SPEED_8MHZ;
     st.cpu_speed_max = config->max_cpu_speed;
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        st.cpu_speed = st.cpu_speed_want = 4 * ST_CPU_SPEED_8MHZ;   /* (32 MHz) */
+    }
+#endif
 
     /* Word-swapped working copy of the ROM */
     for (uint32_t i = 0; i < st.rom_size; i += 2) {
@@ -380,7 +416,13 @@ bool st_init(const st_config_t *config)
     gemdos_init(config->hd_path, config->hd_boot);
 
     m68k_init();
+#ifdef ST_TT
+    /* The TT's 68030 with its MMU, and the 68882 beside it */
+    m68k_set_cpu_type(M68K_CPU_TYPE_68030);
+    m68k_set_fpu(st.model == ST_MODEL_TT);
+#else
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
+#endif
     static void *own_tables;
     void *tables = config->opcode_tables;
     if (tables == NULL) {
@@ -391,15 +433,27 @@ bool st_init(const st_config_t *config)
     }
     if (tables != NULL) {
         m68k_use_table_copies(tables);
+#ifndef ST_TT
         slot_gaps((uint8_t *)tables + 0x10000 * sizeof(void *));
+#endif
         m68k_cycles_changed();          /* (Musashi's packed table, the S3's: these cycles) */
         ST_LOGI("68000 tables copied%s", m68k_packed_dispatch() ? ", packed (a handler and its cycles a word)" : "");
     }
     m68k_set_int_ack_callback(int_ack);
     m68k_set_reset_instr_callback(reset_instruction);
 
+#ifdef ST_TT
+    const char *model_name = st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE";
+    if (st.model == ST_MODEL_TT) {
+        model_name = "TT030";
+        ST_LOGI("TT030: 68030 at 32 MHz, %lu KB TT-RAM", (unsigned long)(st.tt_ram_size / 1024));
+    }
+    ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
+            model_name, tos[2], tos[3],
+#else
     ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
             st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE", tos[2], tos[3],
+#endif
             (unsigned long)base, (unsigned long)(st.ram_size / 1024),
             st.boot_monitor == ST_MONITOR_MONO ? "mono" : "color",
             st.any_resolution ? ", any resolution" : "");
@@ -451,6 +505,19 @@ void st_reset(void)
     write_long(SV_MEMVAL3, 0x5555AAAA);
     st.ram[SV_MEMCNTLR ^ 1] = st.mmu_config;
     write_long(SV_PHYSTOP, st.ram_size);
+#ifdef ST_TT
+    /* The TT-RAM as after a warm reset too: TOS 3.06 takes ramtop when
+     * ramvalid says so, without probing for the RAM's end
+     */
+    if (st.model == ST_MODEL_TT) {
+        if (st.tt_ram_size) {
+            memset(st.tt_ram, 0, st.tt_ram_size);
+            write_long(SV_RAMTOP, TT_RAM_START + st.tt_ram_size);
+            write_long(SV_RAMVALID, 0x1357BD13);
+        }
+        tt_reset();
+    }
+#endif
 
     st.hbl_pending = false;
     st.hbl_acked_next = false;
@@ -524,6 +591,16 @@ static void run_to(int bus)
             mfp_sync(now);
             event = mfp_next_event();
         }
+#ifdef ST_TT
+        if (st.model == ST_MODEL_TT) {
+            uint64_t tt_event = ttmfp_next_event();
+            if (tt_event <= now) {
+                ttmfp_sync(now);
+                tt_event = ttmfp_next_event();
+            }
+            event = tt_event < event ? tt_event : event;
+        }
+#endif
         int limit = cycles;
         if (event - st.line_bus < (uint64_t)st.line_cycles) {
             /* (on the 4-cycle grid: Musashi rounds the slice's remaining
@@ -680,6 +757,11 @@ void st_run_frame(void)
         st.e_phase = (st.e_phase + st.line_cycles) % 10;
         blitter_line_end();
         mfp_sync(st.line_bus);              /* (the line's end: the next one's start) */
+#ifdef ST_TT
+        if (st.model == ST_MODEL_TT) {
+            ttmfp_sync(st.line_bus);
+        }
+#endif
         acia_advance(st.line_cycles);
         fdc_advance(st.line_cycles);
         audio_sync();

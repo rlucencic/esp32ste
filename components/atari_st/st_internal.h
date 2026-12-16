@@ -57,6 +57,17 @@ bool ahdi_partition_space(const diskspace_disk_t *disk, uint64_t base, uint64_t 
 
 enum { MFP_TIMER_A, MFP_TIMER_B, MFP_TIMER_C, MFP_TIMER_D };
 
+/* The exception frame a trap leaves under its arguments: the 68000's 6
+ * bytes (SR, PC), the 68030's 8 (and the format word): an ST_TT build's
+ * CPU is always the 68030
+ */
+#ifdef ST_TT
+#define ST_EXC_FRAME        8
+#define TT_RAM_START        0x01000000u
+#else
+#define ST_EXC_FRAME        6
+#endif
+
 typedef struct {
     /* Memory. RAM and ROM are stored with each 16-bit word in host order,
      * so a word read is a plain load and byte n lives at index n ^ 1.
@@ -71,6 +82,10 @@ typedef struct {
     uint32_t rom_base;
     uint32_t rom_size;
     uint8_t *cart;                  /* cartridge at $FA0000, same word order */
+#ifdef ST_TT
+    uint8_t *tt_ram;                /* the TT's TT-RAM at $01000000, same word order */
+    uint32_t tt_ram_size;
+#endif
     uint32_t cart_size;
     uint16_t tos_version;           /* $0162, $0206 */
     bool hd_folder;                 /* a host folder as a GEMDOS drive */
@@ -330,3 +345,26 @@ uint8_t acia_read(uint32_t address);
 void acia_write(uint32_t address, uint8_t value);
 void acia_advance(int cpu_cycles);
 void acia_frame(void);                  /* once a frame: typing */
+
+#ifdef ST_TT
+/* tt.c: the TT's own hardware (ST_TT builds) */
+void tt_reset(void);
+bool tt_io_read8(uint32_t address, uint8_t *value);    /* true: the TT answered */
+bool tt_io_write8(uint32_t address, uint8_t value);
+void tt_get_screen_mode(st_screen_mode_t *mode);
+void tt_render_line_rgb565(int y, uint16_t *dst);
+void tt_render_rgb565(uint16_t *dst, int stride);
+uint32_t tt_screen_signature(void);
+uint32_t tt_line_key(int y);
+#endif
+
+#ifdef ST_TT
+/* tt_mfp.c: the TT-MFP (mfp.c again, at $FFFA81) */
+void ttmfp_reset(void);
+uint8_t ttmfp_read(uint32_t address);
+void ttmfp_write(uint32_t address, uint8_t value);
+void ttmfp_sync(uint64_t now);
+uint64_t ttmfp_next_event(void);
+bool ttmfp_irq(void);
+int ttmfp_ack(void);
+#endif

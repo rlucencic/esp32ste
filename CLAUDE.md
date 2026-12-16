@@ -258,6 +258,80 @@ have it):
   the ST with TOS 1.00 at 100% (8 MHz, 71 Hz high resolution), the Mega
   STE with TOS 2.06 at 16 MHz from its ACSI image's C:; the MaTouch built.
 
+### The TT (`ST_TT` builds: sdltt, 2026-12-16)
+
+The user's request: the TT and the Falcon in `../sdltt`, the machine in
+this core behind a flag. An `ST_TT` build is the core with Musashi as a
+68030 (`M68K_68030`, its MMU, the FPU on: `m68k_set_fpu()`), so its CPU is
+always the 68030; only sdltt and the host's `tt_host` set it. The boards'
+component lists its sources and leaves `tt.c`, `tt_mfp.c` out; sdlste
+compiles them empty. Built without the flag every file's machine code and
+data are what they were (compared object by object against git's, 16
+files, 2026-12-16): keep it so, an `#ifdef ST_TT` alternative beside the
+original code, not a rewritten one.
+
+- `ST_MODEL_TT` (`st.h`), `st_config_t.tt_ram`/`tt_ram_size`: TOS 3.06,
+  512 KB at $E00000 (`st_init()` takes that size for the TT only), the
+  68030 at 32 MHz (`cpu_speed` 4 x 8 MHz; Musashi's 68030 timing, the
+  frame loop the STE's), no blitter (the TT has none: TOS 3.06 probes
+  $FF8A00 and gets its bus error). At reset TT-RAM's `ramtop` ($5A4) and
+  `ramvalid` ($5A8 = $1357BD13) as after a warm reset, as ST-RAM's
+  `memvalid`: TOS takes the size without probing.
+- `mem.c`: a 68030's addresses are 32 bits. The slow paths (`tt_address()`):
+  TT-RAM from $01000000, the 24-bit space again at $FF000000, bus errors
+  between (VME too); words and longs at odd addresses (the 68030 allows
+  them) a byte at a time; the peek/poke and `st_ram_read/write` helpers
+  reach TT-RAM (TOS 3 loads programs there: the folder drive's buffers).
+- `ST_EXC_FRAME`: a trap's arguments 8 bytes above the stack pointer on the
+  68030 (the format word), 6 on the 68000: the folder drive's trap hook and
+  the Getmpb watch.
+- `tt.c` (the TT's I/O, hooked first in `io.c`'s entry points; `video.c`'s
+  picture functions call its own): the TT shifter (video base, $FF8260 and
+  $FF8262: bits 10-8 the mode, 3-0 the bank; the 256-entry palette at
+  $FF8400 as $0RGB, the ST palette a window on the bank in the STE's bit
+  order), every mode drawn at its size (ST Low 320 x 200, ST Medium 640 x
+  200, ST High 640 x 400, TT Medium 640 x 480, TT Low 320 x 480 with 8
+  planes, TT High 1280 x 960; the frame as the registers are, no raster
+  model, every line drawn each frame); the MC146818 ($FF8961/$FF8963: the
+  host's time, binary or BCD, the year since 1968, NVRAM with its checksum,
+  kept across resets); the SCU; the configuration switches at $FF9200
+  (TOS 3's `_SWI`: $FF); register-level SCC ($FF8C80) and its DMA
+  ($FF8C00-$FF8C1F), SCSI DMA ($FF8700) and an NCR 5380 ($FF8780) with no
+  target on the bus.
+- `tt_mfp.c`: the TT-MFP ($FFFA81) is `mfp.c` compiled again with its
+  functions renamed (mfp.c decodes a register by the address's low six
+  bits: the same there); both MFPs at level 6, the ST's acknowledged first;
+  `run_to()` stops the CPU at either's next event.
+- **A multisync monitor** (the user's call: every TT mode, as on the ST and
+  STE): the monochrome-detect line (the MFP's GPIP 7) follows the TT
+  shifter's mode, monochrome in TT High alone (`tt.c`'s
+  `monitor_follows()`; video.c's STE multisync code stays out of the TT's
+  way). TOS 3.06's VBL handler watches that line and resets through
+  `swv_vec` ($46E) when it disagrees with the mode: with the colour line,
+  TT High lasted a frame and the TT rebooted into ST Low.
+- `tos_patch.c` for 3.06 (`ST_TT` only): the four ROM chips' CRC check
+  skipped (`bra.w` past it, $007D4; the STE's clock patch matches 3.06's
+  code too and the copy failed its CRCs), the 80 s spin-up wait as 2.06's
+  ($009A2, with the folder drive or an image), and every resolution in
+  Set Preferences (`any_resolution`): the desktop's table of allowed modes
+  at $94CC filled for all six (the monitor's test at $33DFE always the
+  colour path, the fill $33E14 six bytes), and GEM's start ($E066D4) no
+  longer keeps TT High once in it ($066EC) or turns a request for it into
+  ST Low ($06704).
+- The host's `tt_host` (`make -C components/atari_st/host tt`, objects in
+  `build-tt/`): `ST_MODEL=tt` (the default there), `ST_TTRAM=<MB>` (4).
+  TOS 3.06's bring-up went through it: each stop a bus error in a probe TOS
+  doesn't catch (the DIP switches, the SCC's DMA control at $FF8C14) or a
+  poll of hardware that never answers (the TT-MFP's timer), found with
+  `ST_STOP`/`ST_RING` at TOS's crash handler ($E0121C: its own Pterm traps
+  into itself before GEMDOS is up, so $380's record shows only the last
+  trip) and `ST_PCLOG` at the code writing $FF8262.
+- Checked (2026-12-16): TOS 3.06 to its desktop with 4 MB ST-RAM and 4 MB
+  TT-RAM (memory test, folder drive C:), all six resolutions chosen in Set
+  Preferences and shown, TT High left again for TT Medium; sdltt at
+  99-100% of real time (emulation 22-23% of a core). What's left: sdltt's
+  TODO.md.
+
 ### The emulator core (`components/atari_st`)
 
 - RAM/ROM stored with each 16-bit word in host order (byte n at index n^1).

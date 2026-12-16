@@ -87,6 +87,11 @@ static bool megaste_write(uint32_t a, uint8_t v)
 void st_io_reset(void)
 {
     mfp_reset();
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        ttmfp_reset();
+    }
+#endif
     audio_reset();
     blitter_reset();
     video_reset();
@@ -122,6 +127,12 @@ void st_io_wait(uint32_t a)
 
 uint8_t st_io_read8(uint32_t a)
 {
+#ifdef ST_TT
+    uint8_t tv;
+    if (st.model == ST_MODEL_TT && tt_io_read8(a, &tv)) {
+        return tv;                          /* (the TT's own: tt.c) */
+    }
+#endif
     /* The MMU's block answers in full, $ff without a register (as Hatari's
      * STE: tools/ioprobe.py; Utopos reads $ff8007, the Falcon's, and stopped
      * on the bus error)
@@ -188,12 +199,24 @@ uint8_t st_io_read8(uint32_t a)
  */
 bool st_io_byte_read_faults(uint32_t a)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT && ((a >= 0xFF8200 && a <= 0xFF85FF) || (a >= 0xFFFA80 && a <= 0xFFFABF))) {
+        return false;                       /* (tt.c's: the TT-MFP's even bytes fault there) */
+    }
+#endif
     return in_range(a, 0xFF8600, 0xFF8607) || a == 0xFF9200 ||
            (in_range(a, 0xFFFA00, 0xFFFA3F) && !(a & 1));
 }
 
 void st_io_write16(uint32_t a, uint16_t v)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        st_io_write8(a, v >> 8);            /* (the TT's palettes a byte at a time: tt.c) */
+        st_io_write8(a + 1, v & 0xFF);
+        return;
+    }
+#endif
     if (st.blitter && in_range(a, 0xFF8A00, 0xFF8A3F)) {
         blitter_write16(a, v);
         return;
@@ -208,6 +231,11 @@ void st_io_write16(uint32_t a, uint16_t v)
 
 void st_io_write8(uint32_t a, uint8_t v)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT && tt_io_write8(a, v)) {
+        return;
+    }
+#endif
     if (in_range(a, 0xFF8000, 0xFF800F)) {
         if (a == 0xFF8001) {
             st.mmu_config = v;

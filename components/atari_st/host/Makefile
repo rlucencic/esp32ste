@@ -20,6 +20,35 @@ M68K_OBJS := $(patsubst $(MUSASHI)/%.c,$(BUILD)/m68k/%.o,$(M68K_SRCS)) \
              $(BUILD)/emudbg.o $(BUILD)/emudbg_posix.o
 DS_OBJS   := $(BUILD)/diskspace_fat.o
 
+# The TT030 (ST_TT, a 68030: sdltt's build): build-tt/tt_host <tos306.img> ...,
+# its own objects (no 68000 bus slots, prefetch or fault address there)
+TT_BUILD  := build-tt
+TT_CFLAGS := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_68030 -DST_TT -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include
+TT_OBJS   := $(patsubst $(ST)/%.c,$(TT_BUILD)/st/%.o,$(ST_SRCS)) \
+             $(patsubst $(MUSASHI)/%.c,$(TT_BUILD)/m68k/%.o,$(M68K_SRCS)) \
+             $(TT_BUILD)/emudbg.o $(TT_BUILD)/emudbg_posix.o $(TT_BUILD)/diskspace_fat.o
+
+tt: $(TT_BUILD)/tt_host
+
+$(TT_BUILD)/tt_host: host_main.c $(TT_OBJS)
+	$(CC) $(TT_CFLAGS) $^ -lm -lpthread -o $@
+
+$(TT_BUILD)/st/%.o: $(ST)/%.c $(wildcard $(ST)/*.h $(ST)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(TT_CFLAGS) -c $< -o $@
+
+$(TT_BUILD)/m68k/%.o: $(MUSASHI)/%.c $(MUSASHI)/m68kconf.h $(EMUDBG)/include/emudbg.h $(wildcard $(MUSASHI)/musashi/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(TT_CFLAGS) -w -c $< -o $@
+
+$(TT_BUILD)/emudbg.o $(TT_BUILD)/emudbg_posix.o: $(TT_BUILD)/%.o: $(EMUDBG)/%.c $(EMUDBG)/include/emudbg.h
+	@mkdir -p $(dir $@)
+	$(CC) $(TT_CFLAGS) -c $< -o $@
+
+$(TT_BUILD)/diskspace_fat.o: $(DISKSPACE)/fat.c
+	@mkdir -p $(dir $@)
+	$(CC) $(TT_CFLAGS) -c $< -o $@
+
 run: $(BUILD)/st_host
 	./$(BUILD)/st_host $(TOS) $(FRAMES) $(BUILD)/screen.ppm $(RAM_KB) $(MONITOR)
 	sips -s format png $(BUILD)/screen.ppm --out $(BUILD)/screen.png >/dev/null

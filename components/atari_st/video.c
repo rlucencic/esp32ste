@@ -534,7 +534,11 @@ void video_start_frame(void)
         s_geometry++;
     }
     glue.wide = glue.tall = false;
+#ifdef ST_TT
+    if (st.any_resolution && st.model != ST_MODEL_TT) {    /* (the TT's monitor follows its own shifter: tt.c) */
+#else
     if (st.any_resolution) {
+#endif
         st_set_monitor(mode == 2 ? ST_MONITOR_MONO : ST_MONITOR_COLOR);
     }
     vid.frame_base = ((uint32_t)vid.base_hi << 16) | (vid.base_mid << 8) | (vid.base_lo & 0xFE);
@@ -703,6 +707,12 @@ void video_write(uint32_t a, uint8_t v)
 
 void st_get_screen_mode(st_screen_mode_t *mode)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        tt_get_screen_mode(mode);           /* (the TT shifter's: tt.c) */
+        return;
+    }
+#endif
     if (s_bordered && vid.frame_mode != 2) {
         int planes = vid.frame_mode == 0 ? 4 : 2;
         *mode = (st_screen_mode_t){ BORDERED_W * (planes == 4 ? 1 : 2), BORDERED_H, planes, vid.hz };
@@ -988,6 +998,12 @@ static void draw_row(int y, uint16_t *dst, const st_screen_mode_t *mode)
 
 void st_render_line_rgb565(int y, uint16_t *dst)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        tt_render_line_rgb565(y, dst);
+        return;
+    }
+#endif
     st_screen_mode_t mode;
     st_get_screen_mode(&mode);
     draw_row(y, dst, &mode);
@@ -995,6 +1011,12 @@ void st_render_line_rgb565(int y, uint16_t *dst)
 
 void st_render_rgb565(uint16_t *dst, int stride)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        tt_render_rgb565(dst, stride);
+        return;
+    }
+#endif
     st_screen_mode_t mode;
     st_get_screen_mode(&mode);
     for (int y = 0; y < mode.height; y++, dst += stride) {
@@ -1005,11 +1027,21 @@ void st_render_rgb565(uint16_t *dst, int stride)
 /* Every term only grows: a change anywhere gives another value */
 uint32_t st_screen_signature(void)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        return tt_screen_signature();
+    }
+#endif
     return s_geometry + s_pal_changes + video_window.total;
 }
 
 uint32_t st_line_key(int y)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        return tt_line_key(y);
+    }
+#endif
     st_screen_mode_t mode;
     st_get_screen_mode(&mode);
     uint32_t key = s_geometry;

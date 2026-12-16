@@ -42,6 +42,14 @@ typedef enum {
     ST_MODEL_STE,
     ST_MODEL_ST,
     ST_MODEL_MEGA_STE,
+#ifdef ST_TT
+    /* The TT030 (sdltt only: an ST_TT build, Musashi's M68K_68030): a
+     * 68030 at 32 MHz, TOS 3.06 at $E00000 (512 KB), TT-RAM at $01000000,
+     * the TT shifter, a second MFP, the SCC, the MC146818, SCSI (tt.c); no
+     * blitter or joypad ports
+     */
+    ST_MODEL_TT,
+#endif
 } st_model_t;
 
 typedef enum {
@@ -54,7 +62,7 @@ typedef struct {
     uint8_t *ram;           /* ram_size bytes */
     uint32_t ram_size;      /* 512 KB, 1, 2, 2.5 or 4 MB */
     const uint8_t *tos;     /* TOS image as dumped (big-endian) */
-    uint32_t tos_size;      /* 192 KB (at $FC0000) or 256 KB (at $E00000) */
+    uint32_t tos_size;      /* 192 KB (at $FC0000) or 256 KB (at $E00000); the TT's 512 KB */
     uint8_t *rom;           /* tos_size bytes: working copy of the ROM */
     st_monitor_t monitor;   /* monitor at power-on */
 
@@ -104,6 +112,14 @@ typedef struct {
      * no limit
      */
     unsigned max_cpu_speed;
+
+#ifdef ST_TT
+    /* The TT's TT-RAM (fast RAM at $01000000), tt_ram_size bytes (a
+     * multiple of 1 MB), or none (NULL, 0)
+     */
+    uint8_t *tt_ram;
+    uint32_t tt_ram_size;
+#endif
 } st_config_t;
 
 typedef struct {

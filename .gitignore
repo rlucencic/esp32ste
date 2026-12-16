@@ -2,6 +2,7 @@ build/
 build-tab5/
 build-idf6/
 build-tab5-idf6/
+build-tt/
 managed_components/
 sdkconfig
 sdkconfig.old

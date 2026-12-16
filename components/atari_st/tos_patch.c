@@ -208,6 +208,50 @@ static const patch_block_t tos206_crc_blocks[] = {
     BLOCK(0x007F6, t206_crc_old, t206_crc_new),
 };
 
+#ifdef ST_TT
+/* The TT's TOS 3.06 (ST_TT builds): the same 80 s spin-up wait as 2.06
+ * (move.l #16000,d7), and the four ROM chips' CRCs checked at every boot
+ * (move.l #$1FFFE,d7 begins it): skipped to its end, bra.w $E00886
+ */
+static const patch_block_t tos306_hd_blocks[] = {
+    BLOCK(0x009A2, t206_hdwait_old, t206_hdwait_new),
+};
+
+static const uint8_t t306_crc_old[] = { 0x2E, 0x3C, 0x00, 0x01, 0xFF, 0xFE };   /* move.l #$1FFFE,d7 */
+static const uint8_t t306_crc_new[] = { 0x60, 0x00, 0x00, 0xB0, 0x4E, 0x71 };   /* bra.w $E00886; nop */
+
+static const patch_block_t tos306_crc_blocks[] = {
+    BLOCK(0x007D4, t306_crc_old, t306_crc_new),
+};
+
+/* TOS 3.06's Set Preferences offers the resolutions its table at $94CC
+ * allows (ST Low, ST Medium, ST High, TT Low, TT High, TT Medium: a byte
+ * each): with TT video, TT High alone on the monochrome monitor ($831A = 5),
+ * else the first four and TT Medium. All six, as on a multisync monitor
+ * (the user's call, 2026-12-16): the monitor's test always takes the colour
+ * path (bne.s -> bra.s), which then fills all six bytes, not four. And GEM's
+ * start (the VDI's resolution routine at $E066D4) keeps TT High once in it
+ * (beq) and turns a request for it into ST Low (move.w from $E066BC): both
+ * taken out, so TT High can be chosen and left (tt.c's monitor follows the
+ * mode, which TOS's VBL handler checks)
+ */
+static const uint8_t t306_mono_old[] = { 0x66, 0x0A };                  /* bne.s (not mono) */
+static const uint8_t t306_mono_new[] = { 0x60, 0x0A };                  /* bra.s */
+static const uint8_t t306_fill_old[] = { 0x3F, 0x3C, 0x00, 0x04 };      /* move.w #4,-(a7) */
+static const uint8_t t306_fill_new[] = { 0x3F, 0x3C, 0x00, 0x06 };      /* move.w #6,-(a7) */
+
+static const uint8_t t306_keep_old[] = { 0x67, 0x36 };                  /* beq.s keep (in TT High) */
+static const uint8_t t306_high_old[] = { 0x66, 0x04 };                  /* bne.s (not TT High: as asked) */
+static const uint8_t t306_high_new[] = { 0x60, 0x04 };                  /* bra.s */
+
+static const patch_block_t tos306_blocks[] = {
+    BLOCK(0x33DFE, t306_mono_old, t306_mono_new),
+    BLOCK(0x33E14, t306_fill_old, t306_fill_new),
+    BLOCK(0x066EC, t306_keep_old, nop),
+    BLOCK(0x06704, t306_high_old, t306_high_new),
+};
+#endif
+
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 static const tos_patch_t patches[] = {
@@ -231,6 +275,14 @@ static const tos_patch_t patches[] = {
       tos206_hd_blocks, COUNT(tos206_hd_blocks), 0, 0, 0, 0, NULL },
     { 0x0206, FEATURE_ALWAYS, "no ROM CRC check",
       tos206_crc_blocks, COUNT(tos206_crc_blocks), 0, 0, 0, 0, NULL },
+#ifdef ST_TT
+    { 0x0306, FEATURE_ANY_RESOLUTION, "all resolutions in Set Preferences",
+      tos306_blocks, COUNT(tos306_blocks), 0, 0, 0, 0, NULL },
+    { 0x0306, FEATURE_NO_HD_WAIT, "no hard disk spin-up wait",
+      tos306_hd_blocks, COUNT(tos306_hd_blocks), 0, 0, 0, 0, NULL },
+    { 0x0306, FEATURE_ALWAYS, "no ROM CRC check",
+      tos306_crc_blocks, COUNT(tos306_crc_blocks), 0, 0, 0, 0, NULL },
+#endif
 };
 
 static void put32(uint8_t *p, uint32_t v)

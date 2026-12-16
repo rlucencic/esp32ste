@@ -1163,7 +1163,7 @@ static void native_gemdos(void)
 {
     uint32_t sp = m68k_get_reg(NULL, M68K_REG_A7);
     uint16_t sr = st_peek16(sp);
-    uint32_t args = (sr & 0x2000) ? sp + 6 : m68k_get_reg(NULL, M68K_REG_USP);
+    uint32_t args = (sr & 0x2000) ? sp + ST_EXC_FRAME : m68k_get_reg(NULL, M68K_REG_USP);
     int32_t ret = 0;
 
     switch (gemdos_call(args, &ret)) {
