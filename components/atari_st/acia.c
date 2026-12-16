@@ -276,6 +276,11 @@ static time_t monotonic_seconds(void)
  * TOS's date range. A guest-set clock advances independently of NTP. */
 time_t ikbd_clock_now(void)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        return tt_rtc_now();                /* (the TT's clock is its MC146818: tt_rtc.c) */
+    }
+#endif
     LOCK();
     time_t offset = ikbd.clock_offset;
     time_t epoch = ikbd.clock_epoch;

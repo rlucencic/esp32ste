@@ -11,8 +11,7 @@
  *   $FF8400-$FF85FF  the TT palette, 256 entries of $0RGB (4 bits a gun)
  *   $FF8700-$FF871F  the SCSI DMA controller and $FF8780-$FF878F the NCR
  *                    5380: tt_scsi.c, with esp32emu's SCSI disks
- *   $FF8960-$FF8963  the MC146818 clock ($FF8961 the register, $FF8963 its
- *                    data): the host's time, 50 bytes of NVRAM
+ *   $FF8960-$FF8963  the MC146818 clock: tt_rtc.c
  *   $FF8C00-$FF8C1F  the SCC's DMA: address, count, control ($FF8C14), kept
  *   $FF8C80-$FF8C87  the SCC (odd bytes): its registers kept, the
  *                    transmitters always empty
@@ -46,10 +45,6 @@ static struct {
     uint16_t palette[256];          /* $FF8400: $0RGB */
     uint32_t changes;               /* the picture's writes (palette, mode, base): the signature */
 
-    /* The MC146818 */
-    uint8_t rtc_index;
-    uint8_t rtc[64];
-
     /* The SCC: two channels' write registers, the register pointers */
     uint8_t scc_wr[2][16];
     uint8_t scc_ptr[2];
@@ -59,18 +54,6 @@ static struct {
 } tt;
 
 static void monitor_follows(void);
-
-/* ---- The NVRAM's checksum: bytes 62 and 63 over 14-61, as TOS checks ---- */
-
-static void rtc_checksum(void)
-{
-    uint8_t sum = 0;
-    for (int i = 14; i < 62; i++) {
-        sum += tt.rtc[i];
-    }
-    tt.rtc[62] = ~sum;
-    tt.rtc[63] = sum;
-}
 
 void tt_reset(void)
 {
@@ -84,15 +67,6 @@ void tt_reset(void)
     memset(tt.scu, 0, sizeof(tt.scu));
     tt.scu[(0xFF8E09 - 0xFF8E01) >> 1] = 0x01;
     tt.changes++;
-    /* The clock and its NVRAM keep their contents across resets (a
-     * battery); at power-on binary, 24 hours, the time valid
-     */
-    if (tt.rtc[13] == 0) {
-        memset(tt.rtc, 0, sizeof(tt.rtc));
-        tt.rtc[11] = 0x06;
-        tt.rtc[13] = 0x80;
-        rtc_checksum();
-    }
 }
 
 /* ---- The palette: the TT's $0RGB, the ST window's STE order (each gun's
@@ -194,41 +168,6 @@ static void shifter_write(uint32_t a, uint8_t v)
     tt.changes++;
 }
 
-/* The MC146818: the host's time, in binary or BCD as register B says
- * (bit 2), the year since 1968 (as TOS counts it: the leap years line up)
- */
-static uint8_t rtc_value(int v)
-{
-    return (tt.rtc[11] & 0x04) ? v : (uint8_t)(((v / 10) << 4) | (v % 10));
-}
-
-static uint8_t rtc_read(int r)
-{
-    time_t now = time(NULL);
-    struct tm tm;
-    localtime_r(&now, &tm);
-    switch (r) {
-    case 0: return rtc_value(tm.tm_sec);
-    case 2: return rtc_value(tm.tm_min);
-    case 4: return rtc_value(tm.tm_hour);
-    case 6: return rtc_value(tm.tm_wday + 1);
-    case 7: return rtc_value(tm.tm_mday);
-    case 8: return rtc_value(tm.tm_mon + 1);
-    case 9: return rtc_value(tm.tm_year - 68);
-    case 10: return tt.rtc[10] & 0x7F;      /* (no update in progress) */
-    case 12: return 0;
-    case 13: return 0x80;                   /* (the battery's good) */
-    default: return tt.rtc[r & 63];
-    }
-}
-
-static void rtc_write(int r, uint8_t v)
-{
-    if (r >= 10 && r != 12 && r != 13) {    /* (the time itself stays the host's) */
-        tt.rtc[r & 63] = v;
-    }
-}
-
 /* The SCC (channel 0 A, 1 B): a write to the control port sets the register
  * pointer, then the next one writes that register (WR0's bits 5-3 = 001:
  * the upper eight); reads of RR0 say the transmitter's empty and the
@@ -289,7 +228,7 @@ bool tt_io_read8(uint32_t a, uint8_t *v)
         return true;                        /* (tt_scsi.c) */
     }
     if (a >= 0xFF8960 && a <= 0xFF8963) {
-        *v = a == 0xFF8963 ? rtc_read(tt.rtc_index) : a == 0xFF8961 ? tt.rtc_index : 0xFF;
+        *v = tt_rtc_read(a);                /* (tt_rtc.c) */
         return true;
     }
     if (a >= 0xFF8C00 && a <= 0xFF8C1F) {
@@ -341,11 +280,7 @@ bool tt_io_write8(uint32_t a, uint8_t v)
         return true;
     }
     if (a >= 0xFF8960 && a <= 0xFF8963) {
-        if (a == 0xFF8961) {
-            tt.rtc_index = v & 63;
-        } else if (a == 0xFF8963) {
-            rtc_write(tt.rtc_index, v);
-        }
+        tt_rtc_write(a, v);
         return true;
     }
     if (a >= 0xFF8C00 && a <= 0xFF8C1F) {

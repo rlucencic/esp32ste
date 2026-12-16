@@ -292,11 +292,27 @@ original code, not a rewritten one.
   order), every mode drawn at its size (ST Low 320 x 200, ST Medium 640 x
   200, ST High 640 x 400, TT Medium 640 x 480, TT Low 320 x 480 with 8
   planes, TT High 1280 x 960; the frame as the registers are, no raster
-  model, every line drawn each frame); the MC146818 ($FF8961/$FF8963: the
-  host's time, binary or BCD, the year since 1968, NVRAM with its checksum,
-  kept across resets); the SCU; the configuration switches at $FF9200
+  model, every line drawn each frame); the SCU; the configuration switches at $FF9200
   (TOS 3's `_SWI`: $FF); register-level SCC ($FF8C80) and its DMA
   ($FF8C00-$FF8C1F).
+- `tt_rtc.c` (2026-12-17, after esp32pc's `rtc.c`): the MC146818 at
+  $FF8961/$FF8963. The time is the host's plus an offset that setting it
+  moves (TOS 3.06 raises SET in B, writes binary 24-hour fields with the
+  year counted from 1968, clears SET; a field alone moves it too), so a
+  time set on the TT stays set (`st_tt_clock_offset()`; sdltt keeps it);
+  binary or BCD, 12 or 24 hours as B says; register A's update in
+  progress the last 244 us of each emulated second; interrupts on the
+  TT-MFP's GPIP 6 (low): periodic at A's rate, the alarm (1, 3, 5; $C0 and
+  up any), the update's end, looked at each line, register C cleared by
+  its read. The NVRAM (14-63) kept across resets (`st_tt_nvram_get/set()`;
+  sdltt keeps it). On the TT it's the machine's wall clock: acia.c's
+  `ikbd_clock_now()` asks it, so GEMDOS's patched tick and the folder
+  drive's file dates follow it, and setting it refreshes GEMDOS at once.
+  The alarm registers are 1, 3 and 5 only (an odd-register test first
+  took the day and year for alarms: dates read 2096-12-00). Checked with
+  an AUTO probe on the folder drive: Gettime the host's time, Settime
+  2031-05-17 13:45:20 read back by Gettime and GEMDOS, the file it wrote
+  dated so on the host, 98 periodic interrupts in 100 ms at 1024 Hz.
 - `tt_scsi.c` (2026-12-17): the NCR 5380 ($FF8781-$FF878F) as the
   initiator and the SCSI DMA controller ($FF8701-$FF8715), esp32emu's
   `components/scsi` disks on images at IDs 0-6 (`st_scsi_insert()` ...,

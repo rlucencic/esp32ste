@@ -427,3 +427,18 @@ typedef struct {
 } st_scsi_status_t;
 void st_scsi_status(st_scsi_status_t *status);
 #endif
+
+#ifdef ST_TT
+/* ---- The TT's MC146818 across runs (tt_rtc.c) ----
+ *
+ * Its NVRAM (registers 14-63: TOS 3's settings, bytes 62-63 their checksum)
+ * and how far its clock is from the host's, in seconds (moved when the TT
+ * sets the time): read them to keep, set them after st_init() before the
+ * first frame
+ */
+#define ST_TT_NVRAM_SIZE 50
+void st_tt_nvram_get(uint8_t nvram[ST_TT_NVRAM_SIZE]);
+void st_tt_nvram_set(const uint8_t nvram[ST_TT_NVRAM_SIZE]);
+int64_t st_tt_clock_offset(void);
+void st_tt_set_clock_offset(int64_t seconds);
+#endif

@@ -765,6 +765,7 @@ void st_run_frame(void)
 #ifdef ST_TT
         if (st.model == ST_MODEL_TT) {
             ttmfp_sync(st.line_bus);
+            tt_rtc_line(st.line_bus);
         }
 #endif
         acia_advance(st.line_cycles);

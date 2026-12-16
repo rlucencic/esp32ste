@@ -379,3 +379,12 @@ bool tt_scsi_present(void);                 /* any image attached */
 FILE *tt_scsi_file(int id, uint32_t *sectors);   /* an image's file (the boot drive's count), or NULL */
 void ttmfp_set_gpip(int line, bool level);
 #endif
+
+#ifdef ST_TT
+/* tt_rtc.c: the TT's MC146818 */
+uint8_t tt_rtc_read(uint32_t address);
+void tt_rtc_write(uint32_t address, uint8_t value);
+void tt_rtc_line(uint64_t bus_now);         /* each line: its interrupts */
+void tt_rtc_reset(void);
+time_t tt_rtc_now(void);                    /* the clock's time: the TT's wall clock */
+#endif
