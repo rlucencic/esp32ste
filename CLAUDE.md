@@ -273,7 +273,7 @@ original code, not a rewritten one.
 - `ST_MODEL_TT` (`st.h`), `st_config_t.tt_ram`/`tt_ram_size`: TOS 3.06,
   512 KB at $E00000 (`st_init()` takes that size for the TT only), the
   68030 at 32 MHz (`cpu_speed` 4 x 8 MHz; Musashi's 68030 timing, the
-  frame loop the STE's), no blitter (the TT has none: TOS 3.06 probes
+  TT's own frame below), no blitter (the TT has none: TOS 3.06 probes
   $FF8A00 and gets its bus error). At reset TT-RAM's `ramtop` ($5A4) and
   `ramvalid` ($5A8 = $1357BD13) as after a warm reset, as ST-RAM's
   `memvalid`: TOS takes the size without probing.
@@ -291,8 +291,7 @@ original code, not a rewritten one.
   $FF8400 as $0RGB, the ST palette a window on the bank in the STE's bit
   order), every mode drawn at its size (ST Low 320 x 200, ST Medium 640 x
   200, ST High 640 x 400, TT Medium 640 x 480, TT Low 320 x 480 with 8
-  planes, TT High 1280 x 960; the frame as the registers are, no raster
-  model, every line drawn each frame); the SCU; the configuration switches at $FF9200
+  planes, TT High 1280 x 960); the SCU; the configuration switches at $FF9200
   (TOS 3's `_SWI`: $FF); the SCC ($FF8C81-$FF8C87, since 2026-12-17
   esp32emu's Z8530: PCLK 8 MHz, RTxC 3.672 MHz, timed by the bus clock,
   synced each line; its interrupt the 68030's level 5, between the MFPs'
@@ -304,6 +303,31 @@ original code, not a rewritten one.
   interrupts; the host's `ST_SCC_IN=<channel>:<frame>:<text>` types,
   what's sent is printed) and its DMA ($FF8C00-$FF8C1F, kept). The MFPs'
   own USARTs (Modem 1, Serial 1) are still the ST's stub.
+- **The TT's video timing** (2026-12-17, `tt.c`'s `tt_frame_start()`,
+  st.c's `run_line_tt()`): the colour modes (ST Low, Medium and High too)
+  at a 31.5 kHz line and a fixed ~60 Hz frame (Alive 6's TT article: the
+  TT always 60 Hz on its colour monitor; Atari-Forum: a line 1024 clocks
+  of 32 MHz), 521 lines of 257 bus cycles, 59.9 Hz, 480 shown from line
+  33 (ST Low and Medium each line twice); TT High 71 Hz, 1000 lines of
+  113 cycles, 960 shown (its rate assumed: no source found). The rates
+  are the whole numbers sdlemu paces by. The VBL 64 cycles into line 0;
+  display enable the line's three quarters from its eighth; Timer B's
+  event at its end on every scan line shown, in every mode (an MFP read
+  after it sees it, `st_timer_b_due()`; ST Low's 200 lines give 400
+  events: how a real TT counts there unchecked); the video counter
+  ($FF8205-$FF8209) moves along the shown lines. The frame takes the
+  base and the mode as it begins and draws from them; line keys as the
+  STE's (`video_wrote()` into the frame's screen memory, 150 KB in every
+  TT mode, under video.c's 256 KB window; the frame's geometry and the
+  shifter's writes in every key), so the presenter redraws only changed
+  lines. Checked (tt_host): TOS 3.06 boots to its desktop at 60 frames
+  a second (200 ticks of hz_200 every 60 frames); an AUTO probe counted
+  Timer B and hz_200 over 60 VBLs after XBIOS EsetShift: ST Low 400
+  events a frame at 59.7 Hz, TT Medium 480 at 60.0, TT High 960 at 71.0;
+  `ST_KEYCHECK` (now sized for 1280 x 960) through the boot and Set
+  Preferences into TT High, TT Medium and TT Low: no line changed under
+  an unchanged key; sdltt headless 100%, 60.0 frames a second, the
+  emulation 25% of a core (22-23% with the STE's 313 longer lines).
 - `tt_rtc.c` (2026-12-17, after esp32pc's `rtc.c`): the MC146818 at
   $FF8961/$FF8963. The time is the host's plus an offset that setting it
   moves (TOS 3.06 raises SET in B, writes binary 24-hour fields with the

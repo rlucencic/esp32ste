@@ -268,8 +268,8 @@ static void write_ppm(const char *path)
  */
 static struct {
     int w, h;
-    uint32_t keys[400];
-    uint16_t lines[400][640];
+    uint32_t keys[960];                 /* (the TT's High: 1280 x 960) */
+    uint16_t lines[960][1280];
     unsigned long checked, changed, missed;
 } s_keys;
 
@@ -286,7 +286,7 @@ static void key_check(int frame)
         }
         return;
     }
-    uint16_t line[640];
+    static uint16_t line[1280];
     for (int y = 0; y < mode.height; y++) {
         uint32_t key = st_line_key(y);
         st_render_line_rgb565(y, line);

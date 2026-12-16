@@ -20,8 +20,8 @@
  *   $FF9200          the configuration switches (TOS 3's _SWI cookie): $FF
  *   $FFFA80-$FFFABF  the TT-MFP (odd bytes): tt_mfp.c, mfp.c's second copy
  *
- * A first cut (2026-12-16, sdltt's start): enough for TOS 3.06 to find its
- * hardware; the TT's own video timing comes later (sdltt's TODO.md).
+ * Begun 2026-12-16 (sdltt's start) as enough for TOS 3.06 to find its
+ * hardware; the SCC and the TT's own video timing since (2026-12-17).
  */
 #include <string.h>
 #include <time.h>
@@ -45,12 +45,20 @@ static struct {
     uint16_t palette[256];          /* $FF8400: $0RGB */
     uint32_t changes;               /* the picture's writes (palette, mode, base): the signature */
 
-    /* The SCC: two channels' write registers, the register pointers */
     uint8_t scc_dma[32];            /* $FF8C00-$FF8C1F */
 
     uint8_t scu[8];                 /* $FF8E01-$FF8E0F, odd bytes */
 } tt;
 
+struct tt_frame {
+    bool ready;
+    int mode;
+    uint32_t base, line_bytes;
+    int width, height, planes;
+    int hz, lines, line_cycles, first, shown, repeat;   /* repeat: scan lines a picture line */
+    uint32_t geometry;                  /* bumped when the picture's place or shape changes */
+};
+static struct tt_frame tf;
 static void monitor_follows(void);
 
 void tt_reset(void)
@@ -59,6 +67,7 @@ void tt_reset(void)
     tt.mode = TT_MODE_ST_LOW << 8;
     monitor_follows();
     tt.sync = 0;
+    tf.ready = false;
     memset(tt.scc_dma, 0, sizeof(tt.scc_dma));
     memset(tt.scu, 0, sizeof(tt.scu));
     tt.scu[(0xFF8E09 - 0xFF8E01) >> 1] = 0x01;
@@ -99,6 +108,108 @@ static int st_window(uint32_t a)
     return (tt.mode & 15) * 16 + ((a - 0xFF8240) >> 1);
 }
 
+/* ---- The frame: the TT's video timing (2026-12-17) ----
+ *
+ * The colour modes (ST Low, Medium and High too, on the TT's colour
+ * monitor) at a 31.5 kHz line and a fixed 60 Hz frame (Alive 6's TT
+ * article; Atari-Forum: a line 1024 pixel clocks of 32 MHz): 521 lines of
+ * 257 bus cycles, 59.9 Hz; 480 shown from line 33, ST Low and Medium 200
+ * lines each shown twice (400), ST High 400. TT High on the monochrome
+ * monitor: 71 Hz, 1000 lines of 113 cycles, 960 shown from line 20 (its
+ * rate an assumption: no source found). Display enable is the line's
+ * first three quarters from its eighth: Timer B (the ST MFP's event
+ * count) steps at its end on every scan line shown (ST Low's 200 lines
+ * give 400 events: how a real TT counts there unchecked), the video
+ * counter moves along it. The frame takes the base and the mode as it
+ * begins.
+ */
+
+
+static void mode_geometry(int *w, int *h, int *planes);
+
+void tt_frame_start(void)
+{
+    int w, h, planes;
+    mode_geometry(&w, &h, &planes);
+    int mode = tt_mode();
+    uint32_t base = tt.base;
+    if (mode == TT_MODE_TT_HIGH) {
+        tf.hz = 71;
+        tf.lines = 1000;
+        tf.first = 20;
+        tf.repeat = 1;
+    } else {
+        tf.hz = 60;
+        tf.lines = 521;
+        tf.repeat = h == 200 ? 2 : 1;
+        tf.first = 33 + (480 - h * tf.repeat) / 2;
+    }
+    tf.shown = h * tf.repeat;
+    tf.line_cycles = (int)((ST_CPU_HZ + tf.hz * tf.lines / 2) / (tf.hz * tf.lines));   /* (rounded: the rate sdlemu paces by) */
+    uint32_t line_bytes = (uint32_t)w * planes / 8;
+    /* The presenter's line keys: the screen memory the frame shows (video.c's
+     * window, the writes into it counted by video_wrote())
+     */
+    uint32_t len = base < st.ram_size ? h * line_bytes : 0;
+    len = len > st.ram_size - base ? st.ram_size - base : len;
+    len = len > (VIDEO_PIECES << VIDEO_PIECE_SHIFT) ? VIDEO_PIECES << VIDEO_PIECE_SHIFT : len;
+    if (!tf.ready || mode != tf.mode || base != tf.base || len != video_window.len) {
+        video_window.lo = base;
+        video_window.len = len;
+        __atomic_signal_fence(__ATOMIC_RELEASE);
+        tf.geometry++;
+    }
+    tf.mode = mode;
+    tf.base = base;
+    tf.line_bytes = line_bytes;
+    tf.width = w;
+    tf.height = h;
+    tf.planes = planes;
+    tf.ready = true;
+}
+
+int tt_frame_lines(void)
+{
+    return tf.lines;
+}
+
+int tt_line_cycles(void)
+{
+    return tf.line_cycles;
+}
+
+static int de_start(void)
+{
+    return tf.line_cycles / 8;
+}
+
+static int de_end(void)
+{
+    return tf.line_cycles / 8 + tf.line_cycles * 3 / 4;
+}
+
+/* The line's display enable's end (Timer B's event), -1 if it shows nothing */
+int tt_line_de_end(int line)
+{
+    return line >= tf.first && line < tf.first + tf.shown ? de_end() : -1;
+}
+
+/* The video counter: where the shifter reads now */
+static uint32_t video_counter(void)
+{
+    if (!tf.ready || st.line < tf.first) {
+        return tt.base;
+    }
+    if (st.line >= tf.first + tf.shown) {
+        return tf.base + (uint32_t)tf.height * tf.line_bytes;
+    }
+    uint32_t row = (uint32_t)(st.line - tf.first) / tf.repeat;
+    int c = st_bus_cycle_in_line() - de_start();
+    int span = de_end() - de_start();
+    c = c < 0 ? 0 : c > span ? span : c;
+    return (tf.base + row * tf.line_bytes + (uint32_t)((uint64_t)tf.line_bytes * c / span)) & ~1u;
+}
+
 /* ---- Registers ---- */
 
 static uint8_t shifter_read(uint32_t a)
@@ -107,9 +218,9 @@ static uint8_t shifter_read(uint32_t a)
     case 0xFF8201: return tt.base >> 16;
     case 0xFF8203: return tt.base >> 8;
     case 0xFF820D: return tt.base;
-    case 0xFF8205: return tt.base >> 16;    /* (the counter: the frame's base for now) */
-    case 0xFF8207: return tt.base >> 8;
-    case 0xFF8209: return tt.base;
+    case 0xFF8205: return video_counter() >> 16;
+    case 0xFF8207: return video_counter() >> 8;
+    case 0xFF8209: return video_counter();
     case 0xFF820A: return tt.sync;
     case 0xFF8260: return tt_mode() <= TT_MODE_ST_HIGH ? tt_mode() : 0;
     case 0xFF8262: return tt.mode >> 8;
@@ -362,9 +473,10 @@ static void mode_geometry(int *w, int *h, int *planes)
 
 void tt_get_screen_mode(st_screen_mode_t *mode)
 {
-    int w, h, planes;
-    mode_geometry(&w, &h, &planes);
-    *mode = (st_screen_mode_t){ w, h, planes, 50 };
+    if (!tf.ready) {
+        tt_frame_start();
+    }
+    *mode = (st_screen_mode_t){ tf.width, tf.height, tf.planes, tf.hz };
 }
 
 static uint16_t tt_rgb565(uint16_t c)
@@ -375,20 +487,22 @@ static uint16_t tt_rgb565(uint16_t c)
 
 void tt_render_line_rgb565(int y, uint16_t *dst)
 {
-    int w, h, planes;
-    mode_geometry(&w, &h, &planes);
+    if (!tf.ready) {
+        tt_frame_start();
+    }
+    int w = tf.width, h = tf.height, planes = tf.planes;
     if (y < 0 || y >= h) {
         return;
     }
-    uint32_t line_bytes = (uint32_t)w * planes / 8;
-    uint32_t addr = tt.base + (uint32_t)y * line_bytes;
+    uint32_t line_bytes = tf.line_bytes;
+    uint32_t addr = tf.base + (uint32_t)y * line_bytes;
     if (addr + line_bytes > st.ram_size) {
         memset(dst, 0, (size_t)w * sizeof(uint16_t));
         return;
     }
     if (planes == 1) {
         /* Monochrome: colour 0's lowest bit inverts, as on the ST */
-        bool invert = tt.palette[(tt.mode & 15) * 16] & 1;
+        bool invert = tt.palette[(tt.mode & 15) * 16] & 1;     /* (TT High's and ST High's) */
         uint16_t ink = invert ? 0x0000 : 0xFFFF, paper = invert ? 0xFFFF : 0x0000;
         for (int x = 0; x < w; x += 16) {
             uint16_t word = *(const uint16_t *)(st.ram + addr + x / 8);
@@ -419,25 +533,41 @@ void tt_render_line_rgb565(int y, uint16_t *dst)
 
 void tt_render_rgb565(uint16_t *dst, int stride)
 {
-    int w, h, planes;
-    mode_geometry(&w, &h, &planes);
-    for (int y = 0; y < h; y++, dst += stride) {
+    if (!tf.ready) {
+        tt_frame_start();
+    }
+    for (int y = 0; y < tf.height; y++, dst += stride) {
         tt_render_line_rgb565(y, dst);
     }
 }
 
-/* Every frame a new signature and new keys: the whole picture drawn again
- * each time (the desktop's presenter has the time; line keys for the TT's
- * screens later)
+/* Every term only grows: the picture's geometry, its registers' writes
+ * (palette, mode, base) and the writes into its screen memory
  */
 uint32_t tt_screen_signature(void)
 {
-    return st.frames + tt.changes;
+    return tf.geometry + tt.changes + video_window.total;
 }
 
+/* A line's key: the frame's geometry and register writes, and the writes
+ * into the line's 512-byte pieces of screen memory (video_wrote())
+ */
 uint32_t tt_line_key(int y)
 {
-    return st.frames + tt.changes + (uint32_t)y;
+    uint32_t key = tf.geometry + tt.changes;
+    if (!tf.ready || y < 0 || y >= tf.height) {
+        return key;
+    }
+    uint32_t addr = tf.base + (uint32_t)y * tf.line_bytes;
+    if (addr < video_window.lo) {
+        return key;
+    }
+    uint32_t start = addr - video_window.lo, end = start + tf.line_bytes;
+    end = end > video_window.len ? video_window.len : end;
+    for (uint32_t p = start >> VIDEO_PIECE_SHIFT; start < end && p <= (end - 1) >> VIDEO_PIECE_SHIFT; p++) {
+        key += video_window.written[p];
+    }
+    return key;
 }
 
 #else

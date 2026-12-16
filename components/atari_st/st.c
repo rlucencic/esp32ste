@@ -666,6 +666,16 @@ static const int s_de_ends[] = { 372, 376, 464 };
 
 void st_timer_b_due(void)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {          /* (the TT's lines: tt.c's timing) */
+        int end = tt_line_de_end(st.line);
+        if (!s_tb_fired && st.cpu_running && end >= 0 && st_access_cycle_in_line() >= end) {
+            timer_b();
+            s_tb_fired = true;
+        }
+        return;
+    }
+#endif
     if (s_tb_fired || !st.cpu_running || st.monitor == ST_MONITOR_MONO || !video_line_fetches()) {
         return;
     }
@@ -709,8 +719,41 @@ void st_line_length(int n)
     }
 }
 
+#ifdef ST_TT
+/* A TT line (tt.c's timing: its length fixed for the frame): the VBL 64
+ * cycles into line 0, Timer B's event at display enable's end on the lines
+ * shown, in every mode
+ */
+static void run_line_tt(void)
+{
+    if (st.line == 0) {
+        run_to(VBL_DELAY);
+        st.vbl_pending = true;
+        st_update_irq();
+    }
+    s_tb_fired = false;
+    int end = tt_line_de_end(st.line);
+    if (end >= 0) {
+        run_to(end);
+        if (!s_tb_fired) {
+            timer_b();
+            s_tb_fired = true;
+        }
+    }
+    run_to(LINE_END);
+    st.cycle_in_line = st.halted ? 0 : st.cycle_in_line - st.cpu_line_cycles;
+    st.line_bus += st.line_cycles;
+}
+#endif
+
 static void run_line(void)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        run_line_tt();
+        return;
+    }
+#endif
     st_line_length(video_line_length());
     if (st.line == 0) {
         run_to(VBL_DELAY);
@@ -753,7 +796,17 @@ static void run_line(void)
 void st_run_frame(void)
 {
     acia_frame();
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT) {
+        tt_frame_start();                   /* (the TT's own timing) */
+        st.lines_per_frame = tt_frame_lines();
+        st.line_cycles = tt_line_cycles();
+    } else {
+        video_start_frame();
+    }
+#else
     video_start_frame();
+#endif
     st.cpu_line_cycles = (int)(((uint64_t)st.line_cycles * st.cpu_speed + ST_CPU_SPEED_8MHZ / 2) /
                                ST_CPU_SPEED_8MHZ);
 

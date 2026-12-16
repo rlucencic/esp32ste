@@ -397,3 +397,11 @@ void tt_scc_line(uint64_t bus_now);
 bool tt_scc_irq(void);
 int tt_scc_ack(void);                       /* the vector, -1: the autovector */
 #endif
+
+#ifdef ST_TT
+/* tt.c: the TT's video timing (st.c's TT frame loop) */
+void tt_frame_start(void);
+int tt_frame_lines(void);
+int tt_line_cycles(void);
+int tt_line_de_end(int line);               /* display enable's end in the line, -1 none shown */
+#endif
