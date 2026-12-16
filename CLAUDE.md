@@ -276,7 +276,21 @@ original code, not a rewritten one.
   TT's own frame below), no blitter (the TT has none: TOS 3.06 probes
   $FF8A00 and gets its bus error). At reset TT-RAM's `ramtop` ($5A4) and
   `ramvalid` ($5A8 = $1357BD13) as after a warm reset, as ST-RAM's
-  `memvalid`: TOS takes the size without probing.
+  `memvalid`: TOS takes the size without probing. **Memory sizes**
+  (2026-12-17): ST-RAM up to the TT's 10 MB (mem.c goes by `st.ram_size`
+  throughout, `RAM_SPACE_END` only the 4 MB gap's end below it), TT-RAM up
+  to 256 MB. Past 4 MB of ST-RAM TOS 3.06 halted at GEM's start (a double
+  bus fault): its MMU tables are at $700, and a user program's first
+  access to a page not yet in the 68030's cache walked them in user mode,
+  so `mem.c`'s supervisor-only first 2 KB faulted the descriptor read (a
+  bus error "read $000700" at an instruction with no data access). A
+  68030 walks its tables as supervisor data: `st_supervisor()` says so
+  while esp32emu's Musashi walks (`m68k_mmu_walking()`, its patch 0027).
+  Checked (tt_host, an AUTO probe: Physbase, Mxalloc of the largest
+  blocks, a long written at each block's end and read back): 10 MB and
+  256 MB, the screen at $9DA700, ST-RAM to there and TT-RAM's 256 MB
+  ($01000000-$11000000) read back; 8 MB with 128, 10 MB with none, 4 MB
+  with 256 to the desktop; sdltt with 10 MB and 256 MB at 101%.
 - `mem.c`: a 68030's addresses are 32 bits. The slow paths (`tt_address()`):
   TT-RAM from $01000000, the 24-bit space again at $FF000000, bus errors
   between (VME too); words and longs at odd addresses (the 68030 allows

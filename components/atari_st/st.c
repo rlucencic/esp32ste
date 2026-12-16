@@ -53,6 +53,11 @@ static uint8_t memory_controller_byte(uint32_t ram_size)
 
 bool st_supervisor(void)
 {
+#ifdef ST_TT
+    if (m68k_mmu_walking()) {
+        return true;                        /* (the 68030's table walk: supervisor data; TOS 3.06's tables at $700) */
+    }
+#endif
     return (m68k_get_reg(NULL, M68K_REG_SR) & 0x2000) != 0;
 }
 
