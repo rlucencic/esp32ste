@@ -402,3 +402,28 @@ void st_ikbd_joystick(int port, uint8_t state);
 /* The IKBD time-of-day clock (TOS reads it, an STE has no RTC) follows the
  * host's local time: set the system clock and TZ and the ST has the time.
  */
+
+#ifdef ST_TT
+/* ---- The TT's SCSI disks: IDs 0-6 (the TT is 7) ----
+ *
+ * Images of whole disks (.IMG, .HD: an Atari root sector and partitions,
+ * TOS 3 boots one whose root sector sums to $1234), read and written
+ * through; not while st_run_frame() runs; they stay in through st_reset()
+ * and st_init(), as the ACSI ones (tt_scsi.c)
+ */
+#define ST_SCSI_DEVICES 7
+bool st_scsi_insert(int id, const char *path);
+void st_scsi_eject(int id);
+const char *st_scsi_path(int id);           /* NULL when empty */
+bool st_scsi_write_protected(int id);
+uint64_t st_scsi_size(int id);              /* bytes, 0 when empty */
+/* Its free space and size in bytes as its partitions' FATs count them */
+bool st_scsi_space(int id, uint64_t *free_bytes, uint64_t *size);
+
+/* Activity, safe to read from another task (values may be a frame old) */
+typedef struct {
+    int light;                              /* the ID busy now, -1 none */
+    uint32_t reads[ST_SCSI_DEVICES], writes[ST_SCSI_DEVICES];   /* commands since power-on */
+} st_scsi_status_t;
+void st_scsi_status(st_scsi_status_t *status);
+#endif

@@ -368,3 +368,14 @@ uint64_t ttmfp_next_event(void);
 bool ttmfp_irq(void);
 int ttmfp_ack(void);
 #endif
+
+#ifdef ST_TT
+/* tt_scsi.c: the TT's NCR 5380 and SCSI DMA controller */
+#include <stdio.h>
+void tt_scsi_reset(void);
+bool tt_scsi_read8(uint32_t address, uint8_t *value);
+bool tt_scsi_write8(uint32_t address, uint8_t value);
+bool tt_scsi_present(void);                 /* any image attached */
+FILE *tt_scsi_file(int id, uint32_t *sectors);   /* an image's file (the boot drive's count), or NULL */
+void ttmfp_set_gpip(int line, bool level);
+#endif

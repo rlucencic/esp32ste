@@ -339,6 +339,25 @@ int acsi_boot_partitions(void)
         int atari = atari_partitions(d, root, NULL);
         n += atari > 0 ? atari : dos_partitions(d, root);
     }
+#ifdef ST_TT
+    /* The TT's SCSI disks too (tt_scsi.c): TOS 3 boots from either bus,
+     * the driver mounts both
+     */
+    for (int i = 0; i < ST_SCSI_DEVICES; i++) {
+        disk_t d = { .file = NULL };
+        d.file = tt_scsi_file(i, &d.sectors);
+        if (d.file == NULL || !read_sector(&d, 0, root)) {
+            continue;
+        }
+        uint16_t sum = 0;
+        for (int k = 0; k < SECTOR; k += 2) {
+            sum += (root[k] << 8) | root[k + 1];
+        }
+        boots |= sum == 0x1234;
+        int atari = atari_partitions(&d, root, NULL);
+        n += atari > 0 ? atari : dos_partitions(&d, root);
+    }
+#endif
     return boots ? n : -1;
 }
 
@@ -366,6 +385,32 @@ bool st_acsi_space(int device, uint64_t *free_bytes, uint64_t *size)
     *size = space.size;
     return true;
 }
+
+#ifdef ST_TT
+/* A TT SCSI disk's free space, counted as an ACSI one's (tt_scsi.c's file) */
+bool st_scsi_space(int id, uint64_t *free_bytes, uint64_t *size)
+{
+    disk_t d = { .file = NULL };
+    d.file = tt_scsi_file(id, &d.sectors);
+    uint8_t root[SECTOR];
+    diskspace_t space = { 0 };
+    if (d.file == NULL || !read_sector(&d, 0, root)) {
+        return false;
+    }
+    if (atari_partitions(&d, root, &space) == 0) {
+        diskspace_disk_t disk = { image_read, &d, (uint64_t)d.sectors * SECTOR };
+        if (!diskspace_fat_disk(&disk, &space)) {
+            return false;
+        }
+    }
+    if (space.size == 0 || space.size > (uint64_t)d.sectors * SECTOR) {
+        return false;
+    }
+    *free_bytes = space.free;
+    *size = space.size;
+    return true;
+}
+#endif
 
 /* ---- the bus ------------------------------------------------------------ */
 

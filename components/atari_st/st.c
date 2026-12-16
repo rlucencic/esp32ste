@@ -528,7 +528,12 @@ void st_reset(void)
     st.halted = false;
     st.mpb = 0;
     memset(&berr, 0, sizeof(berr));
+#ifdef ST_TT
+    bool images = acsi_present() || (st.model == ST_MODEL_TT && tt_scsi_present());
+    tos_patch_hd(st.tos_version, st.hd_folder && !images, st.hd_folder || images);
+#else
     tos_patch_hd(st.tos_version, st.hd_folder && !acsi_present(), st.hd_folder || acsi_present());
+#endif
     gemdos_reset();
     st_io_reset();
     st_megaste_reset();

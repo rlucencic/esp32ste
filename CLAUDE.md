@@ -296,8 +296,28 @@ original code, not a rewritten one.
   host's time, binary or BCD, the year since 1968, NVRAM with its checksum,
   kept across resets); the SCU; the configuration switches at $FF9200
   (TOS 3's `_SWI`: $FF); register-level SCC ($FF8C80) and its DMA
-  ($FF8C00-$FF8C1F), SCSI DMA ($FF8700) and an NCR 5380 ($FF8780) with no
-  target on the bus.
+  ($FF8C00-$FF8C1F).
+- `tt_scsi.c` (2026-12-17): the NCR 5380 ($FF8781-$FF878F) as the
+  initiator and the SCSI DMA controller ($FF8701-$FF8715), esp32emu's
+  `components/scsi` disks on images at IDs 0-6 (`st_scsi_insert()` ...,
+  `st.h`; the TT is ID 7). The bus a byte at a time as the 5380 shows it:
+  the target's REQ with its phase, the initiator's ACK (its rise takes an
+  outgoing byte or lets an incoming one go, its fall moves the target on),
+  selection by SEL and the ID bit with BSY let go; TOS 3.06's own driver
+  works that way, polled ($E01B68-$E01D16). A driver's DMA (AHDI 6's
+  SHDRIVER uses it) moves a data phase at once when the 5380 (mode bit 1,
+  start DMA send or initiator receive) and the controller (control bit 1)
+  are both set going, then the end of DMA, the count's zero bit (control
+  bit 6) and the interrupts: the 5380's on the TT-MFP's GPIP 7 (high),
+  the controller's on GPIP 5 (low after its count runs out; the Atari
+  Wiki's memory map, Hatari's PRs 53 and 54). A SCSI image whose root
+  sector sums to $1234 boots like an ACSI one: `acsi.c` counts its
+  partitions for the folder drive's letter (`acsi_boot_partitions()`) and
+  its free space (`st_scsi_space()`). The host's `ST_SCSI0`-`ST_SCSI6`
+  attach images, `ST_NEWHD=<path>:<MB>` makes a bootable AHDI 6.061 disk
+  from `roms/ahdi.img`. Checked: TOS 3.06 boots from such a disk on SCSI
+  0 (polled), AHDI mounts C: (DMA), the folder drive is D:, the desktop's
+  Save Desktop wrote C:\NEWDESK.INF and it was there after a reboot.
 - `tt_mfp.c`: the TT-MFP ($FFFA81) is `mfp.c` compiled again with its
   functions renamed (mfp.c decodes a register by the address's low six
   bits: the same there); both MFPs at level 6, the ST's acknowledged first;

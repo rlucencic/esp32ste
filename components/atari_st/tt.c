@@ -9,9 +9,8 @@
  *                    the TT's ($FF8262: bits 10-8 the mode, 3-0 the bank),
  *                    the ST palette as a window on the TT's
  *   $FF8400-$FF85FF  the TT palette, 256 entries of $0RGB (4 bits a gun)
- *   $FF8700-$FF871F  the SCSI DMA's address, count and control (kept)
- *   $FF8780-$FF878F  the NCR 5380 (odd bytes): a bus without targets, so a
- *                    selection times out
+ *   $FF8700-$FF871F  the SCSI DMA controller and $FF8780-$FF878F the NCR
+ *                    5380: tt_scsi.c, with esp32emu's SCSI disks
  *   $FF8960-$FF8963  the MC146818 clock ($FF8961 the register, $FF8963 its
  *                    data): the host's time, 50 bytes of NVRAM
  *   $FF8C00-$FF8C1F  the SCC's DMA: address, count, control ($FF8C14), kept
@@ -23,8 +22,8 @@
  *   $FFFA80-$FFFABF  the TT-MFP (odd bytes): tt_mfp.c, mfp.c's second copy
  *
  * A first cut (2026-12-16, sdltt's start): enough for TOS 3.06 to find its
- * hardware; the SCC's interrupts, SCSI targets on
- * images and the TT's own video timing come later (sdltt's TODO.md).
+ * hardware; the SCC's interrupts and the TT's own video timing come later
+ * (sdltt's TODO.md).
  */
 #include <string.h>
 #include <time.h>
@@ -46,10 +45,6 @@ static struct {
     uint8_t sync;                   /* $FF820A */
     uint16_t palette[256];          /* $FF8400: $0RGB */
     uint32_t changes;               /* the picture's writes (palette, mode, base): the signature */
-
-    /* The NCR 5380 and its DMA */
-    uint8_t ncr[8];                 /* the registers as written */
-    uint8_t scsi_dma[32];           /* $FF8700-$FF871F */
 
     /* The MC146818 */
     uint8_t rtc_index;
@@ -83,8 +78,6 @@ void tt_reset(void)
     tt.mode = TT_MODE_ST_LOW << 8;
     monitor_follows();
     tt.sync = 0;
-    memset(tt.ncr, 0, sizeof(tt.ncr));
-    memset(tt.scsi_dma, 0, sizeof(tt.scsi_dma));
     memset(tt.scc_wr, 0, sizeof(tt.scc_wr));
     memset(tt.scc_ptr, 0, sizeof(tt.scc_ptr));
     memset(tt.scc_dma, 0, sizeof(tt.scc_dma));
@@ -201,29 +194,6 @@ static void shifter_write(uint32_t a, uint8_t v)
     tt.changes++;
 }
 
-/* The NCR 5380's registers (n 0-7): no target ever answers, so the bus shows
- * only what the TT itself drives (the initiator command register's RST, BSY
- * and SEL), and the phase always matches
- */
-static uint8_t ncr_read(int n)
-{
-    uint8_t icr = tt.ncr[1];
-    switch (n) {
-    case 0: return tt.ncr[0];               /* current data: ours, if driven */
-    case 1: return icr & 0x9F;              /* initiator command (AIP, LA: 0) */
-    case 2: return tt.ncr[2];
-    case 3: return tt.ncr[3];
-    case 4: return (icr & 0x80) | ((icr & 0x08) << 3) | ((icr & 0x04) >> 1);   /* RST, BSY, SEL */
-    case 5: return 0x08;                    /* bus and status: phase match */
-    default: return 0;
-    }
-}
-
-static void ncr_write(int n, uint8_t v)
-{
-    tt.ncr[n] = v;
-}
-
 /* The MC146818: the host's time, in binary or BCD as register B says
  * (bit 2), the year since 1968 (as TOS counts it: the leap years line up)
  */
@@ -315,13 +285,8 @@ bool tt_io_read8(uint32_t a, uint8_t *v)
         *v = (a & 1) ? w : w >> 8;
         return true;
     }
-    if (a >= 0xFF8700 && a <= 0xFF871F) {
-        *v = tt.scsi_dma[a - 0xFF8700];
-        return true;
-    }
-    if (a >= 0xFF8780 && a <= 0xFF878F) {
-        *v = (a & 1) ? ncr_read((a - 0xFF8781) >> 1) : 0xFF;
-        return true;
+    if (tt_scsi_read8(a, v)) {
+        return true;                        /* (tt_scsi.c) */
     }
     if (a >= 0xFF8960 && a <= 0xFF8963) {
         *v = a == 0xFF8963 ? rtc_read(tt.rtc_index) : a == 0xFF8961 ? tt.rtc_index : 0xFF;
@@ -372,14 +337,7 @@ bool tt_io_write8(uint32_t a, uint8_t v)
         tt.changes++;
         return true;
     }
-    if (a >= 0xFF8700 && a <= 0xFF871F) {
-        tt.scsi_dma[a - 0xFF8700] = v;
-        return true;
-    }
-    if (a >= 0xFF8780 && a <= 0xFF878F) {
-        if (a & 1) {
-            ncr_write((a - 0xFF8781) >> 1, v);
-        }
+    if (tt_scsi_write8(a, v)) {
         return true;
     }
     if (a >= 0xFF8960 && a <= 0xFF8963) {

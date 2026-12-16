@@ -501,6 +501,33 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+#ifdef ST_TT
+    /* ST_NEWHD=<path>:<MB>: a new bootable AHDI disk from roms/ahdi.img (or
+     * ST_AHDI=<template>); ST_SCSI0..6=<image>: the TT's SCSI disks
+     */
+    if (getenv("ST_NEWHD")) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s", getenv("ST_NEWHD"));
+        char *colon = strrchr(path, ':');
+        unsigned mb = colon ? (unsigned)atoi(colon + 1) : 32;
+        if (colon) {
+            *colon = 0;
+        }
+        const char *tpl = getenv("ST_AHDI") ? getenv("ST_AHDI") : "../../../roms/ahdi.img";
+        if (!st_ahdi_create(path, tpl, mb * 1024u * 1024u)) {
+            fprintf(stderr, "ST_NEWHD: can't make %s from %s\n", path, tpl);
+            return 1;
+        }
+    }
+    for (int d = 0; d < ST_SCSI_DEVICES; d++) {
+        char name[16];
+        snprintf(name, sizeof(name), "ST_SCSI%d", d);
+        if (getenv(name) && !st_scsi_insert(d, getenv(name))) {
+            fprintf(stderr, "%s: can't use %s\n", name, getenv(name));
+            return 1;
+        }
+    }
+#endif
     if (!st_init(&cfg)) {
         return 1;
     }

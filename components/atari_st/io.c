@@ -90,6 +90,7 @@ void st_io_reset(void)
 #ifdef ST_TT
     if (st.model == ST_MODEL_TT) {
         ttmfp_reset();
+        tt_scsi_reset();
     }
 #endif
     audio_reset();
