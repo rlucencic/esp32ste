@@ -14,7 +14,7 @@ typedef struct {
     esp_partition_mmap_handle_t handle;
 } tos_rom_t;
 
-/* Map partition `label` (tos162, tos206) and check its TOS header */
+/* Map partition `label` (tos100 ... tos206) and check its TOS header */
 esp_err_t tos_rom_map(const char *label, tos_rom_t *rom);
 
 /* Release the mapping (st_init() keeps its own copy of the ROM) */

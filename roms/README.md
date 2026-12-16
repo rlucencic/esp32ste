@@ -3,14 +3,19 @@
 Put your own TOS dumps here (they are copyrighted and not part of this
 repository):
 
-| File | TOS | Size |
-|---|---|---|
-| `tos162.img` | 1.62 | 256 KB |
-| `tos206.img` | 2.06 | 256 KB |
+| File | TOS | Model | Size |
+|---|---|---|---|
+| `tos100.img` | 1.00 | ST | 192 KB |
+| `tos102.img` | 1.02 | ST | 192 KB |
+| `tos104.img` | 1.04 | ST | 192 KB |
+| `tos162.img` | 1.62 | STE | 256 KB |
+| `tos206.img` | 2.06 | STE, Mega STE | 256 KB |
+| `tos205.img` | 2.05 | Mega STE | 256 KB |
 
-`idf.py flash` writes them to the `tos162` and `tos206` flash partitions.
-Either one is enough, but then choose that TOS on the setup screen: it
-always offers both, and the ST won't start from a missing image.
+`idf.py flash` writes each to the flash partition of its name. Any one is
+enough, but then choose that model and TOS on the setup screen: it always
+offers them all, and the machine won't start from a missing image (the
+setup screen says which file to flash).
 
 ## Atari AHDI 6.061
 

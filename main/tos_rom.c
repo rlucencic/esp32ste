@@ -43,7 +43,7 @@ esp_err_t tos_rom_map(const char *label, tos_rom_t *rom)
     const uint8_t *hdr = ptr;
     uint16_t version = rd16(hdr + 0x02);
     uint32_t base = rd32(hdr + 0x08);
-    if (rd16(hdr) != 0x602E || (base != 0xE00000 && base != 0xFC0000)) {
+    if ((rd16(hdr) & 0xFF00) != 0x6000 || (base != 0xE00000 && base != 0xFC0000)) {   /* (bra.s: 1.00's $601E, the rest $602E) */
         ESP_LOGE(TAG, "%s: no TOS image (header %04x, base %06lx); flash with idf.py flash",
                  label, rd16(hdr), (unsigned long)base);
         esp_partition_munmap(handle);
@@ -59,7 +59,7 @@ esp_err_t tos_rom_map(const char *label, tos_rom_t *rom)
              (country & 1) ? "PAL" : "NTSC", (unsigned long)base);
 
     rom->data = ptr;
-    rom->size = TOS_SIZE;
+    rom->size = base == 0xFC0000 ? 192 * 1024 : TOS_SIZE;   /* (TOS 1.00-1.04: 192 KB at $FC0000) */
     rom->version = version;
     rom->base = base;
     rom->handle = handle;

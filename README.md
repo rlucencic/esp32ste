@@ -1,8 +1,8 @@
 <h1 align="center">esp32ste</h1>
 
 <p align="center">
-  <b>An Atari STE on a 7-inch ESP32-S3 touch-screen board or an M5Stack Tab5.</b><br>
-  68000 at 8 MHz (on the Tab5 also 16 MHz or as fast as it goes), TOS 1.62 / 2.06, up to 4 MB, floppies, hard disk, ACSI hard disk images, Bluetooth keyboard and mouse, the touch screen as a touchpad.
+  <b>An Atari ST, STE or Mega STE on a 7-inch ESP32-S3 touch-screen board or an M5Stack Tab5.</b><br>
+  68000 at 8 MHz (the Mega STE's 16 MHz on the Tab5), TOS 1.00 to 2.06, up to 4 MB, floppies, hard disk, ACSI hard disk images, Bluetooth keyboard and mouse, the touch screen as a touchpad.
 </p>
 
 <p align="center">
@@ -62,13 +62,16 @@ all are built on the shared runtime
 ## Features
 
 **The machine**
-- 68000 ([Musashi](https://github.com/kstenerud/Musashi) core) at **8 MHz** like an STE. On the
-  Tab5 also faster, like an accelerator board: **16 MHz**. The rest of the
-  machine keeps the STE's timing; the choice applies at once, no restart.
-  The MaTouch has no time to spare for it and stays at 8 MHz
+- Three models, chosen on the setup screen with the TOS and memory each came with:
+  - **ST**: TOS 1.00, 1.02 or 1.04, 512 KB or 1 MB; no blitter, DMA sound
+    or STE video registers, 3-bit colours
+  - **STE**: TOS 1.62 or 2.06, 512 KB, 1 MB or 4 MB
+  - **Mega STE**: TOS 2.05 or 2.06, 1, 2 or 4 MB; its 68000 at **16 MHz**
+    (8 MHz when a program asks for it through its control register)
+- 68000 ([Musashi](https://github.com/kstenerud/Musashi) core) at **8 MHz**. The Mega STE's
+  16 MHz runs the CPU faster while the rest of the machine keeps the STE's
+  timing. The MaTouch has no time to spare for it and stays at 8 MHz
 - Real-time speed at 8 MHz: 100% on the Tab5, about 80–85% on the MaTouch
-- TOS 1.62 or 2.06, chosen on the setup screen
-- 512 KB, 1 MB or 4 MB of RAM
 - Low, medium and high resolution on one screen, like a multisync monitor;
   Set Preferences offers all three, and the last one is remembered
 - Blitter, YM2149 and STE DMA sound, MFP 68901, IKBD with the clock set from the internet
@@ -155,8 +158,11 @@ speed choice too.
 
 - [ESP-IDF](https://github.com/espressif/esp-idf) v5.5 (developed with v5.5.6)
 - TOS ROM images, which are copyrighted and **not included**: dumps of your
-  own STE's TOS 1.62 and/or TOS 2.06 (256 KB each). Put them in `roms/` as
-  `tos162.img` and `tos206.img`.
+  own machines' TOS. Put them in `roms/` as `tos100.img`, `tos102.img`,
+  `tos104.img` (192 KB each, the ST's), `tos162.img`, `tos206.img` (256 KB,
+  the STE's) and `tos205.img` (256 KB, the Mega STE's; it uses `tos206.img`
+  too). Any of them is enough: the setup screen offers every model, and a
+  TOS that isn't there says so (`roms/README.md`).
 - A microSD card, FAT32 or exFAT
 - [esp32emu](https://github.com/rlucencic/esp32emu), the shared board runtime, checked out next to
   this project (`../esp32emu`)
@@ -193,8 +199,7 @@ own flash; WiFi networks are remembered by its ESP32-C6.
 |---|---|
 | Get back to the setup screen | Hold the top-right corner of the screen for 2 s |
 | Use the mouse without one | The touch screen is a touchpad: drag a finger anywhere to move the pointer, tap to click, tap and touch again to drag, hold still for half a second for the right button |
-| Change TOS or RAM | On the setup screen; **Restart** applies it |
-| Change the CPU speed (Tab5) | On the setup screen, at once: 8 MHz for exact STE timing (games, demos), 16 MHz for GEM and applications |
+| Change the model, TOS or RAM | On the setup screen; **Restart** applies it |
 | Insert a disk image | Setup screen → **Disks** → **Insert** on the drive, or **Insert into…** on the web page |
 | Make a blank floppy | Setup screen → **Disks** → **New** on A: or B: |
 | Make a bootable hard disk | Setup screen → **Disks** → **New** on ACSI 0 or 1, or choose a hard disk size on the web page. Requires an [AHDI template](docs/hard-disks.md). |
@@ -282,9 +287,9 @@ flowchart LR
   [evansm7's fork](https://github.com/evansm7/Musashi) with static opcode
   tables and the 68000 bus error frame.
 
-On the Tab5 the 68000 can run faster than the rest of the machine: per scanline it gets
-the STE's 8 MHz worth of cycles times the CPU speed, while video, timers,
-sound, the blitter and the floppy keep counting the STE's bus cycles.
+On the Tab5 the Mega STE's 68000 runs faster than the rest of the machine: per scanline
+it gets the STE's 8 MHz worth of cycles times the CPU speed, while video,
+timers, sound, the blitter and the floppy keep counting the STE's bus cycles.
 
 TOS is patched in RAM, with every patch checked against the expected bytes:
 all resolutions in Set Preferences, no ACSI boot scan when C: is the SD card
@@ -301,6 +306,7 @@ floppies; the 6-byte ACSI commands and ICD's extended ones (READ CAPACITY,
 make -C components/atari_st/host                     # desktop build of the STE
 components/atari_st/host/build/st_host roms/tos206.img 600 out.ppm 1024
 ST_CPU=16 components/atari_st/host/build/st_host roms/tos206.img 600 out.ppm   # the 68000 at 16 MHz
+ST_MODEL=st components/atari_st/host/build/st_host roms/tos104.img 600 out.ppm  # an ST (or megaste)
 
 python ../esp32emu/tools/emu_console.py /dev/cu.usbmodem… lcd screen.png   # screenshot of the panel
 python ../esp32emu/tools/emu_console.py /dev/cu.usbmodem… log 10           # board log
@@ -317,12 +323,14 @@ and the lessons learned along the way.
   tried on it by hand yet.
 - A `.STX` (Pasti) image takes written sectors (kept in a hidden file
   beside it) but can't be formatted.
-- No FPU, MIDI or Mega STE hardware.
+- No FPU or MIDI; of the Mega STE's own hardware only its control
+  registers (no second serial port, clock chip, VME bus or cache timing).
 - On the MaTouch, about 50% of real speed on the high-resolution desktop
   and less in colour, so games and demos run slow there; it stays at
   8 MHz. The Tab5 keeps 100% at 8 and 16 MHz.
-- 16 MHz (Tab5) changes a program's timing as an accelerator would:
-  games and demos that count on an 8 MHz 68000 can misbehave.
+- The Mega STE's 16 MHz (Tab5) changes a program's timing as on a real
+  one: games and demos that count on an 8 MHz 68000 can misbehave.
+- The ST model has the STE's video timing (its borders open as an STE's).
 
 ## Roadmap
 

@@ -1,7 +1,10 @@
 # esp32ste: Atari STE emulator on the Makerfabs MaTouch ESP32-S3 7" and the M5Stack Tab5
 
-An Atari STE (68000 at 8 MHz, on the Tab5 also 16 MHz, TOS
-1.62 / 2.06, up to 4 MB) on two boards: the Makerfabs MaTouch ESP32-S3 7" (1024x600, target
+An Atari ST, STE or Mega STE (since 2026-12-16 the setup screen's Model
+row, the System and Memory rows following it: the ST TOS 1.00, 1.02 or
+1.04 and 512 KB or 1 MB, the STE TOS 1.62 or 2.06 and 512 KB, 1 or 4 MB,
+the Mega STE TOS 2.05 or 2.06 and 1, 2 or 4 MB; the 68000 at 8 MHz, the
+Mega STE's 16 MHz on the Tab5; "Models" below) on two boards: the Makerfabs MaTouch ESP32-S3 7" (1024x600, target
 esp32s3, the default) and the M5Stack Tab5 (ESP32-P4, 1280x720, target
 esp32p4, see "M5Stack Tab5" below). Bluetooth keyboard and mouse, the SD
 card as hard disk C:, floppy disk images in drives A: and B:, ACSI hard
@@ -87,17 +90,21 @@ simulated touch (use it to drive the setup screen remotely; one tap per
 the LCD's recovery: "LCD output was out of step" in the log); the ST's own
 (in `main/main.c`): `k <hex>`
 tap a key, `m dx dy btn` mouse, `j <hex>` the joystick in port 1 (held until the next
-`j`: 1 up, 2 down, 4 left, 8 right, 80 fire), `R <tos 0|1> <ram KB>`
-restart with that TOS/RAM, `C <0|1>` CPU 8 MHz / 16 MHz (live, Tab5 only),
+`j`: 1 up, 2 down, 4 left, 8 right, 80 fire), `R <model> <tos> <ram KB>`
+restart as that model (0 ST, 1 STE, 2 Mega STE) with that TOS (0 1.62, 1
+2.06, 2 1.00, 3 1.02, 4 1.04, 5 2.05) and RAM, one the model has (`R <tos
+0|1> <ram KB>`: an STE, as before the models; the `C` command went with the
+CPU row),
 `T <text>` type (`\n` Return; `st_type()`: the keys TOS's own tables, found
 in the ROM by their Esc and digits, give each character, with Left Shift
 where the shifted table has it; a key every 4 frames, after what's still
 being typed; TOS 2.06 takes the first key after its memory test, 1.62
 doesn't; the host script's `type`). Touches
 are in the board's picture pixels: Start is `t 850 532` on the MaTouch,
-`t 1065 637` on the Tab5; the Tab5's CPU row buttons about `t 440|795 403`
-(worked out from the three-button row's 380|618|855: not measured since
-Fastest went).
+`t 1065 637` on the Tab5; its rows (2026-12-16) at y 227 (Model: ST 366,
+STE 603, Mega STE 840), 298 (System), 369 (Memory), 440 (Floppy), a row
+of three at x 366|603|840, of two at 426|781; a failed start (a TOS not
+flashed) sets the rows back to what they were, the Model row first.
 Sending several commands needs ~0.1 s between them through the
 tool; a GEM double-click needs them faster (write to the port directly).
 
@@ -158,8 +165,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `../esp32emu/components/emu/` | Board runtime: tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page, console |
 | `../esp32emu/components/musashi/` | 68000 core (Musashi, evansm7 fork); see its README |
 | `../esp32emu/tools/emu_console.py` | Console client |
-| `roms/` | `tos162.img`, `tos206.img`, optional `ahdi.img` (local copyrighted images) |
-| `partitions.csv` | nvs, phy, factory 8 MB, tos162 + tos206 (256 KB each, type 0x40), storage, ahdi (512 KiB, type 0x41) |
+| `roms/` | `tos100.img`, `tos102.img`, `tos104.img`, `tos162.img`, `tos205.img`, `tos206.img`, optional `ahdi.img` (local copyrighted images: TOSEC's US ones, `roms/README.md`) |
+| `partitions.csv` | nvs, phy, factory 8 MB, tos162, tos206, tos100, tos102, tos104, tos205 (256 KB each, type 0x40; the last four since 2026-12-16, from the storage partition, which nothing uses), storage, ahdi (512 KiB, type 0x41) |
 
 ## Architecture
 
@@ -172,20 +179,84 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   NimBLE and HTTP on core 0. See its CLAUDE.md.
 - `main/main.c` plugs the ST in: `reserve_memory()` (settings, ST RAM + ROM
   copy + opcode tables, first thing), `storage()` (C: on the SD card),
-  `start()` (TOS from its partition, `st_init()`), the setup screen choices
-  (TOS, RAM; CPU speed, live, Tab5 only), `run_frame()` (the CPU speed),
+  `start()` (TOS from its partition, `st_init()` with the model), the setup
+  screen choices (Model; System and Memory following it through
+  `choice_names()`, the lists in `settings.c`; Floppy, live; Video),
+  `run_frame()` (the floppy's timing),
   the floppy drives (`disks_config_t`), key map (HID usages ->
   ST scancodes, both Controls/Alternates on one ST key), the mouse and
   esp32emu's touchpad (`.touchpad = hid_mouse`: a count a pixel, as GEM
   moves the pointer in every resolution), status rows and console
   commands; `every_second()` saves the desktop resolution.
-- **Setup screen** (shared, LVGL 9.4): status (TOS, RAM, CPU, Sound on the
-  Tab5: mute and volume, WiFi, time),
+- **Setup screen** (shared, LVGL 9.4): status (model, TOS, RAM, Floppy,
+  Video, Sound on the Tab5: mute and volume, WiFi, time),
   networks, password, Bluetooth, pairing, floppy, disk images. While the ST
   runs it's opened by the corner long-press, the emulator pauses, and
-  changing TOS/RAM restarts the ST ("Restart"), the CPU speed (Tab5)
-  applies at once, "Reset" cold-resets it ("Start" before the first start,
+  changing the model, TOS or RAM restarts it ("Restart"), the floppy's
+  timing applies at once, "Reset" cold-resets it ("Start" before the first start,
   "Back" while paused). `CONFIG_EMU_AUTOSTART` is off by default.
+
+### Models (2026-12-16)
+
+The user's request: a Model row (ST, STE, Mega STE) above the System row,
+the System row each model's TOS, no CPU row (the ST and the STE 8 MHz, the
+Mega STE 16 MHz); the same day the Memory row the sizes each came with
+(the 520 and 1040 ST, the 520, 1040 and 4160 STE, the Mega STE 1, 2 and
+4). `st_config_t.model` (st.h says what differs, as Hatari's machine types
+have it):
+
+- **ST** (`io.c`, `video.c`): no blitter, DMA sound and Microwire
+  ($FF8900-$FF893F) or joypad ports ($FF9200-$FF923F): bus errors;
+  $FF820D, $FF820F and $FF8262-$FF827F read $FF and take no writes, the
+  video counter takes none; the palette 0x777 (its unused bits read 0,
+  Hatari's at random from RAM code), shown with 7 the full level (bit 2
+  into the STE's low bit). The STE's GLUE and video timing otherwise: its
+  borders open as an STE's.
+- **Mega STE**: the SCU ($FF8E01-$FF8E0F, odd bytes: general purpose
+  register 1 reads 1 after a reset, or TOS 2 crashes, Hatari's), $FF8E21
+  (bit 1 16 MHz, bit 0 the cache, cleared at 8 MHz), $FF8E20/22/23
+  answering. TOS 2.05 and 2.06 find it by $FF8E09 (`_MCH` $00010010 in the
+  host's RAM dumps, the STE's $00010000) and never write $FF8E21: it starts
+  at 16 MHz with the cache (the user's call; Hatari starts it at 8 MHz).
+  Not there: the SCC (TOS probes $FF8C83 and goes on), the RTC (TOS takes
+  the IKBD's clock, the clock patches as on the STE), VME, an FPU, the
+  cache's timing, the SCU's interrupt masks.
+- Every model: the Mega ST's RTC ($FFFC20-$FFFC3F) takes writes without a
+  bus error (reads $FF), as Hatari's ST and STE: Mega ST TOS 1.02 writes
+  there to look for it and bombed (two bombs, 1,838 bus errors). On the
+  STE TOS 2.06 has one bus error less; 1.62's and 2.06's pictures at frame
+  3000 the same, old build against new (the host).
+- **TOS** (TOSEC's US images: the user's Drive, Development/Emulators/
+  ATARIST, "Atari ST - Operating Systems - [IMG]"): 1.00, 1.02, 1.04
+  192 KB at $FC0000 (1.00's header starts $601E: `tos_rom_map()` takes any
+  BRA.S; `tos_rom_t.size` 192 KB there), 1.62, 2.05, 2.06 256 KB at
+  $E00000. `tos_patch.c`: all resolutions in Set Preferences in each (the
+  AES routine, 1.00's in longer encodings with its own bytes; the
+  desktop's MOVE.W #DISABLED in 1.00-1.04; 2.05's branches as 2.06's),
+  2.05's 90 s hard disk wait (`move.l #18000,d7`; no ROM CRC check there),
+  the clock patches found by their code in any version (1.04, 1.62, 2.05,
+  2.06; 1.00 and 1.02 keep their own clock). 1.0x have no ACSI boot scan
+  wait to take away.
+- **TOS 1.00 and 1.02 between high and colour resolutions** (the user's,
+  on the board: 1.02 from high to low, the menu's titles cut off by its
+  bar): they convert their desktop's menu from characters to pixels once,
+  at boot, and a GEM restart from 16-pixel characters to 8 kept the old
+  sizes (1.04 and later convert it again). A real ST changes between them
+  only with the other monitor, a reset: so does this one. The patched AES
+  routine's ADJUST call (`gemdos.c`'s `native_adjust_request()`) sees the
+  request cross the line, keeps GEM where it is and asks for a cold reset
+  after the frame (`st.reset_pending`) into the resolution asked for
+  (`st.start_resolution`). Low and medium switch as before. Checked: the
+  host's scripted Set Preferences (`ST_SCRIPT`, high to low) cut off with
+  1.00 and 1.02 without it, whole with it, 1.04 whole without a restart;
+  the Tab5 with 1.02 low to high and back, whole both ways.
+- The status page's palette: an ST's 512 colours, shown as video.c shows
+  them (7 the full level).
+- Checked: the host (`ST_MODEL`, a C: folder) every model and TOS to the
+  GEM desktop (1.00 once esp32emu's Musashi took MOVE16 for line F: the
+  Lessons), the Mega STE at 16 MHz; the Tab5 the rows following the model,
+  the ST with TOS 1.00 at 100% (8 MHz, 71 Hz high resolution), the Mega
+  STE with TOS 2.06 at 16 MHz from its ACSI image's C:; the MaTouch built.
 
 ### The emulator core (`components/atari_st`)
 
@@ -277,15 +348,16 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   `st_bus_cycle_in_line()`; the blitter's bus time is charged x speed, the
   I/O and interrupt waits too (`st_cpu_wait()`). At 256 all of it is the
   plain arithmetic.
-  `main.c`: 8 or 16 MHz: before each frame the emulation task sets the
-  speed. The setting is `live` (no restart). Console: `C <0|1>`. A third
-  choice, Fastest (as fast as the frames still came in time, 8 to 256 MHz),
-  was taken out on 2026-11-17: no other machine of the family has one; a
-  saved Fastest reads as 16 MHz.
-  **Tab5 only** (`SETTINGS_CPU_CHOICE`, `settings.h`): the MaTouch build has
-  no CPU row or `C` command, ignores the NVS `cpu` key and runs at 8 MHz.
-  It has no time to spare: 16 MHz ran at ~45% of real time (6.7 vs 7.2 MHz
-  worth of 68000 work per second, for half-speed timers, sound and input).
+  The model sets it since 2026-12-16 (the user's call: no CPU row; the ST
+  and the STE 8 MHz, the Mega STE 16 MHz): the Mega STE's $FF8E21 (bit 1
+  16 MHz, 16 MHz with the cache from power-on), `st_want_cpu_speed()` from
+  the next line, up to the config's `max_cpu_speed`. Until then a CPU row
+  (8 or 16 MHz, live, the console's `C`), and before 2026-11-17 a third
+  choice, Fastest (as fast as the frames still came in time).
+  **16 MHz on the Tab5 only** (`SETTINGS_16MHZ`, `settings.h`): the
+  MaTouch's Mega STE runs at 8 MHz (`max_cpu_speed`). It has no time to
+  spare: 16 MHz ran at ~45% of real time (6.7 vs 7.2 MHz worth of 68000
+  work per second, for half-speed timers, sound and input).
 - **The 68000's timing** (2026-11-29, TODO 4), as Hatari's cycle-exact
   68000 has it, measured with `tools/cpuprobe.py` (Testing): every
   instruction a whole number of 4-cycle bus slots (the video takes the
@@ -698,9 +770,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 
 ### Persistent state
 
-- NVS `atari`: `tos` (0/1), `ram_kb`, `rez` (last desktop resolution),
-  `cpu` (0 8 MHz, 1 16 MHz; 2, the old Fastest, reads as 16 MHz; read on
-  the Tab5 only), `floppy` (the floppy's timing: 0 fast, 1 auto, the
+- NVS `atari`: `model` (0 ST, 1 STE, 2 Mega STE; none: an STE), `tos` (0
+  1.62, 1 2.06, 2 1.00, 3 1.02, 4 1.04, 5 2.05: one the model has, else the
+  model's own: 1.04, 1.62, 2.06), `ram_kb` (one the model has, else the
+  nearest), `rez` (last desktop resolution), (`cpu`, the CPU row's until
+  2026-12-16, no longer read), `floppy` (the floppy's timing: 0 fast, 1 auto, the
   default, 2 real; the live Floppy row), `video` (the frequency TOS starts
   at: 0 50 Hz, the default, 1 60 Hz; the Video row, at the next start).
 - NVS `floppy`: `disk_a`, `disk_b` (floppies), `disk_c`, `disk_d` (ACSI 0
@@ -765,6 +839,18 @@ longest).
 
 Board-level ones (core 0 interrupts and the LCD, internal RAM, mDNS, SD
 buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
+
+- **A static opcode table holds every CPU's handlers** (2026-12-16): TOS
+  1.00 reached its desktop without a menu bar. Its menu tree was never
+  converted from characters to pixels (a RAM dump against Hatari's at the
+  desktop), because its fix-up routine is called through TOS 1.00's line-F
+  dispatcher with `$F624`, and esp32emu's Musashi ran that as a 68040's
+  MOVE16: its table is built once for all CPUs, each handler checking the
+  CPU type itself, and MOVE16 alone didn't (a scan of every opcode with no
+  68000 cycles found no other). Fixed there for every machine. When old
+  code takes a path the emulator never does, watch the data it should have
+  changed (`ST_WATCH`), then trace the reference to the code that changes
+  it (Hatari's `b ($addr).w = value`, `history`).
 
 - **Musashi charged 4 cycles for an interrupt through a user vector**
   (2026-11-29): its exception table has 4 for vectors 48-255, and it
@@ -1013,7 +1099,8 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
 
 - **Host build** of the STE core: `make -C components/atari_st/host`, then
   `build/st_host <tos.img> [frames] [out.ppm] [ram_kb] [mono]`. Runs far
-  faster than real time. Environment options: `ST_ANYRES`, `ST_REZ=0|1|2`,
+  faster than real time. Environment options: `ST_MODEL=st|ste|megaste`
+  (the STE unset), `ST_ANYRES`, `ST_REZ=0|1|2`,
   `ST_PAL=1|0` (TOS starts at 50 or 60 Hz; unset: as the image),
   `ST_HD=<folder>` (C:), `ST_FLOPPY_A/B=<image>`, `ST_NEWDISK=<path>`,
   `ST_NOBLIT`, `ST_WAV=<file>`, `ST_QUIET`, `ST_SCRIPT=<file>`; debugging:
@@ -1614,6 +1701,12 @@ partitions, every value right against the board's synced time, 2066 set
 by hand and Fdatime's dates kept on both drives.
 
 ## Open items
+
+- The models (2026-12-16): the Mega STE's SCC, RTC, VME bus, FPU socket,
+  cache timing and SCU interrupt masks; the ST's own video timing (an
+  STE's here) and a Mega ST (a blitter and the RTC); TOS 1.00's and 1.02's
+  clock not patched (their tick handler and year conversion differ);
+  sdlste's TT and Falcon (its TODO.md).
 
 - A Pasti image's titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles

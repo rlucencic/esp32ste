@@ -214,31 +214,37 @@ static void every_second(void)
 
 /* ---- 68000 speed ----
  *
- * 8 or 16 MHz. The MaTouch runs at 8 MHz only (SETTINGS_CPU_CHOICE).
+ * The model's: the ST and the STE 8 MHz, the Mega STE 16 MHz (its $FF8E21,
+ * the core's), the MaTouch 8 MHz whatever the model (SETTINGS_16MHZ).
  */
 #define ST_MHZ(speed)   (8.021247f * (speed) / ST_CPU_SPEED_8MHZ)     /* (a PAL STE's 32.084988 MHz / 4) */
 
-/* The emulation task sets the speed before each frame: the setting may
- * change on another task (setup screen, console) at any time
+/* The emulation task sets the floppy's timing before each frame: the
+ * setting may change on another task (setup screen, console) at any time
  */
 static void run_frame(void)
 {
     static const st_floppy_timing_t floppy[] = { ST_FLOPPY_FAST, ST_FLOPPY_AUTO, ST_FLOPPY_REAL };
     disk_space_check();
-    st_set_cpu_speed(settings.cpu == SETTINGS_CPU_16MHZ ? 2 * ST_CPU_SPEED_8MHZ : ST_CPU_SPEED_8MHZ);
     st_set_floppy_timing(floppy[settings.floppy <= SETTINGS_FLOPPY_REAL ? settings.floppy : SETTINGS_FLOPPY_AUTO]);
     st_run_frame();
 }
 
-/* (Re)start the ST with the current settings (TOS, RAM); the emulation is
- * paused or not started yet
+/* The setup screen's models, the core's */
+static const st_model_t models[SETTINGS_MODELS] = { ST_MODEL_ST, ST_MODEL_STE, ST_MODEL_MEGA_STE };
+static const char *const model_names[] = { "ST", "STE", "Mega STE", "" };
+
+/* (Re)start the ST with the current settings (model, TOS, RAM); the
+ * emulation is paused or not started yet
  */
 static bool start(void)
 {
     tos_rom_t tos;
     if (tos_rom_map(settings_tos_partition(), &tos) != ESP_OK) {
-        emu_set_message(settings.tos ? "No TOS 2.06 in flash: flash roms/tos206.img with idf.py flash."
-                                     : "No TOS 1.62 in flash: flash roms/tos162.img with idf.py flash.");
+        static char message[96];
+        snprintf(message, sizeof(message), "No %s in flash: flash roms/%s.img with idf.py flash.",
+                 settings_tos_name(settings.tos), settings_tos_partition());
+        emu_set_message(message);
         return false;
     }
     uint32_t ram_size = ram_wanted();
@@ -261,6 +267,8 @@ static bool start(void)
     s_cfg.start_resolution = settings.resolution;
     s_cfg.resolution_changed = resolution_changed;
     s_cfg.start_hz = settings.video == SETTINGS_VIDEO_60HZ ? ST_START_60HZ : ST_START_50HZ;
+    s_cfg.model = models[settings.model < SETTINGS_MODELS ? settings.model : SETTINGS_MODEL_STE];
+    s_cfg.max_cpu_speed = SETTINGS_16MHZ ? 0 : ST_CPU_SPEED_8MHZ;
 
     bool ok = s_cfg.ram != NULL && s_cfg.rom != NULL && st_init(&s_cfg);
     if (ok) {
@@ -398,51 +406,83 @@ static void hid_mouse(int dx, int dy, uint8_t buttons)
 
 /* ---- Setup screen choices ---- */
 
-static const char *const tos_names[] = { "TOS 1.62", "TOS 2.06", "" };
-static const char *const ram_names[] = { "512 KB", "1 MB", "4 MB", "" };
-static const uint16_t ram_sizes[] = { 512, 1024, 4096 };
+/* The Model row decides the System and Memory rows' buttons (choice_names()) */
+enum { CHOICE_MODEL, CHOICE_TOS, CHOICE_RAM };
+
+static const char *const st_tos_names[] = { "TOS 1.00", "TOS 1.02", "TOS 1.04", "" };
+static const char *const ste_tos_names[] = { "TOS 1.62", "TOS 2.06", "" };
+static const char *const mega_ste_tos_names[] = { "TOS 2.05", "TOS 2.06", "" };
+static const char *const st_ram_names[] = { "512 KB", "1 MB", "" };
+static const char *const ste_ram_names[] = { "512 KB", "1 MB", "4 MB", "" };
+static const char *const mega_ste_ram_names[] = { "1 MB", "2 MB", "4 MB", "" };
+
+static int model_get(void)
+{
+    return settings.model;
+}
+
+/* A model whose TOS images don't include the chosen one: its own */
+static void model_set(int i)
+{
+    if (i >= 0 && i < SETTINGS_MODELS) {
+        settings.model = i;
+        int n;
+        const uint8_t *t = settings_model_tos(i, &n);
+        bool has = false;
+        for (int k = 0; k < n; k++) {
+            has |= t[k] == settings.tos;
+        }
+        if (!has) {
+            settings.tos = settings_model_default_tos(i);
+        }
+        settings.ram_kb = settings_model_ram_kb(i, settings.ram_kb);   /* (one it came with) */
+        settings_save();
+    }
+}
 
 static int tos_get(void)
 {
-    return settings.tos;
+    int n;
+    const uint8_t *t = settings_model_tos(settings.model, &n);
+    for (int i = 0; i < n; i++) {
+        if (t[i] == settings.tos) {
+            return i;
+        }
+    }
+    return 0;
 }
 
 static void tos_set(int i)
 {
-    settings.tos = i ? 1 : 0;
-    settings_save();
+    int n;
+    const uint8_t *t = settings_model_tos(settings.model, &n);
+    if (i >= 0 && i < n) {
+        settings.tos = t[i];
+        settings_save();
+    }
 }
 
 static int ram_get(void)
 {
-    return settings.ram_kb >= 4096 ? 2 : settings.ram_kb >= 1024 ? 1 : 0;
+    int n;
+    const uint16_t *r = settings_model_ram(settings.model, &n);
+    for (int i = 0; i < n; i++) {
+        if (r[i] == settings.ram_kb) {
+            return i;
+        }
+    }
+    return 0;
 }
 
 static void ram_set(int i)
 {
-    if (i >= 0 && i < 3) {
-        settings.ram_kb = ram_sizes[i];
+    int n;
+    const uint16_t *r = settings_model_ram(settings.model, &n);
+    if (i >= 0 && i < n) {
+        settings.ram_kb = r[i];
         settings_save();
     }
 }
-
-#if SETTINGS_CPU_CHOICE
-/* The 68000's speed: changed right away, no restart */
-static const char *const cpu_names[] = { "8 MHz", "16 MHz", "" };
-
-static int cpu_get(void)
-{
-    return settings.cpu;
-}
-
-static void cpu_set(int i)
-{
-    if (i >= SETTINGS_CPU_8MHZ && i <= SETTINGS_CPU_16MHZ) {
-        settings.cpu = i;       /* run_frame() takes it from here */
-        settings_save();
-    }
-}
-#endif
 
 /* The floppy's timing (st_set_floppy_timing()): right away, no restart.
  * Auto: a program's own loader at a real drive's speed, TOS's loads fast
@@ -482,14 +522,26 @@ static void video_set(int i)
 }
 
 static const emu_choice_t choices[] = {
-    { "System", tos_names, tos_get, tos_set, false },
-    { "Memory", ram_names, ram_get, ram_set, false },
-#if SETTINGS_CPU_CHOICE
-    { "CPU", cpu_names, cpu_get, cpu_set, true },        /* live */
-#endif
+    [CHOICE_MODEL] = { "Model", model_names, model_get, model_set, false },
+    [CHOICE_TOS] = { "System", ste_tos_names, tos_get, tos_set, false },
+    [CHOICE_RAM] = { "Memory", ste_ram_names, ram_get, ram_set, false },
     { "Floppy", floppy_names, floppy_get, floppy_set, true },   /* live */
     { "Video", video_names, video_get, video_set, false },
 };
+
+/* The System and Memory rows follow the model */
+static const char *const *choice_names(int i)
+{
+    bool st = settings.model == SETTINGS_MODEL_ST, mega = settings.model == SETTINGS_MODEL_MEGA_STE;
+    switch (i) {
+    case CHOICE_TOS:
+        return st ? st_tos_names : mega ? mega_ste_tos_names : ste_tos_names;
+    case CHOICE_RAM:
+        return st ? st_ram_names : mega ? mega_ste_ram_names : ste_ram_names;
+    default:
+        return NULL;
+    }
+}
 
 /* ---- Disks: floppies in A: and B:, hard disk images on ACSI 0 and 1 ---- */
 
@@ -660,8 +712,11 @@ static void status_rows(emu_json_t *j)
     char ram[16];
     snprintf(ram, sizeof(ram), ram_kb >= 1024 ? "%u MB" : "%u KB", ram_kb >= 1024 ? ram_kb / 1024 : ram_kb);
     float mhz = ST_MHZ(st_cpu_speed());
-    snprintf(text, sizeof(text), "Atari STE: a 68000 at %.0f MHz%s, %s RAM, blitter, YM2149, DMA sound", mhz,
-             mhz > 8.5f ? " (8 MHz bus)" : "", ram);
+    st_model_t model = s_cfg.model;
+    snprintf(text, sizeof(text), "Atari %s: a 68000 at %.0f MHz%s, %s RAM, %s",
+             model == ST_MODEL_ST ? "ST" : model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE",
+             mhz, mhz > 8.5f ? " (8 MHz bus)" : "", ram,
+             model == ST_MODEL_ST ? "YM2149" : "blitter, YM2149, DMA sound");
     emu_json_row(j, "System", text);
 
     /* TOS's header: os_date $MMDDYYYY at $18, os_conf (country << 1 | PAL) at $1C */
@@ -730,10 +785,13 @@ static void status_rows(emu_json_t *j)
         n = snprintf(text, sizeof(text), "%s: ", white_paper ? "Black on white" : "White on black (inverted)");
     } else {
         memcpy(colours, v.palette, sizeof(colours));
-        n = snprintf(text, sizeof(text), "%d of 4096 colours: ", count);
+        n = snprintf(text, sizeof(text), "%d of %s colours: ", count, s_cfg.model == ST_MODEL_ST ? "512" : "4096");
     }
     for (int i = 0; i < count && n < sizeof(text); i++) {
         unsigned c = colours[i];
+        if (s_cfg.model == ST_MODEL_ST && mode != 2) {
+            c = (c & 0x777) | ((c & 0x444) << 1);  /* (an ST's 3 bits: 7 the full level, as video.c shows it) */
+        }
         unsigned r = (c >> 8) & 15, g = (c >> 4) & 15, b = c & 15;
         n += snprintf(text + n, sizeof(text) - n, "<b style=\"background:#%x%x%x\">&nbsp;&nbsp;&nbsp;</b> ",
                       ((r & 7) << 1) | (r >> 3), ((g & 7) << 1) | (g >> 3), ((b & 7) << 1) | (b >> 3));
@@ -902,8 +960,10 @@ static void console_info(char *buf, size_t len)
  *   m <dx> <dy> <btn>  move the mouse, btn bit 0 left, bit 1 right
  *   j <hex>            joystick in port 1, held until the next j: bit 0 up, 1 down,
  *                      2 left, 3 right, 7 fire
- *   R <tos> <ram KB>   restart with TOS 0 = 1.62, 1 = 2.06 and that much RAM
- *   C <cpu>            68000 speed: 0 = 8 MHz, 1 = 16 MHz (Tab5)
+ *   R <model> <tos> <ram KB>  restart as model 0 ST, 1 STE, 2 Mega STE with
+ *                      TOS 0 1.62, 1 2.06, 2 1.00, 3 1.02, 4 1.04, 5 2.05 and
+ *                      that much RAM (what the model has); R <tos> <ram KB>: an
+ *                      STE with TOS 0 1.62 or 1 2.06, as before the models
  *   T <text>           type it (\n Return), after what's still being typed
  */
 static bool console_command(const char *line)
@@ -944,15 +1004,25 @@ static bool console_command(const char *line)
     case 'j':
         st_ikbd_joystick(1, strtoul(line + 1, NULL, 16));
         return true;
-#if SETTINGS_CPU_CHOICE
-    case 'C':
-        cpu_set(atoi(line + 1));
-        return true;
-#endif
     case 'R': {
-        int tos = 0, ram_kb = 0;
-        if (sscanf(line + 1, "%d %d", &tos, &ram_kb) == 2 && (tos == 0 || tos == 1) &&
-            (ram_kb == 512 || ram_kb == 1024 || ram_kb == 2048 || ram_kb == 4096)) {
+        int a = 0, b = 0, c = 0, model, tos, ram_kb;
+        int n = sscanf(line + 1, "%d %d %d", &a, &b, &c);
+        if (n == 3) {
+            model = a, tos = b, ram_kb = c;
+        } else if (n == 2 && (a == TOS_162 || a == TOS_206)) {
+            model = SETTINGS_MODEL_STE, tos = a, ram_kb = b;
+        } else {
+            return true;
+        }
+        int count;
+        const uint8_t *t = settings_model_tos(model >= 0 && model < SETTINGS_MODELS ? model : 0, &count);
+        bool has = false;
+        for (int k = 0; k < count; k++) {
+            has |= t[k] == tos;
+        }
+        if (model >= 0 && model < SETTINGS_MODELS && has && ram_kb > 0 &&
+            settings_model_ram_kb(model, ram_kb) == ram_kb) {
+            settings.model = model;
             settings.tos = tos;
             settings.ram_kb = ram_kb;
             settings_save();
@@ -991,6 +1061,7 @@ static const emu_machine_t machine = {
     .touchpad = hid_mouse,
     .choices = choices,
     .choice_count = sizeof(choices) / sizeof(choices[0]),
+    .choice_names = choice_names,
     .disks = &disks,
     .status = status,
     .console_info = console_info,

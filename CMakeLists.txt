@@ -34,7 +34,7 @@ endif()
 project(esp32ste)
 
 # TOS ROM images (not in git) go to their own partitions on "idf.py flash"
-foreach(tos tos162 tos206)
+foreach(tos tos100 tos102 tos104 tos162 tos205 tos206)
     set(tos_image "${CMAKE_SOURCE_DIR}/roms/${tos}.img")
     if(EXISTS "${tos_image}")
         esptool_py_flash_to_partition(flash "${tos}" "${tos_image}")
