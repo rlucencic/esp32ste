@@ -79,6 +79,9 @@ typedef struct {
     st_monitor_t boot_monitor;
     bool any_resolution;
     bool blitter;
+    st_model_t model;
+    uint8_t megaste_ctrl;           /* the Mega STE's $FF8E21: bit 1 16 MHz, bit 0 the cache */
+    uint8_t scu[8];                 /* the Mega STE's SCU, $FF8E01-$FF8E0F (odd bytes) */
     int start_resolution;
     uint32_t rez_report_pc;         /* native calls in the patched AES routine */
     uint32_t rez_adjust_pc;
@@ -86,6 +89,7 @@ typedef struct {
     uint32_t clock_decode_pc, clock_encode_pc; /* native year conversion in XBIOS */
     uint32_t clock_date, clock_time; /* GEMDOS time-of-day words in guest RAM */
     bool first_gem_start;
+    bool reset_pending;             /* a cold reset after this frame (TOS 1.0x changing to or from high resolution) */
     int desktop_resolution;
     void (*resolution_changed)(int resolution);
 
@@ -99,6 +103,8 @@ typedef struct {
     int line;                       /* current scanline */
     int line_cycles;                /* bus (8 MHz) cycles per scanline */
     unsigned cpu_speed;             /* CPU cycles per bus cycle x 256 */
+    unsigned cpu_speed_want;        /* from the next line (the Mega STE's $FF8E21) */
+    unsigned cpu_speed_max;         /* 0: no limit */
     int cpu_line_cycles;            /* CPU cycles per scanline at that speed */
     int lines_per_frame;
     int first_visible_line;
@@ -128,6 +134,7 @@ uint64_t st_bus_now(void);          /* bus cycles since power-on: the CPU's inst
 uint64_t st_access_now(void);       /* the same for its access */
 void st_cpu_wait(int bus_cycles);   /* the 68000 waits (I/O, interrupt acknowledge) */
 void st_line_length(int bus_cycles); /* the current line's length (the GLUE's decision) */
+void st_want_cpu_speed(unsigned speed); /* from the next line (the Mega STE's $FF8E21) */
 void st_timer_b_due(void);          /* an MFP read: this line's Timer B step first if it came */
 int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
 bool st_supervisor(void);
@@ -169,6 +176,7 @@ uint8_t st_io_read8(uint32_t address);
 void st_io_write8(uint32_t address, uint8_t value);
 void st_io_write16(uint32_t address, uint16_t value);
 void st_io_reset(void);
+void st_megaste_reset(void);        /* the SCU and $FF8E21 as at power-on */
 void st_io_wait(uint32_t address);  /* the wait states of an access there */
 bool st_io_byte_read_faults(uint32_t address);  /* a byte read there a bus error (a word's not) */
 void st_count_accesses(bool on);    /* mem.c: every 68000 access through blitter_cpu_access() */

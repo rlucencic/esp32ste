@@ -1,13 +1,87 @@
 /*
  * STE I/O area $FF8000-$FFFFFF. Unmapped addresses raise a bus error, which
  * TOS relies on to detect what hardware is present (Mega STE cache/VME,
- * RTC, ...).
+ * RTC, ...). The ST and the Mega STE (st.h's st_model_t) as Hatari's
+ * machine types have them: the ST without the STE's blitter, DMA sound and
+ * joypad ports, the Mega STE with its SCU and cache/speed register.
  */
+#include <string.h>
 #include "st_internal.h"
 
 static bool in_range(uint32_t a, uint32_t start, uint32_t end)
 {
     return a >= start && a <= end;
+}
+
+/* ---- The Mega STE's SCU and cache/speed register ----
+ *
+ * $FF8E01 system interrupt mask, $FF8E03 system interrupt state (read
+ * only), $FF8E05 system interrupter, $FF8E07 VME interrupter, $FF8E09 and
+ * $FF8E0B general purpose registers 1 and 2, $FF8E0D VME interrupt mask,
+ * $FF8E0F VME interrupt state (read only): kept, their masks not applied
+ * (TOS 2.0x enables what it uses: $14 HBL and VBL, $60 the MFP and the
+ * SCC). TOS 2.0x tells a Mega STE by $FF8E09 answering, and crashes unless
+ * it reads 1 (Hatari's SCU_Reset). $FF8E20, $FF8E22 and $FF8E23 answer
+ * without a register; the rest of $FF8E00-$FF8E3F faults
+ */
+void st_megaste_reset(void)
+{
+    memset(st.scu, 0, sizeof(st.scu));
+    st.scu[(0xFF8E09 - 0xFF8E01) >> 1] = 0x01;
+    st.megaste_ctrl = 0;
+    if (st.model == ST_MODEL_MEGA_STE) {
+        /* 16 MHz and the cache from power-on: TOS 2.05 and 2.06 never
+         * write the register (the user's call, 2026-12-16: a Mega STE runs
+         * at 16 MHz; Hatari starts it at 8 MHz)
+         */
+        st.megaste_ctrl = 0x03;
+        st_want_cpu_speed(2 * ST_CPU_SPEED_8MHZ);
+    }
+}
+
+/* $FF8E21: bit 1 16 MHz, bit 0 the cache (cleared at 8 MHz: $FD reads
+ * back $FC), the other bits kept as written (Hatari's)
+ */
+static void megaste_ctrl_write(uint8_t v)
+{
+    if (!(v & 0x02)) {
+        v &= ~0x01;
+    }
+    st.megaste_ctrl = v;
+    st_want_cpu_speed(v & 0x02 ? 2 * ST_CPU_SPEED_8MHZ : ST_CPU_SPEED_8MHZ);
+}
+
+/* The Mega STE's $FF8E00-$FF8E3F: true if a register answers there */
+static bool megaste_read(uint32_t a, uint8_t *v)
+{
+    if (a == 0xFF8E21) {
+        *v = st.megaste_ctrl;
+        return true;
+    }
+    if ((a & 1) && a <= 0xFF8E0F) {
+        *v = a == 0xFF8E03 || a == 0xFF8E0F ? 0x00 : st.scu[(a - 0xFF8E01) >> 1];
+        return true;
+    }
+    if (a == 0xFF8E20 || a == 0xFF8E22 || a == 0xFF8E23) {
+        *v = 0xFF;
+        return true;
+    }
+    return false;
+}
+
+static bool megaste_write(uint32_t a, uint8_t v)
+{
+    if (a == 0xFF8E21) {
+        megaste_ctrl_write(v);
+        return true;
+    }
+    if ((a & 1) && a <= 0xFF8E0F) {
+        if (a != 0xFF8E03 && a != 0xFF8E0F) {
+            st.scu[(a - 0xFF8E01) >> 1] = v;
+        }
+        return true;
+    }
+    return a == 0xFF8E20 || a == 0xFF8E22 || a == 0xFF8E23;
 }
 
 void st_io_reset(void)
@@ -68,16 +142,24 @@ uint8_t st_io_read8(uint32_t a)
     if (in_range(a, 0xFF8800, 0xFF88FF)) {
         return psg_read(a);
     }
-    if (in_range(a, 0xFF8900, 0xFF893F)) {
+    if (in_range(a, 0xFF8900, 0xFF893F) && st.model != ST_MODEL_ST) {
         return audio_read(a);
     }
     if (st.blitter && in_range(a, 0xFF8A00, 0xFF8A3F)) {
         return blitter_read(a);
     }
+    if (st.model == ST_MODEL_MEGA_STE && in_range(a, 0xFF8E00, 0xFF8E3F)) {
+        uint8_t v;
+        if (megaste_read(a, &v)) {
+            return v;
+        }
+        st_bus_error(a, false);
+        return 0xFF;
+    }
     if (in_range(a, 0xFF9000, 0xFF9001)) {
         return 0xFF;
     }
-    if (in_range(a, 0xFF9200, 0xFF923F)) {
+    if (in_range(a, 0xFF9200, 0xFF923F) && st.model != ST_MODEL_ST) {
         /* joypads (buttons, directions), paddles (odd bytes): nothing
          * pressed; the rest (the light pen's too) a bus error, as Hatari's
          */
@@ -144,7 +226,7 @@ void st_io_write8(uint32_t a, uint8_t v)
         psg_write(a, v);
         return;
     }
-    if (in_range(a, 0xFF8900, 0xFF893F)) {
+    if (in_range(a, 0xFF8900, 0xFF893F) && st.model != ST_MODEL_ST) {
         audio_write(a, v);
         return;
     }
@@ -152,7 +234,10 @@ void st_io_write8(uint32_t a, uint8_t v)
         blitter_write(a, v);
         return;
     }
-    if (in_range(a, 0xFF9200, 0xFF923F)) {
+    if (st.model == ST_MODEL_MEGA_STE && in_range(a, 0xFF8E00, 0xFF8E3F) && megaste_write(a, v)) {
+        return;
+    }
+    if (in_range(a, 0xFF9200, 0xFF923F) && st.model != ST_MODEL_ST) {
         return;
     }
     if (in_range(a, 0xFFFA00, 0xFFFA3F)) {
@@ -161,6 +246,14 @@ void st_io_write8(uint32_t a, uint8_t v)
     }
     if (in_range(a, 0xFFFC00, 0xFFFC07)) {
         acia_write(a, v);
+        return;
+    }
+    if (in_range(a, 0xFFFC20, 0xFFFC3F)) {
+        /* A Mega ST's RTC, on none of ours: its writes go nowhere (they read
+         * $FF), as on Hatari's ST and STE. Mega ST TOS 1.02 writes there to
+         * look for it and bombed on the bus error (2026-12-16); TOS 2.06
+         * finds no clock either way
+         */
         return;
     }
     st_bus_error(a, true);

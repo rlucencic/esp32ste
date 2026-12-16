@@ -340,9 +340,17 @@ static void pal_write(uint32_t a, int index, uint16_t colour)
     }
 }
 
+/* An ST's colours have 3 bits each (0x777: the STE's extra bit, bit 3 of
+ * each, reads 0; Hatari's ST reads it at random)
+ */
+static uint16_t colour_mask(void)
+{
+    return st.model == ST_MODEL_ST ? 0x0777 : 0x0FFF;
+}
+
 void video_palette_write16(uint32_t a, uint16_t v)
 {
-    pal_write(a, (a - 0xFF8240) >> 1, v & 0x0FFF);
+    pal_write(a, (a - 0xFF8240) >> 1, v & colour_mask());
 }
 
 /* The line's colours recorded in its row: the palette as the picture's
@@ -610,6 +618,9 @@ uint8_t video_read(uint32_t a)
         uint16_t c = vid.palette[(a - 0xFF8240) >> 1];
         return (a & 1) ? (c & 0xFF) : (c >> 8);
     }
+    if (st.model == ST_MODEL_ST && (a == 0xFF820D || a == 0xFF820F || a >= 0xFF8262)) {
+        return 0xFF;    /* (an ST: nothing there, no bus error: Hatari's ST) */
+    }
     switch (a) {
     case 0xFF8201: return vid.base_hi;
     case 0xFF8203: return vid.base_mid;
@@ -633,8 +644,13 @@ void video_write(uint32_t a, uint8_t v)
     if (a >= 0xFF8240 && a < 0xFF8260) {
         int index = (a - 0xFF8240) >> 1;
         uint16_t c = vid.palette[index];
-        pal_write(a, index, (a & 1) ? (uint16_t)((c & 0xFF00) | v) : (uint16_t)((c & 0x00FF) | ((v & 0x0F) << 8)));
+        pal_write(a, index, ((a & 1) ? (uint16_t)((c & 0xFF00) | v) : (uint16_t)((c & 0x00FF) | ((v & 0x0F) << 8))) &
+                                colour_mask());
         return;
+    }
+    if (st.model == ST_MODEL_ST &&
+        (a == 0xFF820D || a == 0xFF820F || a == 0xFF8205 || a == 0xFF8207 || a == 0xFF8209 || a >= 0xFF8262)) {
+        return;     /* (an ST: no video base low byte, line offset or fine scroll; the counter read only) */
     }
     switch (a) {
     case 0xFF8201:
@@ -753,9 +769,15 @@ void st_get_video_status(st_video_status_t *status)
     memcpy(status->palette, vid.palette, sizeof(status->palette));
 }
 
-/* STE colour nibble: bit 3 is the least significant bit of a 4-bit level */
+/* STE colour nibble: bit 3 is the least significant bit of a 4-bit level.
+ * An ST's 3 bits make the level's top 3 (7 the full level: bit 2 copied
+ * into the bottom one, as an ST's 0-7 spread over its range)
+ */
 static uint16_t ste_to_rgb565(uint16_t c)
 {
+    if (st.model == ST_MODEL_ST) {
+        c = (c & 0x777) | ((c & 0x444) << 1);
+    }
     unsigned r = ((c >> 7) & 0x0E) | ((c >> 11) & 1);
     unsigned g = ((c >> 3) & 0x0E) | ((c >> 7) & 1);
     unsigned b = ((c << 1) & 0x0E) | ((c >> 3) & 1);

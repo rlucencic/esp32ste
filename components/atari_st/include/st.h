@@ -19,6 +19,31 @@ typedef enum {
 
 #define ST_OPCODE_TABLES_SIZE   (0x10000 * sizeof(void *) + 0x10000)
 
+/* The machine (2026-12-16). The STE is the reference; the others differ in
+ * their I/O, as Hatari's machine types have it:
+ *  ST:       no blitter, DMA sound, Microwire or joypad ports (bus errors);
+ *            the STE's video registers $FF820D, $FF820F and $FF8262-$FF827F
+ *            read $FF and take no writes (no fine scroll, line offset or
+ *            video base low byte), the video counter takes no writes; the
+ *            palette 3 bits a colour (0x777: its unused bits read 0), shown
+ *            as an ST shows them (7 the full level)
+ *  Mega STE: the STE's, and the SCU ($FF8E01-$FF8E0F: TOS 2.0x finds the
+ *            Mega STE by its general purpose register 1) and the cache and
+ *            CPU speed register $FF8E21 (bit 1 16 MHz, bit 0 the cache, only
+ *            at 16 MHz): 16 MHz with the cache from power-on (TOS 2.05 and
+ *            2.06 never write it), 8 MHz once a program clears bit 1. Not
+ *            there: the SCC, the RTC, VME, an FPU (bus errors; TOS falls
+ *            back to the IKBD's clock), the cache's own timing (16 MHz as
+ *            ST_CPU_SPEED_8MHZ x 2: the CPU's cycles halved, the bus's not),
+ *            the SCU's interrupt masks
+ * The STE is 0: a zeroed config is the machine it always was
+ */
+typedef enum {
+    ST_MODEL_STE,
+    ST_MODEL_ST,
+    ST_MODEL_MEGA_STE,
+} st_model_t;
+
 typedef enum {
     ST_START_AS_TOS,        /* as the image's os_conf says */
     ST_START_50HZ,          /* a European STE's (os_conf PAL) */
@@ -71,6 +96,14 @@ typedef struct {
      * many games are European and expect 50 Hz from power-on
      */
     st_start_hz_t start_hz;
+
+    st_model_t model;
+
+    /* The fastest the 68000 may run, in st_set_cpu_speed()'s units (the
+     * Mega STE's 16 MHz on a host that can't keep up: the MaTouch), 0 for
+     * no limit
+     */
+    unsigned max_cpu_speed;
 } st_config_t;
 
 typedef struct {
@@ -105,7 +138,9 @@ void st_run_frame(void);
 /* The 68000's speed in 1/256 of the STE's 8 MHz: 256 is an STE (the
  * default after st_init()), 512 16 MHz. Only the CPU goes faster, like an
  * accelerator board: video, timers, sound, the blitter and the floppy keep
- * the STE's timing. Between frames.
+ * the STE's timing. Between frames. The Mega STE sets it itself (its
+ * $FF8E21: 16 MHz from power-on, up to the config's max_cpu_speed), from
+ * the next line on.
  */
 #define ST_CPU_SPEED_8MHZ   256
 void st_set_cpu_speed(unsigned speed);

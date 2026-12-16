@@ -1220,6 +1220,24 @@ static void native_adjust_request(void)
         if (rez >= 0 && rez <= 2) {
             m68k_set_reg(M68K_REG_D0, rez + 2);
         }
+        return;
+    }
+    /* TOS 1.00 and 1.02 convert their desktop's menu from characters to
+     * pixels once, at boot: GEM restarted between high resolution (16-pixel
+     * characters) and a colour one (8) kept the old sizes, the menu's
+     * titles cut off by its bar (2026-12-16, the user's, 1.02 from high to
+     * low; 1.04 and later convert it again). A real ST changes between them
+     * only with the other monitor, a reset: so does this one, into the
+     * resolution asked for (D2 the current one, D0 the request + 2)
+     */
+    int want = (int)(m68k_get_reg(NULL, M68K_REG_D0) & 0xFFFF) - 2;
+    int cur = (int)(m68k_get_reg(NULL, M68K_REG_D2) & 3);
+    if (st.tos_version < 0x0104 && want >= 0 && want <= 2 && (want == 2) != (cur == 2)) {
+        st.start_resolution = want;
+        st.reset_pending = true;
+        m68k_set_reg(M68K_REG_D0, cur + 2);    /* (no change meanwhile) */
+        ST_LOGI("TOS %x.%02x: %s resolution, restarting into it", st.tos_version >> 8, st.tos_version & 0xFF,
+                want == 2 ? "high" : want == 1 ? "medium" : "low");
     }
 }
 

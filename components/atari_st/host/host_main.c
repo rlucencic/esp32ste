@@ -469,6 +469,10 @@ int main(int argc, char **argv)
          */
         .start_hz = !getenv("ST_PAL") ? ST_START_AS_TOS :
                     atoi(getenv("ST_PAL")) ? ST_START_50HZ : ST_START_60HZ,
+        /* ST_MODEL=st|ste|megaste: the machine (the STE unset) */
+        .model = !getenv("ST_MODEL") ? ST_MODEL_STE :
+                 strcmp(getenv("ST_MODEL"), "st") == 0 ? ST_MODEL_ST :
+                 strcmp(getenv("ST_MODEL"), "megaste") == 0 ? ST_MODEL_MEGA_STE : ST_MODEL_STE,
     };
     cfg.tos = load_file(argv[1], &cfg.tos_size);
     if (cfg.tos == NULL) {
@@ -605,6 +609,7 @@ int main(int argc, char **argv)
         }
     }
     double secs = (double)(clock() - start) / CLOCKS_PER_SEC;
+    printf("68000 at %.0f MHz at the end\n", 8.0 * st_cpu_speed() / ST_CPU_SPEED_8MHZ);
     printf("%d frames in %.2f s host time\n", frames, secs);
 
     if (vec_frame) {

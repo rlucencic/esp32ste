@@ -359,11 +359,13 @@ bool st_init(const st_config_t *config)
     st_count_accesses(false);           /* (after the sizes: the fast paths' spans) */
     st.boot_monitor = config->monitor;
     st.any_resolution = config->any_resolution;
-    st.blitter = !config->no_blitter;
+    st.model = config->model;
+    st.blitter = !config->no_blitter && st.model != ST_MODEL_ST;     /* (an ST has none) */
     st.start_resolution = config->start_resolution;
     st.resolution_changed = config->resolution_changed;
     st.desktop_resolution = -1;
-    st.cpu_speed = ST_CPU_SPEED_8MHZ;
+    st.cpu_speed = st.cpu_speed_want = ST_CPU_SPEED_8MHZ;
+    st.cpu_speed_max = config->max_cpu_speed;
 
     /* Word-swapped working copy of the ROM */
     for (uint32_t i = 0; i < st.rom_size; i += 2) {
@@ -396,7 +398,8 @@ bool st_init(const st_config_t *config)
     m68k_set_int_ack_callback(int_ack);
     m68k_set_reset_instr_callback(reset_instruction);
 
-    ST_LOGI("TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s", tos[2], tos[3],
+    ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
+            st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE", tos[2], tos[3],
             (unsigned long)base, (unsigned long)(st.ram_size / 1024),
             st.boot_monitor == ST_MONITOR_MONO ? "mono" : "color",
             st.any_resolution ? ", any resolution" : "");
@@ -461,13 +464,25 @@ void st_reset(void)
     tos_patch_hd(st.tos_version, st.hd_folder && !acsi_present(), st.hd_folder || acsi_present());
     gemdos_reset();
     st_io_reset();
+    st_megaste_reset();
     m68k_set_irq(0);
     m68k_pulse_reset();
 }
 
 void st_set_cpu_speed(unsigned speed)
 {
-    st.cpu_speed = speed < ST_CPU_SPEED_8MHZ / 4 ? ST_CPU_SPEED_8MHZ / 4 : speed;
+    st.cpu_speed = st.cpu_speed_want = speed < ST_CPU_SPEED_8MHZ / 4 ? ST_CPU_SPEED_8MHZ / 4 : speed;
+}
+
+/* A speed the machine sets itself (the Mega STE's $FF8E21), from the next
+ * line: the running line's cycles stay counted at the old one
+ */
+void st_want_cpu_speed(unsigned speed)
+{
+    if (st.cpu_speed_max != 0 && speed > st.cpu_speed_max) {
+        speed = st.cpu_speed_max;
+    }
+    st.cpu_speed_want = speed;
 }
 
 unsigned st_cpu_speed(void)
@@ -652,6 +667,11 @@ void st_run_frame(void)
                                ST_CPU_SPEED_8MHZ);
 
     for (st.line = 0; st.line < st.lines_per_frame; st.line++) {
+        if (st.cpu_speed != st.cpu_speed_want) {
+            st.cpu_speed = st.cpu_speed_want;
+            st.cpu_line_cycles = (int)(((uint64_t)st.line_cycles * st.cpu_speed + ST_CPU_SPEED_8MHZ / 2) /
+                                       ST_CPU_SPEED_8MHZ);
+        }
         st.hbl_pending = !st.hbl_acked_next;
         st.hbl_acked_next = false;
         st_update_irq();
@@ -666,6 +686,10 @@ void st_run_frame(void)
     }
     audio_frame_end();
     st.frames++;
+    if (st.reset_pending) {
+        st.reset_pending = false;           /* (TOS 1.0x into or out of high resolution: gemdos.c) */
+        st_reset();
+    }
 }
 
 void st_get_status(st_status_t *status)

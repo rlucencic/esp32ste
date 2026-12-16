@@ -17,7 +17,8 @@ typedef struct {
 
 /* ---- AES: choose the resolution GEM (re)starts in -----------------------
  *
- * The same routine in TOS 1.62 and 2.06. The original only goes Low <-> Medium
+ * The same routine in TOS 1.02, 1.04, 1.62, 2.05 and 2.06 (1.00's in longer
+ * encodings: its own bytes below). The original only goes Low <-> Medium
  * and never leaves High. Replacement:
  *
  *     cur = Getrez(); request may be replaced by the emulator (first start
@@ -45,6 +46,18 @@ static const uint8_t aes_rez_old[AES_REZ_LEN] = {
     0x70, 0xff, 0x2f, 0x00, 0x2f, 0x00, 0x3f, 0x3c, 0x00, 0x05, 0x4e, 0x4e, 0x4f, 0xef, 0x00, 0x0c,
     0x48, 0x79, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x3c, 0x00, 0x06, 0x4e, 0x4e, 0x5c, 0x8f, 0x70, 0x01,
     0x4e, 0x75, 0x70, 0x01, 0xb4, 0x00, 0x67, 0x12, 0x3f, 0x00, 0x70, 0xff, 0x2f, 0x00,
+};
+
+/* TOS 1.00's (beq.w, move.l #-1, adda.l): the request's address at +$14, the
+ * low palette's at +$4C, the routine longer than the new one
+ */
+static const uint8_t aes_rez_old_100[AES_REZ_LEN] = {
+    0x3f, 0x3c, 0x00, 0x04, 0x4e, 0x4e, 0x54, 0x8f, 0x14, 0x00, 0xb4, 0x3c, 0x00, 0x02, 0x67, 0x00,
+    0x00, 0x80, 0x20, 0x79, 0x00, 0x00, 0x29, 0x42, 0x30, 0x10, 0xb0, 0x7c, 0x00, 0x01, 0x66, 0x06,
+    0x4a, 0x02, 0x67, 0x26, 0x60, 0x58, 0xb0, 0x7c, 0x00, 0x03, 0x67, 0x30, 0x4a, 0x02, 0x67, 0x1a,
+    0x42, 0x67, 0x2f, 0x3c, 0xff, 0xff, 0xff, 0xff, 0x2f, 0x3c, 0xff, 0xff, 0xff, 0xff, 0x3f, 0x3c,
+    0x00, 0x05, 0x4e, 0x4e, 0xdf, 0xfc, 0x00, 0x00, 0x00, 0x0c, 0x48, 0x79, 0x00, 0xfc, 0xa5, 0xb0,
+    0x3f, 0x3c, 0x00, 0x06, 0x4e, 0x4e, 0x5c, 0x8f, 0x70, 0x01, 0x4e, 0x75, 0xb4, 0x3c,
 };
 
 static const uint8_t aes_rez_new[AES_REZ_LEN] = {
@@ -100,6 +113,7 @@ typedef struct {
     uint32_t aes_request;               /* pointer to the requested resolution */
     uint32_t aes_pal_low;               /* TOS palette tables */
     uint32_t aes_pal_mono;
+    const uint8_t *aes_old;             /* the routine's bytes, NULL: aes_rez_old's with the above */
 } tos_patch_t;
 
 /* TOS 1.62 desktop: the resolution buttons the monitor can't show are
@@ -114,6 +128,27 @@ static const patch_block_t tos162_blocks[] = {
     BLOCK(0x1927E, t162_disable_old, t162_disable_new),  /* Medium, when in High */
 };
 
+/* TOS 1.00, 1.02 and 1.04: the same MOVE.W #DISABLED,(A0) (1.00 and 1.02
+ * Low and Medium, when in High, before High)
+ */
+static const patch_block_t tos100_blocks[] = {
+    BLOCK(0x1E814, t162_disable_old, t162_disable_new),
+    BLOCK(0x1E820, t162_disable_old, t162_disable_new),
+    BLOCK(0x1E82E, t162_disable_old, t162_disable_new),
+};
+
+static const patch_block_t tos102_blocks[] = {
+    BLOCK(0x1EFE2, t162_disable_old, t162_disable_new),
+    BLOCK(0x1EFEE, t162_disable_old, t162_disable_new),
+    BLOCK(0x1EFFC, t162_disable_old, t162_disable_new),
+};
+
+static const patch_block_t tos104_blocks[] = {
+    BLOCK(0x186A0, t162_disable_old, t162_disable_new),
+    BLOCK(0x186AE, t162_disable_old, t162_disable_new),
+    BLOCK(0x186BA, t162_disable_old, t162_disable_new),
+};
+
 /* TOS 2.06 desktop: on an ST it offers ST High alone when in High, else ST
  * Low and ST Medium. NOP both branches so all three are offered.
  */
@@ -124,6 +159,11 @@ static const uint8_t nop[]          = { 0x4E, 0x71 };
 static const patch_block_t tos206_blocks[] = {
     BLOCK(0x303CC, t206_bne_old, nop),
     BLOCK(0x303D6, t206_bra_old, nop),
+};
+
+static const patch_block_t tos205_blocks[] = {
+    BLOCK(0x2EC74, t206_bne_old, nop),
+    BLOCK(0x2EC7E, t206_bra_old, nop),
 };
 
 /* With the GEMDOS drive and no hard disk image there is nothing on the ACSI
@@ -148,6 +188,15 @@ static const patch_block_t tos206_hd_blocks[] = {
     BLOCK(0x0097A, t206_hdwait_old, t206_hdwait_new),
 };
 
+/* TOS 2.05 waits until 90 s after power-on (move.l #18000,d7); no ROM CRC
+ * check there
+ */
+static const uint8_t t205_hdwait_old[] = { 0x2E, 0x3C, 0x00, 0x00, 0x46, 0x50 };
+
+static const patch_block_t tos205_hd_blocks[] = {
+    BLOCK(0x00794, t205_hdwait_old, t206_hdwait_new),
+};
+
 /* TOS 2.06 checks both ROM chips' CRCs in the first 80 s after power-on
  * (hz_200 < 16000, i.e. every emulated boot) and complains about the patched
  * copy with "BAD ROM CRC IN CHIP E/O". Skip it: BCC -> BRA.
@@ -162,16 +211,26 @@ static const patch_block_t tos206_crc_blocks[] = {
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 static const tos_patch_t patches[] = {
+    { 0x0100, FEATURE_ANY_RESOLUTION, "all resolutions in Set Preferences",
+      tos100_blocks, COUNT(tos100_blocks), 0x0A506, 0x2942, 0xFCA5B0, 0xFCA5A8, aes_rez_old_100 },
+    { 0x0102, FEATURE_ANY_RESOLUTION, "all resolutions in Set Preferences",
+      tos102_blocks, COUNT(tos102_blocks), 0x0A6D4, 0x29A2, 0xFCA76A, 0xFCA762, NULL },
+    { 0x0104, FEATURE_ANY_RESOLUTION, "all resolutions in Set Preferences",
+      tos104_blocks, COUNT(tos104_blocks), 0x0B2B6, 0x2AE4, 0xFCB34C, 0xFCB344, NULL },
     { 0x0162, FEATURE_ANY_RESOLUTION, "all resolutions in Set Preferences",
-      tos162_blocks, COUNT(tos162_blocks), 0x0B550, 0x2B24, 0xE0B5E6, 0xE0B5DE },
+      tos162_blocks, COUNT(tos162_blocks), 0x0B550, 0x2B24, 0xE0B5E6, 0xE0B5DE, NULL },
+    { 0x0205, FEATURE_ANY_RESOLUTION, "all resolutions in Set Preferences",
+      tos205_blocks, COUNT(tos205_blocks), 0x05F42, 0x26D8, 0xE05FD8, 0xE05FD0, NULL },
     { 0x0206, FEATURE_ANY_RESOLUTION, "all resolutions in Set Preferences",
-      tos206_blocks, COUNT(tos206_blocks), 0x0705E, 0x290C, 0xE070F4, 0xE070EC },
+      tos206_blocks, COUNT(tos206_blocks), 0x0705E, 0x290C, 0xE070F4, 0xE070EC, NULL },
+    { 0x0205, FEATURE_NO_HD_WAIT, "no hard disk spin-up wait",
+      tos205_hd_blocks, COUNT(tos205_hd_blocks), 0, 0, 0, 0, NULL },
     { 0x0162, FEATURE_NO_HD_SCAN, "no ACSI boot scan",
-      tos162_hd_blocks, COUNT(tos162_hd_blocks), 0, 0, 0, 0 },
+      tos162_hd_blocks, COUNT(tos162_hd_blocks), 0, 0, 0, 0, NULL },
     { 0x0206, FEATURE_NO_HD_WAIT, "no hard disk spin-up wait",
-      tos206_hd_blocks, COUNT(tos206_hd_blocks), 0, 0, 0, 0 },
+      tos206_hd_blocks, COUNT(tos206_hd_blocks), 0, 0, 0, 0, NULL },
     { 0x0206, FEATURE_ALWAYS, "no ROM CRC check",
-      tos206_crc_blocks, COUNT(tos206_crc_blocks), 0, 0, 0, 0 },
+      tos206_crc_blocks, COUNT(tos206_crc_blocks), 0, 0, 0, 0, NULL },
 };
 
 static void put32(uint8_t *p, uint32_t v)
@@ -388,10 +447,12 @@ void tos_patch_apply(uint16_t version, bool any_resolution)
         }
 
         uint8_t aes_old[AES_REZ_LEN], aes_new[AES_REZ_LEN];
-        memcpy(aes_old, aes_rez_old, AES_REZ_LEN);
+        memcpy(aes_old, p->aes_old ? p->aes_old : aes_rez_old, AES_REZ_LEN);
         memcpy(aes_new, aes_rez_new, AES_REZ_LEN);
-        put32(aes_old + AES_OLD_REQUEST, p->aes_request);
-        put32(aes_old + AES_OLD_PAL_LOW, p->aes_pal_low);
+        if (p->aes_old == NULL) {
+            put32(aes_old + AES_OLD_REQUEST, p->aes_request);
+            put32(aes_old + AES_OLD_PAL_LOW, p->aes_pal_low);
+        }
         put32(aes_new + AES_NEW_REQUEST, p->aes_request);
         put32(aes_new + AES_NEW_PAL_MONO, p->aes_pal_mono);
         put32(aes_new + AES_NEW_PAL_LOW, p->aes_pal_low);
@@ -415,8 +476,7 @@ void tos_patch_apply(uint16_t version, bool any_resolution)
         }
         ST_LOGI("TOS patch: %s", p->what);
     }
-    if (version == 0x0162 || version == 0x0206) {
-        patch_clock();
-        patch_clock_year();
-    }
+    /* (found by their code: each says when it isn't there) */
+    patch_clock();
+    patch_clock_year();
 }
