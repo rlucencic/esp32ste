@@ -782,6 +782,7 @@ static void run_line_tt(void)
     s_tb_fired = false;
     if (ST_FALCON()) {
         st_videl_load = falcon_videl_load(st.line);
+        falcon_line_start(st.line);
     }
     int end = tt_line_de_end(st.line);
     if (end >= 0) {

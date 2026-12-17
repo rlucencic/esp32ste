@@ -231,6 +231,67 @@ static void rgb_update(void)
     ff.rgb_stale = false;
 }
 
+/* Colours line by line (2026-12-17): a palette written during a frame
+ * takes effect from the next scan line (a Timer B handler's at a line's
+ * end, a VBL handler's: Obsession's table and its panel below each have
+ * their own; the whole frame was drawn with the last one). Each frame
+ * keeps a copy of the colours (RGB565) from each line where they changed,
+ * the presenter drawing the last finished frame's (`s_pal[s_pal_done]`)
+ * while the next one is made; a line's key has its copy's checksum. */
+#define PAL_COPIES  64
+typedef struct {
+    int n;
+    int line[PAL_COPIES];               /* the scan line it begins at */
+    uint32_t sum[PAL_COPIES];
+    uint16_t rgb[PAL_COPIES][256];
+} pal_frame_t;
+static pal_frame_t s_pal[2];
+static int s_pal_done = -1;             /* the set the presenter draws from (-1: none yet) */
+static int s_pal_now;                   /* the set being made */
+
+static void pal_copy(int line)
+{
+    if (ff.rgb_stale) {
+        rgb_update();
+    }
+    pal_frame_t *f = &s_pal[s_pal_now];
+    int i = f->n < PAL_COPIES ? f->n++ : PAL_COPIES - 1;
+    memcpy(f->rgb[i], ff.rgb, sizeof(ff.rgb));
+    uint32_t sum = 0;
+    for (int k = 0; k < 256; k++) {
+        sum = sum * 31 + ff.rgb[k];
+    }
+    f->line[i] = line;
+    f->sum[i] = sum;
+}
+
+/* Each Falcon line's start (st.c): colours changed since the last copy */
+void falcon_line_start(int line)
+{
+    if (ff.rgb_stale && line > 0) {
+        pal_copy(line);
+    }
+}
+
+/* The colours a picture row is drawn with, and their checksum */
+static const uint16_t *row_colours(int y, uint32_t *sum)
+{
+    if (s_pal_done < 0) {
+        if (ff.rgb_stale) {
+            rgb_update();
+        }
+        *sum = 0;
+        return ff.rgb;
+    }
+    const pal_frame_t *f = &s_pal[s_pal_done];
+    int line = ff.first + y * ff.repeat, i = 0;
+    while (i + 1 < f->n && f->line[i + 1] <= line) {
+        i++;
+    }
+    *sum = f->sum[i];
+    return f->rgb[i];
+}
+
 void falcon_frame_start(void)
 {
     int w, h, bpp;
@@ -304,6 +365,12 @@ void falcon_frame_start(void)
     if (ff.rgb_stale) {
         rgb_update();
     }
+    if (ff.ready) {
+        s_pal_done = s_pal_now;         /* (the frame just finished) */
+        s_pal_now ^= 1;
+    }
+    s_pal[s_pal_now].n = 0;
+    pal_copy(0);
     ff.ready = true;
 }
 
@@ -480,7 +547,7 @@ static void videl_write8(uint32_t a, uint8_t v)
         if (a >= 0xFF8240 && a <= 0xFF825F) {
             /* A byte goes to both halves, then the mask (Hatari's) */
             videl_write16(a & ~1u, (uint16_t)((v << 8) | v));
-            break;
+            return;                     /* (the palette: the lines' colours' checksums) */
         }
         if ((a >= 0xFF820E && a <= 0xFF8211) || (a >= 0xFF8266 && a <= 0xFF8267) || (a >= 0xFF8280 && a <= 0xFF8291) ||
             (a >= 0xFF82A0 && a <= 0xFF82AD) || (a >= 0xFF82C0 && a <= 0xFF82C3)) {
@@ -557,7 +624,6 @@ bool falcon_io_write8(uint32_t a, uint8_t v)
         int s = 8 * (3 - (a & 3));
         *p = ((*p & ~(0xFFu << s)) | ((uint32_t)v << s)) & 0xFCFC00FCu;
         ff.rgb_stale = true;
-        fv.changes++;
         return true;
     }
     if (a >= 0xFF8900 && a <= 0xFF8943) {
@@ -595,7 +661,9 @@ bool falcon_io_write16(uint32_t a, uint16_t v)
     if ((a >= 0xFF8240 && a <= 0xFF825E) || (a >= 0xFF820E && a <= 0xFF8210) || a == 0xFF8266 ||
         (a >= 0xFF8280 && a <= 0xFF8290) || (a >= 0xFF82A0 && a <= 0xFF82AC) || a == 0xFF82C0 || a == 0xFF82C2) {
         videl_write16(a, v);
-        fv.changes++;
+        if (!(a >= 0xFF8240 && a <= 0xFF825E)) {
+            fv.changes++;                   /* (the palette: the lines' colours' checksums) */
+        }
         return true;
     }
     return false;
@@ -620,9 +688,8 @@ void falcon_render_line_rgb565(int y, uint16_t *dst)
     if (y < 0 || y >= ff.height || w <= 0) {
         return;
     }
-    if (ff.rgb_stale) {
-        rgb_update();
-    }
+    uint32_t sum;
+    const uint16_t *rgb = row_colours(y, &sum);
     uint32_t addr = ff.base + (uint32_t)y * ff.stride;
     uint32_t need = (uint32_t)(w + ff.hscroll + 15) / 16 * 2 * bpp;
     if (addr >= st.ram_size || need > st.ram_size - addr) {
@@ -636,7 +703,6 @@ void falcon_render_line_rgb565(int y, uint16_t *dst)
         }
         return;
     }
-    const uint16_t *rgb = ff.rgb;
     int s = ff.hscroll;
     for (int x = 0; x < w; x++) {
         int px = x + s;
@@ -688,7 +754,13 @@ int st_falcon_palette(uint32_t rgb[256])
 
 uint32_t falcon_screen_signature(void)
 {
-    return ff.geometry + fv.changes + video_window.total;
+    uint32_t sum = 0;
+    if (s_pal_done >= 0) {
+        for (int i = 0; i < s_pal[s_pal_done].n; i++) {
+            sum += s_pal[s_pal_done].sum[i];
+        }
+    }
+    return ff.geometry + fv.changes + video_window.total + sum;
 }
 
 uint32_t falcon_line_key(int y)
@@ -697,6 +769,9 @@ uint32_t falcon_line_key(int y)
     if (!ff.ready || y < 0 || y >= ff.height) {
         return key;
     }
+    uint32_t sum;
+    (void)row_colours(y, &sum);
+    key += sum;
     uint32_t addr = ff.base + (uint32_t)y * ff.stride;
     if (addr < video_window.lo) {
         return key;

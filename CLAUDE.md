@@ -642,13 +642,30 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   their keys as there; the same as Hatari's: Zero 5 (a band at the top),
   Mars DSP (hangs), Ishar 3 (black), Wolfenstein 3D 0.6. Obsession shows
   its logo here, Hatari's screen stays black (not looked into); Robinson's
-  Requiem and others asked their questions, not run in Hatari. Not yet: Eko System (a 68030/DSP deadlock
+  Requiem and others asked their questions, not run in Hatari. Since
+  2026-12-17 (sdltt's second list, item 1) four more of ours, under
+  `ST_TT` (the ST builds keep theirs: open items for the boards): the
+  folder drive's Fseek went past a file's end where TOS refuses with
+  ERANGE and keeps the position (Graoumf Tracker tests for the end by
+  seeking a byte on, then read and got 0: its "Error 026"); its Fread
+  refused a count past RAM's end even for a file that ends first (TOS
+  reads what's left: Graoumf reads its sub-programs with a count of
+  $FFFFFF, EIMBA, and Super Bomber Man's data came back empty, so its
+  sprite list called into TOS's data); a path component is cut to 8
+  characters of name and 3 of extension, as TOS's parser does (Obsession
+  opens "PIN.BWS" with a carriage return after it); and the Falcon's
+  colours line by line (the Videl, below: Obsession's table and its panel
+  have a palette each). Graoumf Tracker now reaches its main screen
+  (past its shareware notice, a click), Super Bomber Man its level as in
+  Hatari, Obsession its tables in their colours (Hatari 2.6.1 shows
+  black there); the survey's other programs as before or further (Avena
+  past its key, Llamazap to its protection screen). Not yet: Eko System (a 68030/DSP deadlock
   at its first scene change: the words sent are Hatari's word for word,
   yet our DSP waits for one more; its renders came ~3 times slower than
   Hatari's, the time values in the stream show it), Super Bomber Man
   (its sprite list calls into TOS's data at $E00BA4: an illegal
-  instruction, TOS's bombs), Graoumf Tracker ("Error 026" after reading
-  its preferences; the program is packed). The host's `ST_DSPLOG` logs
+  instruction, TOS's bombs: fixed, above), Graoumf Tracker ("Error 026":
+  fixed, above). The host's `ST_DSPLOG` logs
   each host port access, word and sound register write, an underrun,
   and at the run's end the DSP's state, vectors and code (`ST_DSPDIS=<P:
   address>` more); `tt_host`'s disassembler is a 68030's.
@@ -858,7 +875,18 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   RGB 313 at 50, SM124 71); the VBL 64 cycles into line 0, Timer B's
   event at display enable's end on every scan line shown, as the TT's.
   Line keys as the TT's (`video_window` 1 MB in `ST_TT` builds: true
-  colour with overscan).
+  colour with overscan). **Colours line by line** (2026-12-17): a
+  palette (the ST's or the Falcon's) written during a frame takes
+  effect from the next scan line (`falcon_line_start()` at each line
+  makes a copy, RGB565, when it changed); a frame keeps up to 64 copies
+  and the presenter draws the last finished frame's, a row by the copy
+  of its first scan line; palette writes no longer bump the registers'
+  change count, a line's key has its copy's checksum instead (the same
+  palettes every frame redraw nothing). Within a line: not modelled.
+  Checked: Obsession's table and panel (a Timer B handler's palette for
+  the panel), `ST_KEYCHECK` over 4000 frames no line missed; the
+  survey's other programs the same but Super Bomber Man's random level
+  and two fades' phases.
 - **What TOS 4 does that mattered**: (1) its 4-colour modes go through
   $FF8260 = 1 (the ST palette), its ST High through SPSHIFT $400 (the
   Falcon palette), ST Low and Medium through $FF8260; (2) its Setscreen

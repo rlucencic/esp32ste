@@ -372,6 +372,32 @@ static bool find_host_name(const char *dir, const char *st_name, char *out, size
     return found;
 }
 
+#ifdef ST_TT
+/* A path component as TOS's GEMDOS parses it: up to 8 characters of name
+ * and 3 of extension, the rest ignored (Obsession opens "PIN.BWS\r", a
+ * carriage return after the extension, and TOS finds PIN.BWS) */
+static void tos_component(char *comp)
+{
+    char *dot = strchr(comp, '.');
+    if (dot == comp) {
+        return;                         /* (".", "..") */
+    }
+    size_t name = dot ? (size_t)(dot - comp) : strlen(comp);
+    char ext[4] = "";
+    if (dot) {
+        snprintf(ext, sizeof(ext), "%s", dot + 1);
+    }
+    if (name > 8) {
+        name = 8;
+    }
+    comp[name] = 0;
+    if (dot) {
+        size_t len = strlen(comp);
+        snprintf(comp + len, PATH_MAX_ST - len, ".%s", ext);
+    }
+}
+#endif
+
 /*
  * ST path -> host path. Returns 1 when the path is on C: and resolved,
  * 0 when it isn't ours, or a GEMDOS error. With `create` the last component
@@ -410,6 +436,9 @@ static int resolve(const char *st_path, char *host, bool create, char *st_abs)
         if (*p) {
             p++;
         }
+#ifdef ST_TT
+        tos_component(comp);
+#endif
         if (comp[0] == 0 || strcmp(comp, ".") == 0) {
             continue;
         }
@@ -553,6 +582,21 @@ static int32_t file_transfer(int handle, uint32_t count, uint32_t buf, bool writ
     if (hf == NULL) {
         return EIHNDL;
     }
+#ifdef ST_TT
+    /* A read takes what's left of the file whatever the count, as TOS's:
+     * only the bytes moved must be in RAM (Graoumf Tracker reads its
+     * sub-programs with a count of $FFFFFF, and got EIMBA) */
+    if (!write) {
+        long cur = ftell(hf->f);
+        if (cur >= 0 && fseek(hf->f, 0, SEEK_END) == 0) {
+            long size = ftell(hf->f);
+            fseek(hf->f, cur, SEEK_SET);
+            if (size >= cur && count > (uint32_t)(size - cur)) {
+                count = (uint32_t)(size - cur);
+            }
+        }
+    }
+#endif
     if (!st_ram_range(buf, count)) {
         return EIMBA;
     }
@@ -959,6 +1003,24 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
             *ret = EIHNDL;
             return DONE;
         }
+#ifdef ST_TT
+        /* TOS refuses a position outside the file (ERANGE, the position
+         * kept), where POSIX's fseek() goes past the end: Graoumf Tracker
+         * tests for a file's end by seeking a byte on (and back), and took
+         * the read after for a short file ("Error 026") */
+        int mode = arg16(args, 8);
+        long cur = ftell(hf->f), size = -1;
+        if (cur >= 0 && fseek(hf->f, 0, SEEK_END) == 0) {
+            size = ftell(hf->f);
+            fseek(hf->f, cur, SEEK_SET);
+        }
+        long target = (mode == 0 ? 0 : mode == 1 ? cur : size) + (int32_t)arg32(args, 2);
+        if (mode > 2 || size < 0 || target < 0 || target > size || fseek(hf->f, target, SEEK_SET) != 0) {
+            *ret = -64;     /* ERANGE */
+        } else {
+            *ret = target;
+        }
+#else
         static const int whence[] = { SEEK_SET, SEEK_CUR, SEEK_END };
         int mode = arg16(args, 8);
         if (mode > 2 || fseek(hf->f, (int32_t)arg32(args, 2), whence[mode]) != 0) {
@@ -966,6 +1028,7 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
         } else {
             *ret = ftell(hf->f);
         }
+#endif
         return DONE;
     }
 

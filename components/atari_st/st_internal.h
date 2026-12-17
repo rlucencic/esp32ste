@@ -456,7 +456,8 @@ void falcon_frame_start(void);
 int falcon_frame_lines(void);
 int falcon_line_cycles(void);
 int falcon_line_de_end(int line);
-int falcon_videl_load(int line);            /* the Videl's share of ST-RAM's bus on a line (st_videl_load) */
+int falcon_videl_load(int line);
+void falcon_line_start(int line);           /* each line: the colours changed during the frame */            /* the Videl's share of ST-RAM's bus on a line (st_videl_load) */
 void falcon_get_screen_mode(st_screen_mode_t *mode);
 void falcon_render_line_rgb565(int y, uint16_t *dst);
 void falcon_render_rgb565(uint16_t *dst, int stride);
