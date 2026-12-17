@@ -86,6 +86,7 @@ typedef struct {
     uint8_t *tt_ram;                /* the TT's TT-RAM at $01000000, same word order */
     uint32_t tt_ram_size;
     st_falcon_monitor_t falcon_monitor;
+    bool falcon_fpu;
 #endif
     uint32_t cart_size;
     uint16_t tos_version;           /* $0162, $0206 */
@@ -373,7 +374,8 @@ uint32_t tt_line_key(int y);
  * into a cache from TT-RAM, the ROM a long; an instruction fetch from the
  * ROM more)
  */
-enum { TT_ST_WORD, TT_ST_LONG, TT_TT, TT_TT_BURST, TT_ROM, TT_FETCH, TT_TIMING_N };
+enum { TT_ST_WORD, TT_ST_LONG, TT_TT, TT_TT_BURST, TT_ROM, TT_FETCH, TT_BLIT, TT_TIMING_N };   /* (TT_BLIT: the
+                                               Falcon's blitter access in half bus cycles) */
 extern int st_tt_timing[TT_TIMING_N];
 extern bool st_tt_no_cache;
 void tt_cache_slice(void);                  /* each slice's start: CACR */
@@ -436,6 +438,7 @@ void falcon_set_monitor(st_falcon_monitor_t monitor);
 bool falcon_io_read8(uint32_t address, uint8_t *value);    /* true: the Falcon answered */
 bool falcon_io_write8(uint32_t address, uint8_t value);
 bool falcon_io_write16(uint32_t address, uint16_t value);  /* true: taken as a word */
+bool falcon_blitter_fast(void);             /* $FF8007 bit 2: the blitter at 16 MHz */
 void falcon_frame_start(void);
 int falcon_frame_lines(void);
 int falcon_line_cycles(void);

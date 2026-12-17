@@ -122,7 +122,13 @@ static void turn(bool hog)
     uint32_t n = hog || s_left < TURN_ACCESSES ? s_left : TURN_ACCESSES;
     for (uint32_t c = n; c; ) {         /* (a huge blit's cycles past an int) */
         uint32_t part = c < 0x100000 ? c : 0x100000;
+#ifdef ST_TT
+        /* (the Falcon's blitter at 16 MHz, as TOS 4 sets its bus control: an access half the STE's) */
+        st_cpu_wait((int)(ST_FALCON() && falcon_blitter_fast() ? part * (uint32_t)st_tt_timing[TT_BLIT] / 2 :
+                                                                 part * ACCESS_CYCLES));
+#else
         st_cpu_wait((int)(part * ACCESS_CYCLES));
+#endif
         c -= part;
     }
     s_left -= n;

@@ -500,7 +500,9 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
 (objcmp: 0 of 20 differ; `falcon.c` compiles empty without the flag).
 
 - The machine: the 68030 at 16 MHz (`cpu_speed` 2 x 8 MHz; $FF8007 bit
-  0 switches it to 8), no FPU (`m68k_set_fpu(0)`), TOS 4.04 or 4.02 (512
+  0 switches it to 8), no FPU (`m68k_set_fpu(0)`: FPU instructions take
+  line 1111, as on a stock Falcon; `st_config_t.falcon_fpu` puts a 68882
+  in its socket, the host's `ST_FALCON_FPU=1`), TOS 4.04 or 4.02 (512
   KB at $E00000), 1, 4 or 14 MB of ST-RAM (`memvalid` as for the others:
   TOS skips its memory test), no TT-RAM. Its 24 address lines: `mem.c`'s
   slow paths take every address past $FFFFFF as its low 24 bits (TOS 4
@@ -621,6 +623,34 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   desktop; Save Desktop wrote C:\NEWDESK.INF into the image, its data
   phases through the DMA chip both ways; the TT's own SCSI disk and boot
   as before.
+- **The memory timing** (2026-12-17, `mem.c`'s `s_falcon_timing[]`, the
+  TT's machinery: Musashi's cache-case times plus each access's extra
+  68030 clocks unless a cache has it): fitted to GEMBench 6.31's FALCON30
+  set (a real Falcon: TOS 4.04, both caches, the blitter, from ST-RAM, in
+  ST Medium), run by script in `tt_host` from the folder drive: ST-RAM 2
+  a word and 5 a long, the ROM 7 a long and 2 more for an instruction.
+  The blitter: TOS 4 sets $FF8007 bit 2 ($25, then $65), its 16 MHz clock
+  (`falcon_blitter_fast()`), and `blitter.c` then charges each access
+  `TT_BLIT` half bus cycles (6: 3 of the 8 MHz bus's, the 8 MHz
+  blitter's 4 otherwise). Every test but Float Math within 0.93-1.09 of
+  the real one (Dialog 0.98, VDI Text 0.99, Graphics 1.09, Window 1.00,
+  Integer Division 1.00, RAM 1.00, ROM 0.97, Blitting 1.04, Scroll 1.03,
+  Enquire 0.93), the geometric mean 1.000; 1.10 with the bus's arithmetic
+  alone and an 8 MHz blitter. `ST_TT_TIMING` takes a seventh value,
+  `TT_BLIT`. **Float Math** (left out of the fit): the set's Falcon had
+  a 68882 in its socket ("LineF FPU inst.", GEMBench's name for a
+  coprocessor on the 68030's interface, as the TT sets have it; the 68060
+  set says "Internal FPU"). esp32emu's Musashi ran FPU instructions on
+  any 68030 whatever `m68k_set_fpu()` said, so ours had a 68881 by
+  accident (1.75 times the real time); since its patch 0032 a stock
+  Falcon traps them to TOS 4's line-F handler and GEMBench, finding no
+  FPU, leaves the test out ("-----"). With `ST_FALCON_FPU=1` (a 68882 at
+  the CPU's 16 MHz) it takes 10.4 s against the set's 7.33: 1.42. The
+  real figure is the cached TT's at 32 MHz (7.29), where ours takes 5.2
+  s at 32 MHz, twice as fast as at 16 as it should be: the set's FPU
+  looks faster than a 16 MHz 68882 (one with its own oscillator, a
+  common fit), or that TT's slower; one figure can't tell, so not
+  fitted. The other 13 tests are the same with or without it.
 - **The Videl** (`falcon.c`): video base (the high and middle bytes clear
   the low one), the counter (moving along the shown lines, as the TT's),
   sync, line offset and width, the ST palette ($0RGB, a byte written to

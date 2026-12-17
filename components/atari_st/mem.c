@@ -475,13 +475,18 @@ int st_tt_timing[TT_TIMING_N] = {
 };
 bool st_tt_no_cache;                        /* (the host's ST_TT_NOCACHE: the caches as if off) */
 
-/* The Falcon's (st_init()): a 16-bit bus at 16 MHz, every access two of
- * its words for a long; ST-RAM with 1 wait, the ROM with 2 ($FF8006 says
- * so), against the cache case's 2-clock 32-bit cycles. Provisional, from
- * the bus's arithmetic alone (sdltt's TODO.md: GEMBench's FALCON30 set)
+/* The Falcon's (st_init()): a 16-bit bus at 16 MHz against the cache
+ * case's 2-clock 32-bit cycles; fitted (2026-12-17) to GEMBench 6.31's
+ * FALCON30 set (a real Falcon: TOS 4.04, both caches, the blitter, from
+ * ST-RAM, in ST Medium) run by script in tt_host: ST-RAM 2 a word and 5 a
+ * long, the ROM 7 a long and 2 more for an instruction, the blitter at 16
+ * MHz 3 bus cycles an access (TT_BLIT in halves: $FF8007 bit 2, as TOS 4
+ * sets it); every test but Float Math within 0.93-1.09 of the real one, the
+ * geometric mean 1.000 (1.10 with the bus's arithmetic alone and an 8 MHz
+ * blitter's 4)
  */
 static const int s_falcon_timing[TT_TIMING_N] = {
-    [TT_ST_WORD] = 2, [TT_ST_LONG] = 6, [TT_TT] = 0, [TT_TT_BURST] = 0, [TT_ROM] = 8, [TT_FETCH] = 2,
+    [TT_ST_WORD] = 2, [TT_ST_LONG] = 5, [TT_TT] = 0, [TT_TT_BURST] = 0, [TT_ROM] = 7, [TT_FETCH] = 2, [TT_BLIT] = 6,
 };
 static const int s_tt_timing_default[TT_TIMING_N] = {
     [TT_ST_WORD] = 10, [TT_ST_LONG] = 10, [TT_TT] = 5, [TT_TT_BURST] = 12, [TT_ROM] = 11, [TT_FETCH] = 5,

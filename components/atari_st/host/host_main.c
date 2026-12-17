@@ -544,6 +544,7 @@ int main(int argc, char **argv)
         const char *m = getenv("ST_FALCON_MON") ? getenv("ST_FALCON_MON") : "vga";
         cfg.falcon_monitor = !strcmp(m, "rgb") ? ST_FALCON_RGB : !strcmp(m, "tv") ? ST_FALCON_TV :
                              !strcmp(m, "mono") ? ST_FALCON_MONO : ST_FALCON_VGA;
+        cfg.falcon_fpu = getenv("ST_FALCON_FPU") != NULL;      /* (ST_FALCON_FPU=1: a 68882 in the socket) */
     }
 #endif
     cfg.tos = load_file(argv[1], &cfg.tos_size);
@@ -621,7 +622,7 @@ int main(int argc, char **argv)
     if (getenv("ST_TT_TIMING")) {
         extern int st_tt_timing[];
         const char *p = getenv("ST_TT_TIMING");
-        for (int i = 0; i < 6 && *p; i++) {
+        for (int i = 0; i < 7 && *p; i++) {
             char *end;
             st_tt_timing[i] = (int)strtol(p, &end, 10);
             p = *end ? end + 1 : end;

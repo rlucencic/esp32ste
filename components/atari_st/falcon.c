@@ -567,6 +567,12 @@ bool falcon_io_write8(uint32_t a, uint8_t v)
  * palette: a byte there goes to both halves); false: as two bytes, or the
  * ST's (the blitter)
  */
+/* $FF8007 bit 2: the blitter at 16 MHz (TOS 4 sets it: $65) */
+bool falcon_blitter_fast(void)
+{
+    return (fv.bus & 0x04) != 0;
+}
+
 bool falcon_io_write16(uint32_t a, uint16_t v)
 {
     if ((a >= 0xFF8240 && a <= 0xFF825E) || (a >= 0xFF820E && a <= 0xFF8210) || a == 0xFF8266 ||

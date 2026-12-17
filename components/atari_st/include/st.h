@@ -140,8 +140,11 @@ typedef struct {
     uint8_t *tt_ram;
     uint32_t tt_ram_size;
 
-    /* The Falcon's monitor (ST_MODEL_FALCON) */
+    /* The Falcon's monitor (ST_MODEL_FALCON), and a 68882 in its FPU socket
+     * (at the 68030's 16 MHz; none on a stock Falcon)
+     */
     st_falcon_monitor_t falcon_monitor;
+    bool falcon_fpu;
 #endif
 } st_config_t;
 

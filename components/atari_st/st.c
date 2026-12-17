@@ -414,6 +414,7 @@ bool st_init(const st_config_t *config)
     if (st.model == ST_MODEL_FALCON) {
         st.tt_ram_size = 0;             /* (no TT-RAM: its 24 address lines) */
         st.falcon_monitor = config->falcon_monitor;
+        st.falcon_fpu = config->falcon_fpu;
     }
 #endif
     st.start_resolution = config->start_resolution;
@@ -447,7 +448,10 @@ bool st_init(const st_config_t *config)
 #ifdef ST_TT
     /* The TT's 68030 with its MMU, and the 68882 beside it */
     m68k_set_cpu_type(M68K_CPU_TYPE_68030);
-    m68k_set_fpu(st.model == ST_MODEL_TT ? 2 : 0);   /* (2: a 68882, its FSAVE frames; the Falcon has none) */
+    /* (2: a 68882, its FSAVE frames; the Falcon's socket empty unless asked:
+     * a 68030 alone takes line 1111 for FPU instructions, esp32emu's Musashi
+     * since 2026-12-17) */
+    m68k_set_fpu(st.model == ST_MODEL_TT || (st.model == ST_MODEL_FALCON && st.falcon_fpu) ? 2 : 0);
 #else
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
 #endif
@@ -478,7 +482,7 @@ bool st_init(const st_config_t *config)
     }
     if (st.model == ST_MODEL_FALCON) {
         model_name = "Falcon030";
-        ST_LOGI("Falcon030: 68030 at 16 MHz, %s monitor",
+        ST_LOGI("Falcon030: 68030 at 16 MHz%s, %s monitor", st.falcon_fpu ? " with a 68882" : "",
                 st.falcon_monitor == ST_FALCON_RGB ? "RGB" : st.falcon_monitor == ST_FALCON_TV ? "TV" :
                 st.falcon_monitor == ST_FALCON_MONO ? "SM124" : "VGA");
     }
