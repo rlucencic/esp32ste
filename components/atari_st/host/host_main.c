@@ -599,6 +599,15 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    /* ST_IDE0, ST_IDE1=<image>: the Falcon's IDE master and slave */
+    for (int d = 0; d < ST_IDE_DEVICES; d++) {
+        char name[16];
+        snprintf(name, sizeof(name), "ST_IDE%d", d);
+        if (getenv(name) && !st_ide_insert(d, getenv(name))) {
+            fprintf(stderr, "%s: can't use %s\n", name, getenv(name));
+            return 1;
+        }
+    }
 #endif
     if (!st_init(&cfg)) {
         return 1;

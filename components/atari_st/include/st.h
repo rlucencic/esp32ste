@@ -456,6 +456,29 @@ void st_scsi_status(st_scsi_status_t *status);
 #endif
 
 #ifdef ST_TT
+/* ---- The Falcon's IDE drives: 0 the master, 1 the slave ----
+ *
+ * Images of whole disks, the same as ACSI and SCSI ones (TOS sees their
+ * bytes in order; TOS 4 boots one whose root sector sums to $1234), read
+ * and written through; not while st_run_frame() runs; they stay in through
+ * st_reset() and st_init() (falcon_ide.c). The port is there while one is
+ * in
+ */
+#define ST_IDE_DEVICES 2
+bool st_ide_insert(int n, const char *path);
+void st_ide_eject(int n);
+const char *st_ide_path(int n);             /* NULL when empty */
+bool st_ide_write_protected(int n);
+uint64_t st_ide_size(int n);                /* bytes, 0 when empty */
+bool st_ide_space(int n, uint64_t *free_bytes, uint64_t *size);
+typedef struct {
+    int light;                              /* the drive busy now, -1 none */
+    uint32_t reads[ST_IDE_DEVICES], writes[ST_IDE_DEVICES];     /* sectors since power-on */
+} st_ide_status_t;
+void st_ide_status(st_ide_status_t *status);
+#endif
+
+#ifdef ST_TT
 /* ---- The TT's MC146818 across runs (tt_rtc.c) ----
  *
  * Its NVRAM (registers 14-63: TOS 3's settings, bytes 62-63 their checksum)

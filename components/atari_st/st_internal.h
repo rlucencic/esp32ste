@@ -463,6 +463,16 @@ uint8_t falcon_snd_read(uint32_t address);  /* $FF8900-$FF8943 */
 void falcon_snd_write(uint32_t address, uint8_t value);
 bool falcon_snd_sndint(void);               /* GPIP 7 */
 void falcon_snd_sample(uint64_t k, int32_t *left, int32_t *right);    /* the render side's */
+/* falcon_ide.c: the IDE port ($F00000-$F0003F, while an image is in) */
+bool falcon_ide_present(void);
+void falcon_ide_reset(void);
+void falcon_ide_line(void);                 /* each line: a command's steps */
+uint8_t falcon_ide_read8(uint32_t address);
+uint16_t falcon_ide_read16(uint32_t address);
+void falcon_ide_write8(uint32_t address, uint8_t value);
+void falcon_ide_write16(uint32_t address, uint16_t value);
+FILE *falcon_ide_file(int n, uint32_t *sectors);    /* an image (boot, free space), or NULL */
+void fdc_set_ide_irq(bool active);          /* GPIP 5 with the floppy's */
 /* audio.c: the codec's adder and the ADC's inputs and gain (the YM's way in) */
 void audio_falcon_codec(uint8_t codec_in, uint8_t adc_in, uint8_t gain);
 #endif

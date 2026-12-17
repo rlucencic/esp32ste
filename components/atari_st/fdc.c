@@ -126,17 +126,32 @@ static uint8_t *buffer;
 /* GPIP 5: the floppy controller's INTRQ and the ACSI bus's IRQ, wired together */
 static bool fdc_irq, hdc_irq;
 
+#ifdef ST_TT
+static bool ide_irq;                /* (the Falcon's IDE drive's INTRQ on the same line: falcon_ide.c) */
+#define GPIP5_IRQ   (fdc_irq || hdc_irq || ide_irq)
+#else
+#define GPIP5_IRQ   (fdc_irq || hdc_irq)
+#endif
+
 static void set_intrq(bool active)
 {
     fdc_irq = active;
-    mfp_set_gpip(MFP_GPIP_FDC, !(fdc_irq || hdc_irq));
+    mfp_set_gpip(MFP_GPIP_FDC, !GPIP5_IRQ);
 }
 
 void fdc_set_hdc_irq(bool active)
 {
     hdc_irq = active;
-    mfp_set_gpip(MFP_GPIP_FDC, !(fdc_irq || hdc_irq));
+    mfp_set_gpip(MFP_GPIP_FDC, !GPIP5_IRQ);
 }
+
+#ifdef ST_TT
+void fdc_set_ide_irq(bool active)
+{
+    ide_irq = active;
+    mfp_set_gpip(MFP_GPIP_FDC, !GPIP5_IRQ);
+}
+#endif
 
 void fdc_reset(void)
 {
@@ -1048,8 +1063,19 @@ static void fdc_register_write(uint8_t v)
     }
 }
 
+#ifdef ST_TT
+/* The Falcon's density register ($FF860E: bits 1-0 3 HD, 0 DD), read back
+ * as written (Hatari's; AHDI's Falcon SCSI code waits for its bit 3 clear) */
+static uint16_t s_density;
+#endif
+
 uint8_t fdc_read(uint32_t a)
 {
+#ifdef ST_TT
+    if (ST_FALCON() && (a == 0xFF860E || a == 0xFF860F)) {
+        return a & 1 ? (uint8_t)s_density : (uint8_t)(s_density >> 8);
+    }
+#endif
     switch (a) {
     case 0xFF8605:
         if (fdc.mode & MODE_SECTOR_COUNT) {
@@ -1075,6 +1101,12 @@ uint8_t fdc_read(uint32_t a)
 
 void fdc_write(uint32_t a, uint8_t v)
 {
+#ifdef ST_TT
+    if (ST_FALCON() && (a == 0xFF860E || a == 0xFF860F)) {
+        s_density = a & 1 ? (uint16_t)((s_density & 0xFF00) | v) : (uint16_t)((s_density & 0x00FF) | (v << 8));
+        return;
+    }
+#endif
     switch (a) {
     case 0xFF8605:
         if (fdc.mode & MODE_SECTOR_COUNT) {

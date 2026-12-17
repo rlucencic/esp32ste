@@ -578,7 +578,8 @@ void st_reset(void)
     st.mpb = 0;
     memset(&berr, 0, sizeof(berr));
 #ifdef ST_TT
-    bool images = acsi_present() || (st.model == ST_MODEL_TT && tt_scsi_present());
+    bool images = acsi_present() || (st.model == ST_MODEL_TT && tt_scsi_present()) ||
+                  (ST_FALCON() && falcon_ide_present());
     tos_patch_hd(st.tos_version, st.hd_folder && !images, st.hd_folder || images);
 #else
     tos_patch_hd(st.tos_version, st.hd_folder && !acsi_present(), st.hd_folder || acsi_present());
@@ -877,6 +878,7 @@ void st_run_frame(void)
         }
         if (ST_FALCON()) {
             falcon_snd_advance(st.line_bus);    /* (the sound matrix's slots, the DSP) */
+            falcon_ide_line();
         }
 #endif
         acia_advance(st.line_cycles);

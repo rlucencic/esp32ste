@@ -513,8 +513,9 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   DMA chip and blitter; the TT's SCC (level 5, vectored) and MC146818 (its
   interrupt not wired on the Falcon; the machine's wall clock as on the
   TT). GPIP 7 is the sound system's SNDINT alone (`st_update_gpip7()`: no
-  monochrome detect, the monitor is $FF8006's). IDE's space bus errors,
-  which TOS 4 takes for no drive ($F00039).
+  monochrome detect, the monitor is $FF8006's). The DMA chip's
+  $FF860E (the floppy's density) reads back as written (Hatari's; AHDI's
+  Falcon SCSI code waits for its bit 3 clear, and hung on our $FF).
 - **The DSP56001** (2026-12-17, `falcon_dsp.c`): esp32emu's `dsp56k`
   (the Indigo's core) as the Falcon wires it: its clock the 68030's
   oscillator, 4 DSP clocks a bus cycle (32 MHz, 16 MIPS at most), run up
@@ -580,6 +581,30 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   the YM's bell through the codec at TOS's gain (0.3 of the TT's level:
   the balance against DMA not compared with a real Falcon). sdltt 99-100%
   playing the chain, the emulation 18% of a core.
+- **IDE** (2026-12-17, `falcon_ide.c`): two drives (master, slave) on
+  images, the drive esp32ami's gayle.c's (from esp32pc's hdc.c) at the
+  Falcon's addresses: the data register at $F00000/$F00002 (a long two
+  words), the task file at $F00005-$F0001D four bytes apart, alternate
+  status and device control at $F00039 (`mem.c`'s slow paths, user mode
+  too); recalibrate, read and write sectors and MULTIPLE, verify, seek,
+  diagnostics, initialize device parameters, identify, set multiple,
+  set features, flush and the power ones; CHS or LBA, the geometry up to
+  16 heads and 63 sectors dividing the image. The bus straight, as
+  Hatari has it: a word read gives a sector's bytes in order, so an image
+  in the order TOS sees its bytes (an ACSI or SCSI one: `ST_NEWHD`'s AHDI
+  disks) works there too, and IDENTIFY's words read as their values;
+  INTRQ on GPIP 5 with the floppy's and the DMA chip's (`fdc.c`'s
+  `fdc_set_ide_irq()`). The port is there only while an image is in
+  (TOS 4 takes the bus error for no IDE at once; with the port and no
+  drive it waits out its scan, which Hatari avoids the same way). Its
+  disks count for booting and the folder drive's letter
+  (`acsi_boot_partitions()`), their free space too (`st_ide_space()`);
+  `st_ide_insert()` ... (st.h), the host's `ST_IDE0`/`ST_IDE1`. Checked:
+  TOS 4.04 boots from a new 32 MB AHDI 6.061 disk on IDE 0 (AHDI's
+  "Doing programmed I/O for IDE", "Unit 0 - ESP32STE IDE DISK IMAGE":
+  IDENTIFY's string in order), C: on it to the desktop; the desktop's
+  Save Desktop wrote C:\NEWDESK.INF (839 bytes, read back from the image's
+  FAT by a script); sdltt the same from its IDE 0 slot.
 - **The Videl** (`falcon.c`): video base (the high and middle bytes clear
   the low one), the counter (moving along the shown lines, as the TT's),
   sync, line offset and width, the ST palette ($0RGB, a byte written to

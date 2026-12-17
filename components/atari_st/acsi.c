@@ -357,6 +357,21 @@ int acsi_boot_partitions(void)
         int atari = atari_partitions(&d, root, NULL);
         n += atari > 0 ? atari : dos_partitions(&d, root);
     }
+    /* The Falcon's IDE disks (falcon_ide.c) */
+    for (int i = 0; i < ST_IDE_DEVICES; i++) {
+        disk_t d = { .file = NULL };
+        d.file = falcon_ide_file(i, &d.sectors);
+        if (d.file == NULL || !read_sector(&d, 0, root)) {
+            continue;
+        }
+        uint16_t sum = 0;
+        for (int k = 0; k < SECTOR; k += 2) {
+            sum += (root[k] << 8) | root[k + 1];
+        }
+        boots |= sum == 0x1234;
+        int atari = atari_partitions(&d, root, NULL);
+        n += atari > 0 ? atari : dos_partitions(&d, root);
+    }
 #endif
     return boots ? n : -1;
 }
@@ -387,11 +402,29 @@ bool st_acsi_space(int device, uint64_t *free_bytes, uint64_t *size)
 }
 
 #ifdef ST_TT
+static bool file_space(FILE *f, uint32_t sectors, uint64_t *free_bytes, uint64_t *size);
+
 /* A TT SCSI disk's free space, counted as an ACSI one's (tt_scsi.c's file) */
 bool st_scsi_space(int id, uint64_t *free_bytes, uint64_t *size)
 {
+    uint32_t sectors = 0;
+    FILE *f = tt_scsi_file(id, &sectors);
+    return f != NULL && file_space(f, sectors, free_bytes, size);
+}
+
+/* A Falcon IDE disk's (falcon_ide.c's file) */
+bool st_ide_space(int n, uint64_t *free_bytes, uint64_t *size)
+{
+    uint32_t sectors = 0;
+    FILE *f = falcon_ide_file(n, &sectors);
+    return f != NULL && file_space(f, sectors, free_bytes, size);
+}
+
+static bool file_space(FILE *f, uint32_t sectors, uint64_t *free_bytes, uint64_t *size)
+{
     disk_t d = { .file = NULL };
-    d.file = tt_scsi_file(id, &d.sectors);
+    d.file = f;
+    d.sectors = sectors;
     uint8_t root[SECTOR];
     diskspace_t space = { 0 };
     if (d.file == NULL || !read_sector(&d, 0, root)) {

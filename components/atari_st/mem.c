@@ -138,6 +138,11 @@ static uint8_t slow_read8(uint32_t a)
         }
         return st_io_read8(a);
     }
+#ifdef ST_TT
+    if (ST_FALCON() && a - 0xF00000u < 0x40 && falcon_ide_present()) {
+        return falcon_ide_read8(a);         /* (the Falcon's IDE port: falcon_ide.c) */
+    }
+#endif
     st_bus_error(a, false);
     return 0xFF;
 }
@@ -189,6 +194,11 @@ static uint16_t slow_read16(uint32_t a)
         uint16_t hi = st_io_read8(a);
         return (hi << 8) | st_io_read8(a + 1);
     }
+#ifdef ST_TT
+    if (ST_FALCON() && a - 0xF00000u < 0x40 && falcon_ide_present()) {
+        return falcon_ide_read16(a);
+    }
+#endif
     st_bus_error(a, false);
     return 0xFFFF;
 }
@@ -240,6 +250,12 @@ static void slow_write8(uint32_t a, uint8_t v)
         st_io_write8(a, v);
         return;
     }
+#ifdef ST_TT
+    if (ST_FALCON() && a - 0xF00000u < 0x40 && falcon_ide_present()) {
+        falcon_ide_write8(a, v);
+        return;
+    }
+#endif
     st_bus_error(a, true);
 }
 
@@ -295,6 +311,12 @@ static void slow_write16(uint32_t a, uint16_t v)
         st_io_write16(a, v);
         return;
     }
+#ifdef ST_TT
+    if (ST_FALCON() && a - 0xF00000u < 0x40 && falcon_ide_present()) {
+        falcon_ide_write16(a, v);
+        return;
+    }
+#endif
     st_bus_error(a, true);
 }
 
