@@ -70,6 +70,10 @@ typedef enum {
     ST_FALCON_TV,           /* the TV modulator: RGB's modes */
     ST_FALCON_MONO,         /* SM124: 640 x 400, one plane */
 } st_falcon_monitor_t;
+
+/* The 68030's coprocessor (st_config_t.fpu; the numbers Musashi's
+ * m68k_set_fpu() takes) */
+typedef enum { ST_FPU_NONE, ST_FPU_68881, ST_FPU_68882 } st_fpu_t;
 #endif
 
 typedef enum {
@@ -140,11 +144,13 @@ typedef struct {
     uint8_t *tt_ram;
     uint32_t tt_ram_size;
 
-    /* The Falcon's monitor (ST_MODEL_FALCON), and a 68882 in its FPU socket
-     * (at the 68030's 16 MHz; none on a stock Falcon)
+    /* The Falcon's monitor (ST_MODEL_FALCON), and the 68030's floating
+     * point coprocessor: the TT's a 68881 or a 68882 (ST_FPU_NONE: its
+     * 68882), the Falcon's socket empty (a stock one's) or either chip at
+     * the 68030's clock
      */
     st_falcon_monitor_t falcon_monitor;
-    bool falcon_fpu;
+    st_fpu_t fpu;
 #endif
 } st_config_t;
 

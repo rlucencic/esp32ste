@@ -420,8 +420,9 @@ bool st_init(const st_config_t *config)
     if (st.model == ST_MODEL_FALCON) {
         st.tt_ram_size = 0;             /* (no TT-RAM: its 24 address lines) */
         st.falcon_monitor = config->falcon_monitor;
-        st.falcon_fpu = config->falcon_fpu;
     }
+    st.fpu = st.model == ST_MODEL_FALCON ? config->fpu :
+             st.model == ST_MODEL_TT ? (config->fpu == ST_FPU_68881 ? ST_FPU_68881 : ST_FPU_68882) : ST_FPU_NONE;
 #endif
     st.start_resolution = config->start_resolution;
     st.resolution_changed = config->resolution_changed;
@@ -452,12 +453,12 @@ bool st_init(const st_config_t *config)
 
     m68k_init();
 #ifdef ST_TT
-    /* The TT's 68030 with its MMU, and the 68882 beside it */
+    /* The TT's 68030 with its MMU, and the 68881 or 68882 beside it */
     m68k_set_cpu_type(M68K_CPU_TYPE_68030);
-    /* (2: a 68882, its FSAVE frames; the Falcon's socket empty unless asked:
-     * a 68030 alone takes line 1111 for FPU instructions, esp32emu's Musashi
-     * since 2026-12-17) */
-    m68k_set_fpu(st.model == ST_MODEL_TT || (st.model == ST_MODEL_FALCON && st.falcon_fpu) ? 2 : 0);
+    /* (1 a 68881, 2 a 68882: their FSAVE frames and times; the Falcon's
+     * socket empty unless asked: a 68030 alone takes line 1111 for FPU
+     * instructions, esp32emu's Musashi since 2026-12-17) */
+    m68k_set_fpu(st.fpu);
 #else
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
 #endif
@@ -484,11 +485,13 @@ bool st_init(const st_config_t *config)
     const char *model_name = st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE";
     if (st.model == ST_MODEL_TT) {
         model_name = "TT030";
-        ST_LOGI("TT030: 68030 at 32 MHz, %lu KB TT-RAM", (unsigned long)(st.tt_ram_size / 1024));
+        ST_LOGI("TT030: 68030 at 32 MHz with a %s, %lu KB TT-RAM", st.fpu == ST_FPU_68881 ? "68881" : "68882",
+                (unsigned long)(st.tt_ram_size / 1024));
     }
     if (st.model == ST_MODEL_FALCON) {
         model_name = "Falcon030";
-        ST_LOGI("Falcon030: 68030 at 16 MHz%s, %s monitor", st.falcon_fpu ? " with a 68882" : "",
+        ST_LOGI("Falcon030: 68030 at 16 MHz%s, %s monitor",
+                st.fpu == ST_FPU_68882 ? " with a 68882" : st.fpu == ST_FPU_68881 ? " with a 68881" : "",
                 st.falcon_monitor == ST_FALCON_RGB ? "RGB" : st.falcon_monitor == ST_FALCON_TV ? "TV" :
                 st.falcon_monitor == ST_FALCON_MONO ? "SM124" : "VGA");
     }

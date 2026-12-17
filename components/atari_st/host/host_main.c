@@ -625,11 +625,13 @@ int main(int argc, char **argv)
     };
 #ifdef ST_TT
     /* tt_host (an ST_TT build): ST_MODEL=tt the TT030 (the default here),
-     * ST_TTRAM=<MB> its TT-RAM (4 unset, 0 none)
+     * ST_TTRAM=<MB> its TT-RAM (4 unset, 0 none), ST_TT_FPU=68881 a 68881
+     * (its 68882 unset)
      */
     if (!getenv("ST_MODEL") || strcmp(getenv("ST_MODEL"), "tt") == 0) {
         cfg.model = ST_MODEL_TT;
         cfg.tt_ram_size = (getenv("ST_TTRAM") ? atoi(getenv("ST_TTRAM")) : 4) * 1024 * 1024;
+        cfg.fpu = getenv("ST_TT_FPU") && strcmp(getenv("ST_TT_FPU"), "68881") == 0 ? ST_FPU_68881 : ST_FPU_68882;
         cfg.tt_ram = cfg.tt_ram_size ? malloc(cfg.tt_ram_size) : NULL;
     }
     /* ST_MODEL=falcon: the Falcon030, ST_FALCON_MON=vga|rgb|tv|mono (VGA) */
@@ -638,7 +640,9 @@ int main(int argc, char **argv)
         const char *m = getenv("ST_FALCON_MON") ? getenv("ST_FALCON_MON") : "vga";
         cfg.falcon_monitor = !strcmp(m, "rgb") ? ST_FALCON_RGB : !strcmp(m, "tv") ? ST_FALCON_TV :
                              !strcmp(m, "mono") ? ST_FALCON_MONO : ST_FALCON_VGA;
-        cfg.falcon_fpu = getenv("ST_FALCON_FPU") != NULL;      /* (ST_FALCON_FPU=1: a 68882 in the socket) */
+        /* (ST_FALCON_FPU=1: a 68882 in the socket, 68881 a 68881) */
+        cfg.fpu = !getenv("ST_FALCON_FPU") ? ST_FPU_NONE :
+                  strcmp(getenv("ST_FALCON_FPU"), "68881") == 0 ? ST_FPU_68881 : ST_FPU_68882;
     }
 #endif
     cfg.tos = load_file(argv[1], &cfg.tos_size);

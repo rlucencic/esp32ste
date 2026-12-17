@@ -86,7 +86,7 @@ typedef struct {
     uint8_t *tt_ram;                /* the TT's TT-RAM at $01000000, same word order */
     uint32_t tt_ram_size;
     st_falcon_monitor_t falcon_monitor;
-    bool falcon_fpu;
+    st_fpu_t fpu;                   /* (the TT's never ST_FPU_NONE) */
 #endif
     uint32_t cart_size;
     uint16_t tos_version;           /* $0162, $0206 */

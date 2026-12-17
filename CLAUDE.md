@@ -577,8 +577,10 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
 
 - The machine: the 68030 at 16 MHz (`cpu_speed` 2 x 8 MHz; $FF8007 bit
   0 switches it to 8), no FPU (`m68k_set_fpu(0)`: FPU instructions take
-  line 1111, as on a stock Falcon; `st_config_t.falcon_fpu` puts a 68882
-  in its socket, the host's `ST_FALCON_FPU=1`), TOS 4.04 or 4.02 (512
+  line 1111, as on a stock Falcon; `st_config_t.fpu` puts a 68881 or a
+  68882 in its socket, the host's `ST_FALCON_FPU=1` or `=68881`; the TT's
+  a 68881 or its 68882, `ST_TT_FPU=68881`, since 2026-12-17: FPU-Check
+  names either chip, "Line-F MC68881" with its own times), TOS 4.04 or 4.02 (512
   KB at $E00000), 1, 4 or 14 MB of ST-RAM (`memvalid` as for the others:
   TOS skips its memory test), no TT-RAM. Its 24 address lines: `mem.c`'s
   slow paths take every address past $FFFFFF as its low 24 bits (TOS 4
