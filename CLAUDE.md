@@ -470,8 +470,11 @@ original code, not a rewritten one.
   esp32emu's Musashi ran a 68040's CINVA ($F418, FreeMiNT's CPU probe)
   as nothing on a 68030, so FreeMiNT took it for a 68040, ran `movec tc`
   and crashed into TOS's handler (Musashi's patch 0033: line 1111 for
-  coprocessors 2-7). Not tried: MiNTnet's tools (ifconfig, ping) over it,
-  STinG.
+  coprocessors 2-7). MiNT-Net's tools over it (2026-12-17, the FreeMiNT
+  1.19 snapshot's below): `ifconfig rle0 addr 192.0.2.15 netmask
+  255.255.255.0 up`, `route add default rle0 gw 192.0.2.2`, `ping -c 3
+  192.0.2.2`: ARP answered, three echo replies (5-30 ms), the host's
+  `ST_NET`. Not tried: STinG.
 - `tt_rtc.c` (2026-12-17, after esp32pc's `rtc.c`): the MC146818 at
   $FF8961/$FF8963. The time is the host's plus an offset that setting it
   moves (TOS 3.06 raises SET in B, writes binary 24-hour fields with the
@@ -541,7 +544,15 @@ original code, not a rewritten one.
   longer keeps TT High once in it ($066EC) or turns a request for it into
   ST Low ($06704).
 - The host's `tt_host` (`make -C components/atari_st/host tt`, objects in
-  `build-tt/`): `ST_MODEL=tt` (the default there), `ST_TTRAM=<MB>` (4).
+  `build-tt/`): `ST_MODEL=tt` (the default there), `ST_TTRAM=<MB>` (4),
+  `ST_NET=1` or `<port>:<the TT's port>[,...]` (the LAN card's cable:
+  esp32emu's usernet as sdltt has it, 192.0.2.0/24, its clock the emulated
+  one; `ST_NET_LOG=1` prints each frame's kind, addresses and ports). Its
+  bus error log gives the 68030's 32-bit addresses (a TT-RAM PC came out
+  as its low 24 bits: $1050700 read as $050700, in freed ST-RAM). The
+  Makefile has the TT objects depend on esp32emu's chips' headers too: a
+  struct grown there (the SCC's) under an old `tt.o` made a machine with
+  two layouts, and TOS crashed at once.
   TOS 3.06's bring-up went through it: each stop a bus error in a probe TOS
   doesn't catch (the DIP switches, the SCC's DMA control at $FF8C14) or a
   poll of hardware that never answers (the TT-MFP's timer), found with
@@ -915,7 +926,27 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   mtools (`MTOOLS_SKIP_CHECK=1 MTOOLS_NO_VFAT=1`, the partition at
   `@@8192`): the TT from SCSI 0 and the Falcon from IDE 0 boot through
   AHDI into FreeMiNT, its TCP/IP, XaAES's 68030 kernel module, XaAES's
-  screen (no desktop program set up).
+  screen (no desktop program set up). **The FreeMiNT 1.19 snapshot**
+  (2026-12-17, the bootable "tt_falcon_clones" archive from
+  atari.joska.no: kernel, XaAES, TeraDesk, TosWin2, bash and MiNT-Net's
+  tools in its `sys-root`; the AUTO folder's loader picks MINT030.PRG;
+  drivers in the machine's folder, `tt/riebltt.xix` renamed `.xif` to
+  load) on the TT from SCSI 0, three faults found: (1) its SCC driver
+  (1.18 had none) times the baud rate generator's zero count, 40 of them
+  against the 200 Hz clock, to tell an 8.053976 MHz PCLK from 14.7456:
+  esp32emu's Z8530 had no zero count and the boot waited forever (it has
+  one now: "PCLK is 8.053976 MHz"); (2) a process that had used the FPU
+  (ping's statistics) crashed the kernel at its next trap, "invalid
+  stack_magic": esp32emu's Musashi read a displacement word for each
+  register in `fmovem.l fpcr/fpsr/fpiar,($186,a0)`, the context save's,
+  so it stored FPSR 17 KB away and ran on two words late through an unset
+  A2, the MMU walk then marking a descriptor at address 0 (Musashi's
+  patch 0035); (3) none of ours: with 4 MB of TT-RAM XaAES starts and
+  TeraDesk doesn't (Hatari 2.6.1's TT, the same disk: the same screen).
+  With 16 MB: XaAES, then TeraDesk's desktop, a double-click opens C:\ in
+  its window; bash, ifconfig, route and ping run from mint.cnf (`exec
+  u:/bin/bash /root/net.sh`, its output into a file read back with
+  mtools); Hatari runs the same script but its TT has no LAN card.
 - **What TOS 4 does that mattered**: (1) its 4-colour modes go through
   $FF8260 = 1 (the ST palette), its ST High through SPSHIFT $400 (the
   Falcon palette), ST Low and Medium through $FF8260; (2) its Setscreen

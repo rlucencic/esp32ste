@@ -75,8 +75,13 @@ static struct {
 void st_bus_error(uint32_t address, bool write)
 {
     st.bus_errors++;
+#ifdef ST_TT
+    uint32_t pc = m68k_get_reg(NULL, M68K_REG_PPC);     /* (a 68030's 32 bits) */
+    uint32_t key = (address & ~1u) | write;
+#else
     uint32_t pc = m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF;
     uint32_t key = (address & 0xFFFFFE) | write;
+#endif
     bool fresh = true;
     for (int i = 0; i < berr.seen_count; i++) {
         if (berr.seen[i] == key) {

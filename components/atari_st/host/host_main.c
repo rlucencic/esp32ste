@@ -13,6 +13,9 @@
 #include "m68k.h"
 #include "emudbg.h"
 #include "st_internal.h"
+#ifdef ST_TT
+#include "usernet.h"
+#endif
 
 /* Disassemble `count` instructions at `pc` */
 static void disassemble(uint32_t pc, int count)
@@ -493,6 +496,90 @@ static void mfp_in(uint32_t frame)
         }
     }
 }
+
+/* ST_NET=1 or <port>:<the TT's port>[,...]: the VME LAN card on esp32emu's
+ * usernet as sdltt has it (192.0.2.0/24, the gateway .2, DNS .3; the ports
+ * forwarded from 127.0.0.1), its clock the emulated one (20 ms a frame);
+ * ST_NET_LOG=1 prints each frame's kind
+ */
+static usernet_t *s_net;
+static bool s_net_log;
+
+static void net_show(const char *dir, const uint8_t *f, int len)
+{
+    int type = len >= 14 ? f[12] << 8 | f[13] : 0;
+    printf("net %s %d bytes, type $%04x", dir, len, type);
+    if (type == 0x0800 && len >= 34) {
+        printf(", IP proto %d %d.%d.%d.%d -> %d.%d.%d.%d", f[23], f[26], f[27], f[28], f[29],
+               f[30], f[31], f[32], f[33]);
+        int ihl = (f[14] & 15) * 4;
+        if ((f[23] == 6 || f[23] == 17) && len >= 18 + ihl) {
+            printf(" port %d -> %d", f[14 + ihl] << 8 | f[15 + ihl], f[16 + ihl] << 8 | f[17 + ihl]);
+        }
+    } else if (type == 0x0806 && len >= 42) {
+        printf(", ARP op %d %d.%d.%d.%d asks %d.%d.%d.%d", f[21], f[28], f[29], f[30], f[31],
+               f[38], f[39], f[40], f[41]);
+    }
+    printf("\n");
+}
+
+static void net_send(const uint8_t *frame, int len)
+{
+    if (s_net_log) {
+        net_show("out", frame, len);
+    }
+    usernet_from_guest(s_net, frame, len);
+}
+
+static void net_msg(void *ctx, const char *text)
+{
+    (void)ctx;
+    printf("usernet: %s\n", text);
+}
+
+static void net_start(void)
+{
+    const char *spec = getenv("ST_NET");
+    if (!spec) {
+        return;
+    }
+    usernet_config_t nc = { .loopback_only = true, .log = net_msg };
+    for (const char *p = strchr(spec, ':') ? spec : NULL; p && *p && nc.nfwd < USERNET_FORWARDS;) {
+        unsigned h, g;
+        if (sscanf(p, "%u:%u", &h, &g) != 2 || !h || h > 65535 || !g || g > 65535) {
+            fprintf(stderr, "ST_NET: %s: not <port>:<the TT's port>[,...]\n", p);
+            break;
+        }
+        nc.fwd[nc.nfwd].host_port = (uint16_t)h;
+        nc.fwd[nc.nfwd++].guest_port = (uint16_t)g;
+        p = strchr(p, ',');
+        p = p ? p + 1 : NULL;
+    }
+    s_net = usernet_new(&nc);
+    if (!s_net) {
+        fprintf(stderr, "ST_NET: usernet couldn't start\n");
+        return;
+    }
+    s_net_log = getenv("ST_NET_LOG") != NULL;
+    st_tt_lan_tx(net_send);
+}
+
+/* Each frame: the sockets and timers, then the frames the card has room for */
+static void net_frame(uint32_t frame)
+{
+    if (!s_net) {
+        return;
+    }
+    usernet_poll(s_net, frame * 20u);
+    const uint8_t *f;
+    int n;
+    while ((n = usernet_peek(s_net, &f)) > 0 && st_tt_lan_receive(f, n) != ST_LAN_BUSY) {
+        if (s_net_log) {
+            net_show("in", f, n);
+        }
+        usernet_pop(s_net);
+    }
+}
 #endif
 
 int main(int argc, char **argv)
@@ -597,6 +684,7 @@ int main(int argc, char **argv)
      * <frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and CTS
      */
     st_tt_mfp_tx(mfp_out);
+    net_start();
     extern bool st_tt_no_cache;
     st_tt_no_cache = getenv("ST_TT_NOCACHE") != NULL;
     for (int d = 0; d < ST_SCSI_DEVICES; d++) {
@@ -737,6 +825,7 @@ int main(int argc, char **argv)
 #ifdef ST_TT
         scc_in((uint32_t)i);
         mfp_in((uint32_t)i);
+        net_frame((uint32_t)i);
         if (getenv("ST_MODEM1_CARRIER")) {
             st_tt_modem1_carrier(atoi(getenv("ST_MODEM1_CARRIER")) != 0);
         }
