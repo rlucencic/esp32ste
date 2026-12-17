@@ -12,7 +12,7 @@
  *   $FF8700-$FF871F  the SCSI DMA controller and $FF8780-$FF878F the NCR
  *                    5380: tt_scsi.c, with esp32emu's SCSI disks
  *   $FF8960-$FF8963  the MC146818 clock: tt_rtc.c
- *   $FF8C00-$FF8C1F  the SCC's DMA: address, count, control ($FF8C14), kept
+ *   $FF8C00-$FF8C1F  the SCC's DMA controller (below)
  *   $FF8C80-$FF8C87  the SCC (odd bytes): esp32emu's Z8530, level 5,
  *                    vectored; its lines the front end's (st.h)
  *   $FF8E01-$FF8E0F  the SCU (odd bytes; general purpose register 1 reads 1
@@ -328,16 +328,167 @@ static void scc_ready(void)
     }
 }
 
+/* ---- The SCC's DMA controller ($FF8C01-$FF8C15: the SCSI one's chip
+ * strapped for the SCC, the TT030 Hardware Reference Manual's 11.6.1):
+ * a 32-bit pointer ($FF8C01-$FF8C07, the odd bytes, the highest first), a
+ * byte count ($FF8C09-$FF8C0F), the residue ($FF8C10-$FF8C13), control
+ * $FF8C15 (bit 0 out to the port, 1 on, 6 the count ran out, 7 a bus
+ * error). Paced by SCC A's W/REQ pin as a request (WR1 bits 7 and 6; bit
+ * 5 on a received character, else on an empty transmit buffer with the
+ * transmitter on): in, each byte into its lane of the long the pointer is
+ * in, the long written once its last lane comes (the manual: a transfer's
+ * last bytes short of a long stay in the residue for the program to
+ * merge); out, a byte from RAM into the transmit buffer. RAM alone (ST or
+ * TT): elsewhere a bus error, the controller stopped. The count's end
+ * stops it too; either pulls the TT-MFP's GPIP 2 low (the SCC DMAC
+ * interrupt) until the count or control is written, a bus error's bit
+ * cleared by reading control. The TT's only: the Falcon's SCC has no DMA.
+ * ---- */
+
+#define SD_OUT      0x01
+#define SD_ON       0x02
+#define SD_ZERO     0x40
+#define SD_BERR     0x80
+
+static struct {
+    uint32_t addr, count;
+    uint8_t residue[4];
+    uint8_t lanes;                      /* the residue's lanes taken (bit n: the long's byte n) */
+    uint8_t ctrl;
+    bool irq;
+} sd;
+
+static bool sd_ram(uint32_t a)
+{
+    return a < st.ram_size || a - TT_RAM_START < st.tt_ram_size;
+}
+
+static void sd_irq_update(void)
+{
+    if (st.model == ST_MODEL_TT) {
+        ttmfp_set_gpip(2, !sd.irq);
+    }
+}
+
+static void sd_bus_error(void)
+{
+    sd.ctrl = (sd.ctrl & ~SD_ON) | SD_BERR;
+    sd.irq = true;
+}
+
+static void scc_dma_run(uint64_t now)
+{
+    if (st.model != ST_MODEL_TT || !(sd.ctrl & SD_ON)) {
+        return;
+    }
+    z8530_channel_t *c = &s_scc.ch[Z8530_A];
+    while (sd.count > 0 && (sd.ctrl & SD_ON) && (c->wr[1] & 0xC0) == 0xC0) {
+        if (sd.ctrl & SD_OUT) {
+            if ((c->wr[1] & 0x20) || c->tx_full || !(c->wr[5] & 0x08)) {
+                break;
+            }
+            if (!sd_ram(sd.addr)) {
+                sd_bus_error();
+                break;
+            }
+            uint8_t b;
+            st_ram_read(sd.addr, &b, 1);
+            z8530_write(&s_scc, Z8530_A, true, b, now);
+        } else {
+            if (!(c->wr[1] & 0x20) || c->rx_n == 0 || !(c->wr[3] & 0x01)) {
+                break;
+            }
+            int lane = sd.addr & 3;
+            sd.residue[lane] = z8530_read(&s_scc, Z8530_A, true, now);
+            sd.lanes |= 1 << lane;
+            if (lane == 3) {
+                uint32_t base = sd.addr & ~3u;
+                if (!sd_ram(base)) {
+                    sd_bus_error();
+                    break;
+                }
+                for (int i = 0; i < 4; i++) {
+                    if (sd.lanes & (1 << i)) {
+                        st_ram_write(base + i, &sd.residue[i], 1);
+                    }
+                }
+                sd.lanes = 0;
+            }
+        }
+        sd.addr++;
+        sd.count--;
+    }
+    if (sd.count == 0 && (sd.ctrl & SD_ON)) {
+        sd.ctrl = (sd.ctrl & ~SD_ON) | SD_ZERO;
+        sd.irq = true;
+    }
+    sd_irq_update();
+}
+
+static uint8_t scc_dma_read(uint32_t a)
+{
+    if (a >= 0xFF8C01 && a <= 0xFF8C07 && (a & 1)) {
+        return sd.addr >> (8 * ((0xFF8C07 - a) >> 1));
+    }
+    if (a >= 0xFF8C09 && a <= 0xFF8C0F && (a & 1)) {
+        return sd.count >> (8 * ((0xFF8C0F - a) >> 1));
+    }
+    if (a >= 0xFF8C10 && a <= 0xFF8C13) {
+        return sd.residue[a - 0xFF8C10];
+    }
+    if (a == 0xFF8C15) {
+        uint8_t v = sd.ctrl;
+        if (sd.ctrl & SD_BERR) {
+            sd.ctrl &= ~SD_BERR;
+            sd.irq = (sd.ctrl & SD_ZERO) && sd.irq;
+            sd_irq_update();
+        }
+        return v;
+    }
+    return tt.scc_dma[a - 0xFF8C00];
+}
+
+static void scc_dma_write(uint32_t a, uint8_t v)
+{
+    if (a >= 0xFF8C01 && a <= 0xFF8C07 && (a & 1)) {
+        int sh = 8 * ((0xFF8C07 - a) >> 1);
+        sd.addr = (sd.addr & ~(0xFFu << sh)) | ((uint32_t)v << sh);
+        sd.lanes = 0;
+    } else if (a >= 0xFF8C09 && a <= 0xFF8C0F && (a & 1)) {
+        int sh = 8 * ((0xFF8C0F - a) >> 1);
+        sd.count = (sd.count & ~(0xFFu << sh)) | ((uint32_t)v << sh);
+        if (sd.count) {
+            sd.ctrl &= ~SD_ZERO;
+        }
+        sd.irq = false;
+    } else if (a >= 0xFF8C10 && a <= 0xFF8C13) {
+        sd.residue[a - 0xFF8C10] = v;
+    } else if (a == 0xFF8C15) {
+        sd.ctrl = (sd.ctrl & (SD_ZERO | SD_BERR)) | (v & (SD_ON | SD_OUT));
+        sd.irq = false;
+        if (sd.count == 0) {
+            sd.ctrl |= SD_ZERO;
+        }
+        scc_dma_run(st_access_now());
+    } else {
+        tt.scc_dma[a - 0xFF8C00] = v;
+    }
+    sd_irq_update();
+}
+
 void tt_scc_reset(void)
 {
     scc_ready();
     z8530_reset(&s_scc, st_bus_now());
+    memset(&sd, 0, sizeof(sd));
+    sd_irq_update();
 }
 
 void tt_scc_line(uint64_t bus_now)
 {
     if (s_scc_ready) {
         z8530_sync(&s_scc, bus_now);
+        scc_dma_run(bus_now);
     }
 }
 
@@ -424,12 +575,13 @@ bool tt_io_read8(uint32_t a, uint8_t *v)
         return true;
     }
     if (a >= 0xFF8C00 && a <= 0xFF8C1F) {
-        *v = tt.scc_dma[a - 0xFF8C00];
+        *v = scc_dma_read(a);
         return true;
     }
     if (a >= 0xFF8C80 && a <= 0xFF8C87) {
         scc_ready();
         *v = (a & 1) ? z8530_read(&s_scc, (a >> 2) & 1, (a & 2) != 0, st_access_now()) : 0xFF;
+        scc_dma_run(st_access_now());
         return true;
     }
     if (a >= 0xFF8E01 && a <= 0xFF8E0F && (a & 1)) {
@@ -479,13 +631,14 @@ bool tt_io_write8(uint32_t a, uint8_t v)
         return true;
     }
     if (a >= 0xFF8C00 && a <= 0xFF8C1F) {
-        tt.scc_dma[a - 0xFF8C00] = v;
+        scc_dma_write(a, v);
         return true;
     }
     if (a >= 0xFF8C80 && a <= 0xFF8C87) {
         scc_ready();
         if (a & 1) {
             z8530_write(&s_scc, (a >> 2) & 1, (a & 2) != 0, v, st_access_now());
+            scc_dma_run(st_access_now());
         }
         return true;
     }

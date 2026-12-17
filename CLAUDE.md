@@ -325,7 +325,25 @@ original code, not a rewritten one.
   TOS's BIOS sent "Hi" on device 7, Modem 2 = SCC B, and "A" on 9, Serial
   2 = SCC A, and took "ok" typed into SCC B through its receive
   interrupts; the host's `ST_SCC_IN=<channel>:<frame>:<text>` types,
-  what's sent is printed) and its DMA ($FF8C00-$FF8C1F, kept). **The
+  what's sent is printed) and its DMA controller ($FF8C01-$FF8C15, since
+  2026-12-17, sdltt's TODO item 6: the TT030 Hardware Reference Manual's
+  11.6.1, the SCSI controller's chip): pointer, byte count, residue,
+  control (out, on, the count ran out, a bus error), paced by SCC A's
+  W/REQ in request mode (WR1 bits 7-6; bit 5 on a received character,
+  else on an empty transmit buffer with the transmitter on), looked at
+  after every SCC access and each line's sync. In, the bytes go into the
+  lanes of the long the pointer is in, a long written once its last lane
+  comes, a transfer's last bytes short of a long left in the residue (the
+  manual: the program merges them); out, RAM's bytes into the transmit
+  buffer. RAM alone, else a bus error (bit 7, cleared by reading
+  control) and the controller stopped; the count's end stops it too;
+  either pulls the TT-MFP's GPIP 2 low (the SCC DMAC interrupt) until
+  the count or control is written. Checked with an AUTO probe
+  (`sdmaprobe.py`, scratch; TOS's interrupts off on SCC A): 10 bytes
+  typed into SCC A (`ST_SCC_IN=0:...`) by DMA to an odd address, 7 in RAM
+  and the last 3 in the residue, the pointer 10 on, control $40, GPIP 2
+  low; "DMA out!" sent whole by DMA (control $41); a pointer at $F00000
+  control $81, then $01 once read, GPIP 2 low then high. **The
   MFPs' USARTs** (2026-12-17, `mfp.c` under `ST_TT`: the ST's build keeps
   its stub): the ST-MFP's is Modem 1 (BIOS device 6), the TT-MFP's
   Serial 1 (device 8, three wires: no handshake inputs). Each is clocked
