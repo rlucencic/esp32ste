@@ -511,6 +511,15 @@ original code, not a rewritten one.
   from `roms/ahdi.img`. Checked: TOS 3.06 boots from such a disk on SCSI
   0 (polled), AHDI mounts C: (DMA), the folder drive is D:, the desktop's
   Save Desktop wrote C:\NEWDESK.INF and it was there after a reboot.
+  The DMA in (2026-12-17, sdltt's second list, item 3): the bytes go into
+  the lanes of the long the pointer is in, a long written once its last
+  lane comes, a transfer's tail short of a long left in the residue for
+  the driver to merge (the manual's 11.6.1, as the SCC's controller). It
+  wrote every byte at once, and AHDI 6's merge then put the residue's
+  stale bytes over a transfer's end: FreeMiNT, loaded from a SCSI disk
+  into TT-RAM, had a relocated `jsr` broken (into zeros in ST-RAM, line
+  F). The host's `ST_STOP` takes a range (`lo-hi`): the first PC in it,
+  a jump into data, found that.
 - `tt_mfp.c`: the TT-MFP ($FFFA81) is `mfp.c` compiled again with its
   functions renamed (mfp.c decodes a register by the address's low six
   bits: the same there); both MFPs at level 6, the ST's acknowledged first;
@@ -659,7 +668,19 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   (past its shareware notice, a click), Super Bomber Man its level as in
   Hatari, Obsession its tables in their colours (Hatari 2.6.1 shows
   black there); the survey's other programs as before or further (Avena
-  past its key, Llamazap to its protection screen). Not yet: Eko System (a 68030/DSP deadlock
+  past its key, Llamazap to its protection screen). Still not: Gloop's
+  last part (its DSP answers the object's parameter block with $00FFFF,
+  "no faces", where Hatari's DSP answers $525350 and the object turns;
+  the words before differ only by an interrupt routine's stream, so a
+  word diff can't place it) and Eko System (the same kind: a 68030/DSP
+  exchange interleaved with an interrupt routine's). **TT software**
+  (the same day): a survey of 22 GEM applications and checkers from the
+  TCE CD (`survey.py`'s monitor "tt": TOS 3.06, TT Medium through
+  NEWDESK.INF's #E second byte, the resolution + 1): Thing, Kobold,
+  CAT, Calamus SL, GemView, Zoom, the TT/F030 Morpher, Everest, Papyrus,
+  QED, GFA Basic 3.6TT, Gemini, GemBench, Cardfile, Dacapo, GemHex,
+  SysInfo, FPU-Check (the 68882) all start and show their screens;
+  Diskus wants sectors (the folder drive has none), Winx is TOS 4.04's. Not yet: Eko System (a 68030/DSP deadlock
   at its first scene change: the words sent are Hatari's word for word,
   yet our DSP waits for one more; its renders came ~3 times slower than
   Hatari's, the time values in the stream show it), Super Bomber Man
@@ -887,6 +908,14 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   the panel), `ST_KEYCHECK` over 4000 frames no line missed; the
   survey's other programs the same but Super Bomber Man's random level
   and two fades' phases.
+  **FreeMiNT with XaAES** (2026-12-17, sdltt's second list, item 3): the
+  1.18.0 release's MINT030.PRG, its system folder (\MINT\1-18-0: XaAES,
+  inet4.xdd, the TT's riebltt.xif) and a mint.cnf with `GEM=` on the
+  XaAES loader, written into a 32 MB AHDI 6.061 disk (`ST_NEWHD`) with
+  mtools (`MTOOLS_SKIP_CHECK=1 MTOOLS_NO_VFAT=1`, the partition at
+  `@@8192`): the TT from SCSI 0 and the Falcon from IDE 0 boot through
+  AHDI into FreeMiNT, its TCP/IP, XaAES's 68030 kernel module, XaAES's
+  screen (no desktop program set up).
 - **What TOS 4 does that mattered**: (1) its 4-colour modes go through
   $FF8260 = 1 (the ST palette), its ST High through SPSHIFT $400 (the
   Falcon palette), ST Low and Medium through $FF8260; (2) its Setscreen
