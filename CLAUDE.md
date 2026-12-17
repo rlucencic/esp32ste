@@ -402,8 +402,12 @@ original code, not a rewritten one.
   the two machines differ by that much themselves (RAM Access 15.3 s
   cached, 14.7 uncached). The cache-on to cache-off ratios came out as
   the real ones (VDI Text 0.64 against 0.60, Blitting 0.48 against
-  0.46), so the caches' share is right, not only the level. Float Math:
-  Musashi's FPU times (TODO). Hatari 2.6.1's TT (`--machine tt
+  0.46), so the caches' share is right, not only the level. Float Math
+  (the same day, esp32emu's Musashi patch 0031: the 68882's own times
+  from its manual, heads, tails and overlap, where Musashi had a
+  68040's): 0.71 and 1.07 of the two machines (0.38 and 0.75 before);
+  the two differ by 40% there, the uncached one the faster, so a
+  machine's difference, not a cache's. Hatari 2.6.1's TT (`--machine tt
   --cpu-exact --data-cache`) times the same loops quite differently
   (uncached accesses much cheaper, cached code dearer): no reference
   for this. sdltt 100%, the emulation 17% of a core (25% before: waits
