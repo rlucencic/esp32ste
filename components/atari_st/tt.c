@@ -119,10 +119,11 @@ static int st_window(uint32_t a)
  * monitor: 71 Hz, 1000 lines of 113 cycles, 960 shown from line 20 (its
  * rate an assumption: no source found). Display enable is the line's
  * first three quarters from its eighth: Timer B (the ST MFP's event
- * count) steps at its end on every scan line shown (ST Low's 200 lines
- * give 400 events: how a real TT counts there unchecked), the video
- * counter moves along it. The frame takes the base and the mode as it
- * begins.
+ * count) steps at its end on every picture line shown, a doubled line's
+ * second scan line (ST Low and Medium: 200 events a frame; Alive 6: "a
+ * HBL interrupt is only executed after each line has been drawn twice";
+ * Hatari's TT also counts 200 there), the video counter moves along it.
+ * The frame takes the base and the mode as it begins.
  */
 
 
@@ -205,7 +206,10 @@ int tt_line_de_end(int line)
     if (ST_FALCON()) {
         return falcon_line_de_end(line);
     }
-    return line >= tf.first && line < tf.first + tf.shown ? de_end() : -1;
+    if (line < tf.first || line >= tf.first + tf.shown) {
+        return -1;
+    }
+    return (line - tf.first) % tf.repeat == tf.repeat - 1 ? de_end() : -1;
 }
 
 /* The video counter: where the shifter reads now */

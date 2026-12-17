@@ -357,9 +357,16 @@ original code, not a rewritten one.
   113 cycles, 960 shown (its rate assumed: no source found). The rates
   are the whole numbers sdlemu paces by. The VBL 64 cycles into line 0;
   display enable the line's three quarters from its eighth; Timer B's
-  event at its end on every scan line shown, in every mode (an MFP read
-  after it sees it, `st_timer_b_due()`; ST Low's 200 lines give 400
-  events: how a real TT counts there unchecked); the video counter
+  event at its end on every picture line shown, in every mode (an MFP
+  read after it sees it, `st_timer_b_due()`): a doubled line's second
+  scan line, so ST Low and Medium give 200 events a frame (since
+  2026-12-17, sdltt's TODO item 5; 400 before, one a scan line). Alive
+  6's TT article: in those modes "a HBL interrupt is only executed after
+  each line has been drawn twice"; Hatari 2.6.1's TT counts 200 there
+  too (the probe below on its TT: ST Low and TT Medium both 200 at 60 Hz,
+  so it doesn't model the TT's own modes); the TT030 Hardware Reference
+  Manual (June 1990) lists Timer B on the ST-MFP without saying what
+  drives it. The video counter
   ($FF8205-$FF8209) moves along the shown lines. The frame takes the
   base and the mode as it begins and draws from them; line keys as the
   STE's (`video_wrote()` into the frame's screen memory, 150 KB in every
@@ -368,7 +375,8 @@ original code, not a rewritten one.
   lines. Checked (tt_host): TOS 3.06 boots to its desktop at 60 frames
   a second (200 ticks of hz_200 every 60 frames); an AUTO probe counted
   Timer B and hz_200 over 60 VBLs after XBIOS EsetShift: ST Low 400
-  events a frame at 59.7 Hz, TT Medium 480 at 60.0, TT High 960 at 71.0;
+  events a frame at 59.7 Hz (200 since item 5), TT Medium 480 at 60.0,
+  TT High 960 at 71.0;
   `ST_KEYCHECK` (now sized for 1280 x 960) through the boot and Set
   Preferences into TT High, TT Medium and TT Low: no line changed under
   an unchanged key; sdltt headless 100%, 60.0 frames a second, the
