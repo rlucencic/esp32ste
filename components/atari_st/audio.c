@@ -28,7 +28,7 @@
 #define DMA_REPEAT          0x02
 #define DMA_MONO            0x80
 
-enum { EV_YM, EV_DMA_CONTROL, EV_DMA_MODE, EV_DMA_START, EV_DMA_END, EV_LMC };
+enum { EV_YM, EV_DMA_CONTROL, EV_DMA_MODE, EV_DMA_START, EV_DMA_END, EV_LMC, EV_FALCON_CODEC };
 
 typedef struct {
     uint64_t time;                      /* output sample index */
@@ -167,6 +167,11 @@ bool audio_dma_active(void)
 /* Bring emulated sound time up to the current CPU cycle */
 void audio_sync(void)
 {
+#ifdef ST_TT
+    if (ST_FALCON()) {
+        falcon_snd_advance(now_cycles());   /* (the DAC's samples up to now first: the render side reads them) */
+    }
+#endif
     uint64_t due = now_cycles() * ST_AUDIO_HZ / ST_CPU_HZ;
     if (due <= emu.now) {
         return;
@@ -319,8 +324,25 @@ void audio_write(uint32_t a, uint8_t v)
 
 /* ---- render side ------------------------------------------------------------- */
 
+#ifdef ST_TT
+/* The Falcon's codec (falcon_snd.c): its adder taking the ADC (bit 0) and
+ * the matrix (bit 1, the DAC's samples falcon_snd.c makes), the ADC's
+ * inputs (the YM where a bit is set: left bit 1, right bit 0) and gain
+ * (1.5 dB steps, the left channel's in the high nybble): the render side
+ * mixes the YM in as they say
+ */
+void audio_falcon_codec(uint8_t codec_in, uint8_t adc_in, uint8_t gain)
+{
+    audio_sync();
+    push_event(EV_FALCON_CODEC, codec_in, (uint16_t)(adc_in << 8 | gain), 0);
+}
+#endif
+
 static struct {
     dma_t dma;
+#ifdef ST_TT
+    int32_t ym_left, ym_right;          /* the Falcon's YM through its ADC: 16.16 */
+#endif
     int8_t left, right;                 /* current DMA sample */
     int32_t gain_master, gain_left, gain_right;  /* 16.16 */
     uint8_t mix;                        /* 0 YM -12 dB, 1 YM mixed, 2 no YM */
@@ -362,6 +384,21 @@ static void apply_event(const audio_event_t *e)
     case EV_DMA_START:   ren.dma.start = e->value32; break;
     case EV_DMA_END:     ren.dma.end = e->value32; break;
     case EV_LMC:         lmc1992_command(e->value); break;
+#ifdef ST_TT
+    case EV_FALCON_CODEC: {
+        /* The ADC's gain: 0 to +22.5 dB in 1.5 dB steps, the YM at the
+         * STE's level at the top (Hatari's table, scaled)
+         */
+        static const uint16_t gain[16] = {
+            4915, 5841, 6942, 8250, 9806, 11654, 13851, 16462, 19565, 23253, 27636, 32846, 39037, 46396, 55142, 65535,
+        };
+        bool adc = e->reg & 1;
+        unsigned in = e->value >> 8, g = e->value & 0xFF;
+        ren.ym_left = adc && (in & 2) ? gain[g >> 4] : 0;
+        ren.ym_right = adc && (in & 1) ? gain[g & 15] : 0;
+        break;
+    }
+#endif
     }
 }
 
@@ -375,9 +412,40 @@ static inline int16_t clip16(int32_t v)
     return v < -32768 ? -32768 : v > 32767 ? 32767 : v;
 }
 
+#ifdef ST_TT
+/* The Falcon's: the DAC's samples (falcon_snd.c) and the YM through the
+ * ADC, from output sample `pos` */
+static void render_falcon(int16_t *dst, int n, uint64_t pos)
+{
+    int32_t ym[CHUNK];
+    while (n > 0) {
+        int c = n < CHUNK ? n : CHUNK;
+        psg_render(ym, c, ST_AUDIO_HZ);
+        for (int i = 0; i < c; i++, pos++) {
+            int32_t l, r;
+            falcon_snd_sample(pos, &l, &r);
+            int32_t y = ym[i] * 3 / 4;
+            int32_t yl = (int32_t)((int64_t)y * ren.ym_left >> 16), yr = (int32_t)((int64_t)y * ren.ym_right >> 16);
+            /* (the YM's DC offset away: one-pole high-pass, ~20 Hz) */
+            ren.dc_left += ((yl << 8) - ren.dc_left) >> 10;
+            ren.dc_right += ((yr << 8) - ren.dc_right) >> 10;
+            *dst++ = clip16(l + yl - (ren.dc_left >> 8));
+            *dst++ = clip16(r + yr - (ren.dc_right >> 8));
+        }
+        n -= c;
+    }
+}
+#endif
+
 /* Render `n` samples with the current state (no events inside) */
 static void ST_HOT render_span(int16_t *dst, int n)
 {
+#ifdef ST_TT
+    if (ST_FALCON()) {
+        render_falcon(dst, n, ren.pos);
+        return;
+    }
+#endif
     int32_t ym[CHUNK];
     dma_t *d = &ren.dma;
     int64_t gl = (int64_t)ren.gain_master * ren.gain_left >> 16;
@@ -481,4 +549,7 @@ void audio_init(void)
     memset(&ren, 0, sizeof(ren));
     ren.gain_master = ren.gain_left = ren.gain_right = 65536;
     ren.mix = 1;
+#ifdef ST_TT
+    ren.ym_left = ren.ym_right = 4915;      /* (the reset's: both inputs the YM, gain 0) */
+#endif
 }

@@ -96,6 +96,7 @@ void st_io_reset(void)
     }
     if (ST_FALCON()) {
         falcon_reset();
+        falcon_snd_reset();
         tt_rtc_reset();
         tt_scc_reset();
     }

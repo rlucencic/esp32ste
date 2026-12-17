@@ -5,7 +5,8 @@
  *
  * - Its clock 32 MHz, the 68030's oscillator: 4 DSP clocks a bus cycle
  *   (16 MIPS at most). It runs up to the 68030's present before every
- *   host interface access, and at each line's end.
+ *   host interface access, and at each line's end, through the sound
+ *   matrix's slots (falcon_snd.c: its SSI's words between runs).
  * - 32K words of SRAM (96 KB) outside it: P: all 32K (P:$8000 up again),
  *   X: its upper 16K, Y: its lower 16K (each 16K again through the
  *   space), as Hatari has the Falcon's decoding; Y:$FF00-$FFFF through
@@ -20,8 +21,8 @@
  *   interface: TOS's Dsp_ExecBoot, then runs them in mode 2 from P:$0000).
  *   The ROM reads P:$C000 to choose: the SRAM's word $4000, 0 after power-on
  *   (the host interface: bit 23 clear).
- * - Not yet: the SSI (the sound matrix's: sdltt's TODO.md), the port
- *   connector's pins.
+ * - The SSI by the sound matrix's slots (falcon_dsp_ssi()); not yet the
+ *   port connector's pins.
  */
 #include <string.h>
 #include "st_internal.h"
@@ -79,14 +80,30 @@ static void ready(void)
     s_ready = true;
 }
 
-/* The DSP run up to the bus's time t */
-static void run_to(uint64_t t)
+/* The DSP run up to the bus's time t (falcon_snd.c's, between the sound
+ * matrix's slots: everything else goes through falcon_snd_advance()) */
+void falcon_dsp_run(uint64_t t)
 {
+    if (!s_ready) {
+        return;
+    }
     uint64_t clk = t * 4;
     if (clk > s_dsp.clk) {
         s_dsp.until = clk;
         dsp56k_run(&s_dsp);
     }
+}
+
+/* A slot of the sound matrix's on the SSI, now: the word received (its 16
+ * bits at RX's top, as a serial line shifts them in whatever the word
+ * length) and the one sent (TX, its top 16 bits the line's), *valid when
+ * STD drove one */
+uint32_t falcon_dsp_ssi(uint32_t rx, bool rx_valid, bool first, bool *valid)
+{
+    unsigned flags = (rx_valid ? DSP56K_SSI_RX_VALID : 0) | (first ? DSP56K_SSI_FIRST : 0), tx_flags = 0;
+    uint32_t tx = s_ready ? dsp56k_ssi_slot(&s_dsp, rx, flags, &tx_flags) : 0;
+    *valid = (tx_flags & DSP56K_SSI_TX_VALID) != 0;
+    return *valid ? tx : 0;
 }
 
 /* Power-on: the SRAM cleared, the DSP held in reset (the YM's port A
@@ -109,30 +126,23 @@ void falcon_dsp_port_a(uint8_t v)
     ready();
     bool held = (v & 0x10) != 0;
     if (held != s_reset) {
-        run_to(st_bus_now());
+        falcon_snd_advance(st_bus_now());
         s_reset = held;
         dsp56k_set_reset(&s_dsp, held, 1);
-    }
-}
-
-void falcon_dsp_sync(uint64_t bus_now)
-{
-    if (s_ready) {
-        run_to(bus_now);
     }
 }
 
 uint8_t falcon_dsp_read(uint32_t a)
 {
     ready();
-    run_to(st_access_now());
+    falcon_snd_advance(st_access_now());
     return dsp56k_host_read(&s_dsp, a & 7);
 }
 
 void falcon_dsp_write(uint32_t a, uint8_t v)
 {
     ready();
-    run_to(st_access_now());
+    falcon_snd_advance(st_access_now());
     dsp56k_host_write(&s_dsp, a & 7, v);
 }
 

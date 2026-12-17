@@ -69,8 +69,6 @@ static struct {
     uint16_t vco, vmd;                  /* $FF82C0, $FF82C2 */
     uint32_t palette[256];              /* $FF9800: RRRRRR00 GGGGGG00 00000000 BBBBBB00 */
     uint32_t changes;                   /* the picture's register writes: the signature */
-
-    uint8_t matrix[0x18];               /* $FF8930-$FF8947: the sound matrix, kept (no sound yet) */
 } fv;
 
 enum { HHC, HHT, HBB, HBE, HDB, HDE, HSS, HFS, HEE };
@@ -501,12 +499,8 @@ bool falcon_io_read8(uint32_t a, uint8_t *v)
         *v = (uint8_t)(c >> (8 * (3 - (a & 3))));
         return true;
     }
-    if (a >= 0xFF8926 && a <= 0xFF892F) {
-        *v = 0;
-        return true;
-    }
-    if (a >= 0xFF8930 && a <= 0xFF8943) {
-        *v = fv.matrix[a - 0xFF8930];
+    if (a >= 0xFF8900 && a <= 0xFF8943) {
+        *v = falcon_snd_read(a);            /* (the sound matrix: falcon_snd.c) */
         return true;
     }
     if (a >= 0xFF8960 && a <= 0xFF8963) {
@@ -549,11 +543,8 @@ bool falcon_io_write8(uint32_t a, uint8_t v)
         fv.changes++;
         return true;
     }
-    if (a >= 0xFF8926 && a <= 0xFF892F) {
-        return true;
-    }
-    if (a >= 0xFF8930 && a <= 0xFF8943) {
-        fv.matrix[a - 0xFF8930] = v;
+    if (a >= 0xFF8900 && a <= 0xFF8943) {
+        falcon_snd_write(a, v);
         return true;
     }
     if (a >= 0xFF8960 && a <= 0xFF8963) {

@@ -293,7 +293,11 @@ bool st_host_disk_free(const char *path, uint64_t *total, uint64_t *free_bytes);
  * by st_audio_render(), meant to run in another task (the audio output).
  */
 
+#ifdef ST_TT
+#define ST_AUDIO_HZ     50066       /* the STE's highest DMA sound rate (the Falcon's DAC to 49170 Hz and more) */
+#else
 #define ST_AUDIO_HZ     25033       /* 4 x the lowest STE DMA sound rate */
+#endif
 
 /* Turn sound rendering on before st_init() if anything will call
  * st_audio_render(); otherwise sound costs (almost) nothing.
@@ -505,4 +509,16 @@ int st_tt_palette(uint16_t rgb[256]);
  * mode; 0 in true colour (its pixels are their own colours)
  */
 int st_falcon_palette(uint32_t rgb[256]);
+
+/* The Falcon's sound matrix as it is now, for a status page */
+typedef struct {
+    bool play, record, play_loop;
+    bool bits16, mono;
+    int tracks;                 /* stereo tracks played */
+    uint32_t rate, dsp_rate;    /* Hz: DMA play's clock, the DSP's */
+    int dac_source;             /* 0 DMA play, 1 the DSP, 2 external, 3 the ADC */
+    bool dsp_connected;         /* the DSP's SSI in the matrix */
+    uint8_t codec_in, adc_in;   /* $FF8937 (bit 0 the ADC, 1 the matrix), $FF8938 (1: the YM) */
+} st_falcon_sound_t;
+void st_falcon_sound_status(st_falcon_sound_t *status);
 #endif

@@ -504,10 +504,11 @@ void st_update_gpip7(void)
 {
 #ifdef ST_TT
     if (ST_FALCON()) {
-        /* The Falcon's GPIP 7 is the sound system's SNDINT alone (high
-         * while DMA sound plays): its monitor is in $FF8006 (Hatari's)
+        /* The Falcon's GPIP 7 is the sound matrix's SNDINT alone (low
+         * while a channel $FF8900 picks runs): its monitor is in $FF8006
+         * (Hatari's)
          */
-        mfp_set_gpip(MFP_GPIP_MONO, audio_dma_active());
+        mfp_set_gpip(MFP_GPIP_MONO, falcon_snd_sndint());
         return;
     }
 #endif
@@ -875,7 +876,7 @@ void st_run_frame(void)
             tt_scc_line(st.line_bus);
         }
         if (ST_FALCON()) {
-            falcon_dsp_sync(st.line_bus);
+            falcon_snd_advance(st.line_bus);    /* (the sound matrix's slots, the DSP) */
         }
 #endif
         acia_advance(st.line_cycles);

@@ -513,10 +513,8 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   DMA chip and blitter; the TT's SCC (level 5, vectored) and MC146818 (its
   interrupt not wired on the Falcon; the machine's wall clock as on the
   TT). GPIP 7 is the sound system's SNDINT alone (`st_update_gpip7()`: no
-  monochrome detect, the monitor is $FF8006's). The sound matrix
-  ($FF8930-$FF8943) keeps its registers until its item (sdltt's
-  TODO.md); IDE's space bus errors, which TOS 4 takes for no drive
-  ($F00039).
+  monochrome detect, the monitor is $FF8006's). IDE's space bus errors,
+  which TOS 4 takes for no drive ($F00039).
 - **The DSP56001** (2026-12-17, `falcon_dsp.c`): esp32emu's `dsp56k`
   (the Indigo's core) as the Falcon wires it: its clock the 68030's
   oscillator, 4 DSP clocks a bus cycle (32 MHz, 16 MIPS at most), run up
@@ -538,6 +536,50 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   Dsp_IOStream (TOS's interrupt handler on the DSP's vector, a word each
   way an interrupt) gave its 8 running sums right; sdltt the same, 100%,
   the emulation 12% of a core.
+- **The sound system** (2026-12-17, `falcon_snd.c`, Hatari's crossbar.c
+  the reference for the registers' bits): the matrix at $FF8900-$FF8943
+  between its sources (DMA play, the DSP's transmit, the external input,
+  the ADC) and destinations (the DAC, DMA record, the DSP's receive, the
+  external output). Two word clocks, 25.175 MHz and 32 MHz (the rate the
+  clock / 256 / (divider + 1): 49170, 32780, ... and 62500, ...; the
+  STE's 6258-50066 Hz from $FF8921 when $FF8935 is 0), each a slot per
+  16-bit word, 2 x tracks a sample frame; at a slot DMA play reads its word
+  (8-bit samples x 256; a mono byte for both of a track's words), the
+  DSP's SSI trades its word through `dsp56k_ssi_slot()` (its frame sync at
+  the first; the matrix's 16 bits at RX's top, TX's top 16 the line's, as
+  a serial line shifts them whatever the word length), the DAC takes its
+  source's heard track ($FF8920 bits 5-4), DMA record its source's words
+  into RAM (`video_wrote()`), the DSP's receive its source's. Frames end
+  with Timer A's event ($FF8900 bits 2-3, SOUNDINT) and SNDINT (GPIP 7,
+  bits 0-1: low while the channel runs, high for a moment at a looping
+  frame's end: Hatari's measurements of a real Falcon); a running
+  channel keeps its repeat bit; a stopped source gives the DAC silence.
+  The slots are worked through up to the bus's present at every line's
+  end, sound register access and host interface access, the DSP run
+  between them (`falcon_snd_advance()`: the DSP never runs past an
+  unprocessed slot). The DAC is sampled at the output rate into a ring
+  (32768 frames) that audio.c's render side mixes with the YM2149 as the
+  codec says: its adder ($FF8937: bit 0 the ADC, bit 1 the matrix), the
+  ADC's inputs ($FF8938: the YM where set) and gain ($FF8939, 1.5 dB
+  steps, the top at the STE's level), the DAC's attenuation ($FF893A). The
+  Microwire isn't there ($FF8922 reads 0; $FF8924 NOTed for 4 bus cycles
+  after a write, as Hatari has it). `ST_AUDIO_HZ` is 50066 in `ST_TT`
+  builds (the TT's too: the STE's top DMA rate exact, the Falcon's 49170
+  Hz unaliased). Not yet: the handshake modes (continuous only), the
+  external clock and port, the microphone, the YM into the DSP or DMA
+  record (the render side's alone). Checked with AUTO probes
+  (`sndprobe.py`, scratch) and the host's `ST_WAV`: 16-bit stereo DMA at
+  49170 Hz in loop, 1000 Hz at 15986 (of 16000) left and 2000 Hz at 7972
+  (of 8000) right, 1000 crossings a second; the STE's 8-bit mono at
+  25033 Hz within 0.6% of the ideal staircase; a DSP program's square
+  wave through its SSI (network mode, 16-bit words) to the DAC, 1024.4
+  Hz at 10429 (of 10430); the chain DMA play -> the DSP's receive -> a
+  program halving each word -> its transmit -> the DAC and DMA record:
+  the recorded words play's halved one slot late, 0 of 4088 differing
+  (the SSI's one-slot pipeline crosses left and right, as on the chip);
+  the YM's bell through the codec at TOS's gain (0.3 of the TT's level:
+  the balance against DMA not compared with a real Falcon). sdltt 99-100%
+  playing the chain, the emulation 18% of a core.
 - **The Videl** (`falcon.c`): video base (the high and middle bytes clear
   the low one), the counter (moving along the shown lines, as the TT's),
   sync, line offset and width, the ST palette ($0RGB, a byte written to

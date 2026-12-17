@@ -449,11 +449,22 @@ uint32_t falcon_line_key(int y);
 /* falcon_dsp.c: the DSP56001 (esp32emu's dsp56k), its host interface */
 void falcon_dsp_power_on(void);
 void falcon_dsp_port_a(uint8_t value);      /* the YM's port A: bit 4 its RESET */
-void falcon_dsp_sync(uint64_t bus_now);     /* run to then (each line's end) */
+void falcon_dsp_run(uint64_t bus);          /* run to then: falcon_snd_advance()'s */
+uint32_t falcon_dsp_ssi(uint32_t rx, bool rx_valid, bool first, bool *valid);   /* a matrix slot */
 uint8_t falcon_dsp_read(uint32_t address);  /* $FFA200-$FFA207 */
 void falcon_dsp_write(uint32_t address, uint8_t value);
 bool falcon_dsp_irq(void);                  /* HREQ: level 6 */
 int falcon_dsp_vector(void);                /* IVR */
+
+/* falcon_snd.c: the sound matrix, DMA play and record, the codec */
+void falcon_snd_reset(void);
+void falcon_snd_advance(uint64_t bus);      /* slots, the DSP and the DAC up to then */
+uint8_t falcon_snd_read(uint32_t address);  /* $FF8900-$FF8943 */
+void falcon_snd_write(uint32_t address, uint8_t value);
+bool falcon_snd_sndint(void);               /* GPIP 7 */
+void falcon_snd_sample(uint64_t k, int32_t *left, int32_t *right);    /* the render side's */
+/* audio.c: the codec's adder and the ADC's inputs and gain (the YM's way in) */
+void audio_falcon_codec(uint8_t codec_in, uint8_t adc_in, uint8_t gain);
 #endif
 
 #ifdef ST_TT
