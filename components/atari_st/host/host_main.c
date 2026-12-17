@@ -19,7 +19,11 @@ static void disassemble(uint32_t pc, int count)
 {
     char buf[100];
     for (int i = 0; i < count; i++) {
+        #ifdef ST_TT
+        unsigned int len = m68k_disassemble(buf, pc, M68K_CPU_TYPE_68030);
+#else
         unsigned int len = m68k_disassemble(buf, pc, M68K_CPU_TYPE_68000);
+#endif
         printf("  $%06lx  %s\n", (unsigned long)pc, buf);
         pc += len;
     }
@@ -703,6 +707,9 @@ int main(int argc, char **argv)
     st_clock_base = getenv("ST_TIME") ? (time_t)atoll(getenv("ST_TIME")) : time(NULL);
     extern bool st_debug_ikbd;
     st_debug_ikbd = getenv("ST_IKBDLOG") != NULL;
+#ifdef ST_TT
+    st_debug_dsp = getenv("ST_DSPLOG") != NULL;     /* the Falcon's DSP: host accesses, and its state at the end */
+#endif
     bool quiet = getenv("ST_QUIET") != NULL;
     /* ST_DEBUG=<port>: serve the debugger (esp32emu's docs/debugger.md) on
      * 127.0.0.1:<port> and run in real time until killed
@@ -791,6 +798,11 @@ int main(int argc, char **argv)
     if (dis != NULL) {
         disassemble(strtoul(dis, NULL, 16), 24);
     }
+#ifdef ST_TT
+    if (st_debug_dsp) {
+        falcon_dsp_debug_summary(getenv("ST_DSPDIS") ? (int)strtol(getenv("ST_DSPDIS"), NULL, 16) : -1);
+    }
+#endif
     write_ppm(out);
     return 0;
 }

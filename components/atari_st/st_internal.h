@@ -458,6 +458,8 @@ uint8_t falcon_dsp_read(uint32_t address);  /* $FFA200-$FFA207 */
 void falcon_dsp_write(uint32_t address, uint8_t value);
 bool falcon_dsp_irq(void);                  /* HREQ: level 6 */
 int falcon_dsp_vector(void);                /* IVR */
+extern bool st_debug_dsp;                   /* the host's ST_DSPLOG: each host interface access */
+void falcon_dsp_debug_summary(int dis);      /* the host's: the DSP's state at a run's end */
 
 /* falcon_snd.c: the sound matrix, DMA play and record, the codec */
 void falcon_snd_reset(void);

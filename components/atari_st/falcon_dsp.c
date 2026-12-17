@@ -29,6 +29,7 @@
 
 #ifdef ST_TT
 #include "dsp56k.h"
+#include "m68k.h"
 
 #define SRAM_WORDS  32768u
 
@@ -103,6 +104,13 @@ uint32_t falcon_dsp_ssi(uint32_t rx, bool rx_valid, bool first, bool *valid)
     unsigned flags = (rx_valid ? DSP56K_SSI_RX_VALID : 0) | (first ? DSP56K_SSI_FIRST : 0), tx_flags = 0;
     uint32_t tx = s_ready ? dsp56k_ssi_slot(&s_dsp, rx, flags, &tx_flags) : 0;
     *valid = (tx_flags & DSP56K_SSI_TX_VALID) != 0;
+    static int underruns;
+    if (st_debug_dsp && (tx_flags & DSP56K_SSI_TX_UNDERRUN) && underruns < 6) {
+        underruns++;
+        ST_LOGI("DSP SSI underrun at P:$%04X (clock %llu), CRA $%04X CRB $%04X PCC $%04X IPR $%04X SR $%04X, frame %u",
+                s_dsp.pc, (unsigned long long)s_dsp.clk, s_dsp.ssi.cra, s_dsp.ssi.crb, s_dsp.pcc, s_dsp.ipr, s_dsp.sr,
+                (unsigned)st.frames);
+    }
     return *valid ? tx : 0;
 }
 
@@ -132,18 +140,84 @@ void falcon_dsp_port_a(uint8_t v)
     }
 }
 
+bool st_debug_dsp;                      /* log each host interface access (the host build's ST_DSPLOG) */
+
 uint8_t falcon_dsp_read(uint32_t a)
 {
     ready();
     falcon_snd_advance(st_access_now());
-    return dsp56k_host_read(&s_dsp, a & 7);
+    if (st_debug_dsp && (a & 7) == 7) {
+        ST_LOGI("DSP word to host $%02X%02X%02X, ISR $%02X", s_dsp.hi.rx[0], s_dsp.hi.rx[1], s_dsp.hi.rx[2],
+                s_dsp.hi.isr);
+    }
+    uint8_t v = dsp56k_host_read(&s_dsp, a & 7);
+    if (st_debug_dsp) {
+        ST_LOGI("DSP host read  $%06X = $%02X, DSP PC $%04X%s, frame %u PC $%06X", (unsigned)a, v, s_dsp.pc,
+                s_dsp.in_reset ? " (reset)" : "", (unsigned)st.frames,
+                (unsigned)(m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF));
+    }
+    return v;
 }
 
 void falcon_dsp_write(uint32_t a, uint8_t v)
 {
     ready();
     falcon_snd_advance(st_access_now());
+    if (st_debug_dsp) {
+        ST_LOGI("DSP host write $%06X = $%02X, DSP PC $%04X%s, frame %u PC $%06X", (unsigned)a, v, s_dsp.pc,
+                s_dsp.in_reset ? " (reset)" : "", (unsigned)st.frames,
+                (unsigned)(m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF));
+    }
+    if (st_debug_dsp && (a & 7) == 7 && !(s_dsp.hi.isr & 0x02)) {
+        ST_LOGI("DSP host word written over one not yet taken (TXDE clear): DSP PC $%04X HSR $%02X, frame %u PC $%06X",
+                s_dsp.pc, s_dsp.hi.hsr, (unsigned)st.frames, (unsigned)(m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF));
+    }
     dsp56k_host_write(&s_dsp, a & 7, v);
+    if (st_debug_dsp && (a & 7) == 7) {
+        ST_LOGI("DSP host word $%02X%02X%02X", s_dsp.hi.tx[0], s_dsp.hi.tx[1], s_dsp.hi.tx[2]);
+    }
+}
+
+/* The host build's summary at a run's end: where the DSP is, its host
+ * interface and SSI, its vectors, the code around its PC (and from P:dis
+ * too, unless -1) */
+void falcon_dsp_debug_summary(int dis)
+{
+    if (!s_ready) {
+        return;
+    }
+    ST_LOGI("DSP: PC $%04X SR $%04X%s%s, %u instructions, HCR $%02X HSR $%02X ICR $%02X CVR $%02X ISR $%02X "
+            "IVR $%02X, HRX $%06X HTX $%06X", s_dsp.pc, s_dsp.sr, s_dsp.in_reset ? ", reset held" : "",
+            s_dsp.wait_state ? ", waiting" : "", (unsigned)s_dsp.insns, s_dsp.hi.hcr, s_dsp.hi.hsr, s_dsp.hi.icr,
+            s_dsp.hi.cvr, s_dsp.hi.isr, s_dsp.hi.ivr, (unsigned)s_dsp.hi.hrx, (unsigned)s_dsp.hi.htx);
+    ST_LOGI("DSP: IPR $%04X, SSI CRA $%04X CRB $%04X SR $%02X, pending $%08X, vector %d at $%04X",
+            s_dsp.ipr, s_dsp.ssi.cra, s_dsp.ssi.crb, s_dsp.ssi.sr, (unsigned)s_dsp.pending, s_dsp.in_vector,
+            s_dsp.vec_addr);
+    for (uint16_t v = 0; v < 0x40; v += 2) {
+        uint32_t w0 = dsp56k_peek(&s_dsp, DSP56K_P, v), w1 = dsp56k_peek(&s_dsp, DSP56K_P, v + 1);
+        if (w0 || w1) {
+            char b0[64], b1[64];
+            dsp56k_disassemble(&s_dsp, v, b0, sizeof(b0));
+            dsp56k_disassemble(&s_dsp, v + 1, b1, sizeof(b1));
+            ST_LOGI("  vector P:$%04X %s ; %s", v, b0, b1);
+        }
+    }
+    if (dis >= 0) {                             /* (the host's ST_DSPDIS: P: code from there too) */
+        uint16_t p = (uint16_t)dis;
+        for (int i = 0; i < 24; i++) {
+            char buf[64];
+            int w = dsp56k_disassemble(&s_dsp, p, buf, sizeof(buf));
+            ST_LOGI("  P:$%04X %s", p, buf);
+            p += w > 0 ? w : 1;
+        }
+    }
+    uint16_t a = s_dsp.pc >= 8 ? s_dsp.pc - 8 : 0;
+    for (int i = 0; i < 20; i++) {
+        char buf[64];
+        int w = dsp56k_disassemble(&s_dsp, a, buf, sizeof(buf));
+        ST_LOGI("  P:$%04X %s%s", a, buf, a == s_dsp.pc ? "   <--" : "");
+        a += w > 0 ? w : 1;
+    }
 }
 
 bool falcon_dsp_irq(void)

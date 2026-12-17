@@ -433,6 +433,9 @@ static void set24(uint32_t *r, uint32_t a, uint32_t base, uint8_t v)
 
 void falcon_snd_write(uint32_t a, uint8_t v)
 {
+    if (st_debug_dsp && (a >= 0xFF8930 || a == 0xFF8920 || a == 0xFF8921)) {
+        ST_LOGI("matrix write $%06X = $%02X, frame %u", (unsigned)a, v, (unsigned)st.frames);
+    }
     falcon_snd_advance(st_access_now());
     int ch = fs.select;
     switch (a) {

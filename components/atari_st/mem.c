@@ -63,6 +63,22 @@ static inline bool in_cart(uint32_t a)
 #define m68k_write_memory_16    bus_write16
 #define m68k_write_memory_32    bus_write32
 
+/* The Falcon's DSP host port is a byte port: a word or long access is two
+ * or four bus cycles of ~4 68030 clocks each (2 bus cycles at 16 MHz; Hatari
+ * adds 4 for each byte past the first to its own bus cycle's). Musashi's
+ * 68030 times an instruction as if its data cost nothing, so each byte is
+ * charged here. Programs stream words to and from the DSP without its
+ * handshake, paced by that: Star Wars (Inter) lost a word sent and Eko
+ * System read words before the DSP had sent them, both then waiting for the
+ * other forever
+ */
+static inline void dsp_port_byte(uint32_t a)
+{
+    if (ST_FALCON() && (a & 0xFFFFFF) - 0xFFA200u < 8) {
+        st_cpu_wait(2);
+    }
+}
+
 /* A slow path's address past the 24-bit space: TT-RAM (*mem, the offset
  * returned), the mirror at $FF000000 (the 24-bit address returned, *mem
  * NULL), else a bus error (-1)
@@ -136,6 +152,9 @@ static uint8_t slow_read8(uint32_t a)
             st_bus_error(a, false);
             return 0xFF;
         }
+#ifdef ST_TT
+        dsp_port_byte(a);
+#endif
         return st_io_read8(a);
     }
 #ifdef ST_TT
@@ -191,7 +210,13 @@ static uint16_t slow_read16(uint32_t a)
             st_bus_error(a, false);
         }
         st_io_wait(a);
+#ifdef ST_TT
+        dsp_port_byte(a);
+#endif
         uint16_t hi = st_io_read8(a);
+#ifdef ST_TT
+        dsp_port_byte(a);
+#endif
         return (hi << 8) | st_io_read8(a + 1);
     }
 #ifdef ST_TT
@@ -247,6 +272,9 @@ static void slow_write8(uint32_t a, uint8_t v)
             (void)st_io_read8(a);
         }
         st_io_wait(a);
+#ifdef ST_TT
+        dsp_port_byte(a);
+#endif
         st_io_write8(a, v);
         return;
     }
@@ -308,6 +336,10 @@ static void slow_write16(uint32_t a, uint16_t v)
             (void)st_io_read8(a + 1);
         }
         st_io_wait(a);
+#ifdef ST_TT
+        dsp_port_byte(a);
+        dsp_port_byte(a);
+#endif
         st_io_write16(a, v);
         return;
     }

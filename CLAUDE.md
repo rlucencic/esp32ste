@@ -539,6 +539,55 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   the image's FAT); on the HD disk all 180 sector commands at density 3,
   on the DD one all at 0 after one seek-verify failed at 3 (TOS 4 tries
   HD first); sdltt the same on both models, 99-100%.
+- **Real Falcon programs** (2026-12-17, sdltt's TODO item 2: the user's
+  TCE Falcon 030 Power CDs; a survey script in scratch unpacks each
+  program from its ARJ into a C: folder of its own and starts it from the
+  desktop's autorun line, NEWDESK.INF's `#Z 01 C:\...@` (GEM's mode in
+  #E's fifth and sixth bytes), screenshots at four points; Hatari 2.6.1's
+  Falcon on the Linux PC the reference, from its debugger's `screenshot`
+  breakpoints). 47 programs: demos (DSP ones among them), games, system
+  checks, trackers. Three faults of ours found and fixed:
+  (1) the folder drive's loader refused a program file shorter than its
+  header says (packers' output: Agony's and a plasma demo's 56 bytes
+  short, Ignis's 1; the desktop said "TOS error #35"): TOS 4's own loader
+  takes them (Agony from a floppy's AUTO folder ran), so `gemdos.c` loads
+  what's there and zeros the rest (`ST_TT` only: the ST's build keeps
+  EPLFMT, an open item for the boards);
+  (2) the DSP host port's bus time: Musashi times the 68030's data
+  accesses as free, and programs stream words to and from the DSP without
+  its handshake, paced by each byte's bus cycle (Star Wars lost a word
+  sent, Eko System read words before they came): `mem.c` charges every
+  byte of a $FFA200-$FFA207 access 2 bus cycles (4 clocks at 16 MHz: a
+  word 8, a long 16; Hatari 4 for each byte past the first on top of its
+  own bus cycle's);
+  (3) the DSP's SSI started transmitting the slot TE was set in
+  (esp32emu's dsp56k): "When TE is set and a frame sync is detected, the
+  transmit portion of the SSI is enabled for that frame" [UM 11.3.3.2].
+  Ribbit sets TE and TIE a few instructions before its handler first
+  writes TX, with 8 slots a frame and no handler for the underrun's
+  exception vector: it underran and that vector ran forever. The
+  matrix passes DSP56K_SSI_FIRST at each frame's first slot: TE now
+  waits for it.
+  Then running as in Hatari: Agony, Bound 42, Dutch demo, Firestarter,
+  Flight DSP, Fractal DSP, Function Main, FPU-Check (with the 68882),
+  Gloop (all its parts; its last part's 3D object not drawn), Ignis, Liquid
+  and Dream Dimension (DHS menus), MegaPlayer, MP2 player (its GUI), Pinball
+  Dreams VGA, Plasma (68882), Radical Race, Ribbit, Running, Sirius B,
+  Star Wars, Steel Talons, Substation, SysInfo, Terminal Fuckup's zoomer,
+  Vroom, the F030 test; Weltschmerz, Tunnel, Avena and Llamazap wait for
+  their keys as there; the same as Hatari's: Zero 5 (a band at the top),
+  Mars DSP (hangs), Ishar 3 (black), Wolfenstein 3D 0.6. Obsession shows
+  its logo here, Hatari's screen stays black (not looked into); Robinson's
+  Requiem and others asked their questions, not run in Hatari. Not yet: Eko System (a 68030/DSP deadlock
+  at its first scene change: the words sent are Hatari's word for word,
+  yet our DSP waits for one more; its renders came ~3 times slower than
+  Hatari's, the time values in the stream show it), Super Bomber Man
+  (its sprite list calls into TOS's data at $E00BA4: an illegal
+  instruction, TOS's bombs), Graoumf Tracker ("Error 026" after reading
+  its preferences; the program is packed). The host's `ST_DSPLOG` logs
+  each host port access, word and sound register write, an underrun,
+  and at the run's end the DSP's state, vectors and code (`ST_DSPDIS=<P:
+  address>` more); `tt_host`'s disassembler is a 68030's.
 - **The DSP56001** (2026-12-17, `falcon_dsp.c`): esp32emu's `dsp56k`
   (the Indigo's core) as the Falcon wires it: its clock the 68030's
   oscillator, 4 DSP clocks a bus cycle (32 MHz, 16 MIPS at most), run up

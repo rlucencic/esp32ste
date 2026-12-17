@@ -731,10 +731,21 @@ static int32_t load_program(uint32_t bp)
     uint8_t chunk[1024];
     for (uint32_t done = 0; done < tlen + dlen;) {
         uint32_t n = tlen + dlen - done < sizeof(chunk) ? tlen + dlen - done : sizeof(chunk);
+#ifdef ST_TT
+        /* A file shorter than its header says loads as far as it goes, the
+         * rest 0: TOS 4's own loader takes it (packers' output: Agony's and
+         * a plasma demo's 56 bytes short, Ignis's 1; from a floppy they run)
+         */
+        size_t got = fread(chunk, 1, n, f);
+        if (got < n) {
+            memset(chunk + got, 0, n - got);
+        }
+#else
         if (fread(chunk, 1, n, f) != n) {
             fclose(f);
             return EPLFMT;
         }
+#endif
         st_ram_write(text + done, chunk, n);
         done += n;
     }
