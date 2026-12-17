@@ -227,7 +227,7 @@ have it):
   STE TOS 2.06 has one bus error less; 1.62's and 2.06's pictures at frame
   3000 the same, old build against new (the host).
 - **TOS** (TOSEC's US images: the user's Drive, Development/Emulators/
-  ATARIST, "Atari ST - Operating Systems - [IMG]"): 1.00, 1.02, 1.04
+  ATARI_ST_STE_TT, "Atari ST - Operating Systems - [IMG]"): 1.00, 1.02, 1.04
   192 KB at $FC0000 (1.00's header starts $601E: `tos_rom_map()` takes any
   BRA.S; `tos_rom_t.size` 192 KB there), 1.62, 2.05, 2.06 256 KB at
   $E00000. `tos_patch.c`: all resolutions in Set Preferences in each (the
