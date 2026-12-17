@@ -129,6 +129,10 @@ static void mode_geometry(int *w, int *h, int *planes);
 
 void tt_frame_start(void)
 {
+    if (ST_FALCON()) {
+        falcon_frame_start();
+        return;
+    }
     int w, h, planes;
     mode_geometry(&w, &h, &planes);
     int mode = tt_mode();
@@ -170,11 +174,17 @@ void tt_frame_start(void)
 
 int tt_frame_lines(void)
 {
+    if (ST_FALCON()) {
+        return falcon_frame_lines();
+    }
     return tf.lines;
 }
 
 int tt_line_cycles(void)
 {
+    if (ST_FALCON()) {
+        return falcon_line_cycles();
+    }
     return tf.line_cycles;
 }
 
@@ -191,6 +201,9 @@ static int de_end(void)
 /* The line's display enable's end (Timer B's event), -1 if it shows nothing */
 int tt_line_de_end(int line)
 {
+    if (ST_FALCON()) {
+        return falcon_line_de_end(line);
+    }
     return line >= tf.first && line < tf.first + tf.shown ? de_end() : -1;
 }
 
@@ -510,6 +523,10 @@ static void mode_geometry(int *w, int *h, int *planes)
 
 void tt_get_screen_mode(st_screen_mode_t *mode)
 {
+    if (ST_FALCON()) {
+        falcon_get_screen_mode(mode);
+        return;
+    }
     if (!tf.ready) {
         tt_frame_start();
     }
@@ -524,6 +541,10 @@ static uint16_t tt_rgb565(uint16_t c)
 
 void tt_render_line_rgb565(int y, uint16_t *dst)
 {
+    if (ST_FALCON()) {
+        falcon_render_line_rgb565(y, dst);
+        return;
+    }
     if (!tf.ready) {
         tt_frame_start();
     }
@@ -570,6 +591,10 @@ void tt_render_line_rgb565(int y, uint16_t *dst)
 
 void tt_render_rgb565(uint16_t *dst, int stride)
 {
+    if (ST_FALCON()) {
+        falcon_render_rgb565(dst, stride);
+        return;
+    }
     if (!tf.ready) {
         tt_frame_start();
     }
@@ -606,6 +631,9 @@ int st_tt_palette(uint16_t rgb[256])
  */
 uint32_t tt_screen_signature(void)
 {
+    if (ST_FALCON()) {
+        return falcon_screen_signature();
+    }
     return tf.geometry + tt.changes + video_window.total;
 }
 
@@ -614,6 +642,9 @@ uint32_t tt_screen_signature(void)
  */
 uint32_t tt_line_key(int y)
 {
+    if (ST_FALCON()) {
+        return falcon_line_key(y);
+    }
     uint32_t key = tf.geometry + tt.changes;
     if (!tf.ready || y < 0 || y >= tf.height) {
         return key;

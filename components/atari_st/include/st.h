@@ -49,8 +49,28 @@ typedef enum {
      * blitter or joypad ports
      */
     ST_MODEL_TT,
+    /* The Falcon030 (sdltt, the same build): a 68030 at 16 MHz on a 16-bit
+     * bus with 24 address lines (the 16 MB space repeats up to 4 GB), no
+     * FPU, TOS 4.02 or 4.04 at $E00000 (512 KB), up to 14 MB of ST-RAM,
+     * the Videl (1, 2, 4, 8 planes and 16-bit true colour), the DSP56001,
+     * the sound matrix, the blitter, the SCC, the RTC, IDE and SCSI
+     * (falcon.c)
+     */
+    ST_MODEL_FALCON,
 #endif
 } st_model_t;
+
+#ifdef ST_TT
+/* The Falcon's monitor (its $FF8006 bits 7-6 say which; TOS 4 offers the
+ * modes that monitor can show)
+ */
+typedef enum {
+    ST_FALCON_VGA,          /* 31 kHz: 640 x 480 and its halves, lines doubled for ST modes */
+    ST_FALCON_RGB,          /* 15 kHz (an SC1224, a TV's RGB): 640 x 400 interlaced, overscan */
+    ST_FALCON_TV,           /* the TV modulator: RGB's modes */
+    ST_FALCON_MONO,         /* SM124: 640 x 400, one plane */
+} st_falcon_monitor_t;
+#endif
 
 typedef enum {
     ST_START_AS_TOS,        /* as the image's os_conf says */
@@ -119,6 +139,9 @@ typedef struct {
      */
     uint8_t *tt_ram;
     uint32_t tt_ram_size;
+
+    /* The Falcon's monitor (ST_MODEL_FALCON) */
+    st_falcon_monitor_t falcon_monitor;
 #endif
 } st_config_t;
 
@@ -474,4 +497,12 @@ void st_tt_modem1_carrier(bool on);
  * 256, the bank's 16 or 4, the monochrome modes' paper and ink); how many
  */
 int st_tt_palette(uint16_t rgb[256]);
+#endif
+
+#ifdef ST_TT
+/* The Falcon's colours as its mode shows them, $RRGGBB (the Videl's 6 bits
+ * a gun, scaled to 8; the ST modes' 4): the 256, 16, 4 or 2 of a bitplane
+ * mode; 0 in true colour (its pixels are their own colours)
+ */
+int st_falcon_palette(uint32_t rgb[256]);
 #endif

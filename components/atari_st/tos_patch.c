@@ -528,6 +528,11 @@ void tos_patch_apply(uint16_t version, bool any_resolution)
         }
         ST_LOGI("TOS patch: %s", p->what);
     }
+#ifdef ST_TT
+    if (ST_FALCON()) {
+        return;                             /* (its clock is the RTC: the IKBD's patches would only fail TOS 4's CRC) */
+    }
+#endif
     /* (found by their code: each says when it isn't there) */
     patch_clock();
     patch_clock_year();

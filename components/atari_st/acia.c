@@ -277,8 +277,8 @@ static time_t monotonic_seconds(void)
 time_t ikbd_clock_now(void)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
-        return tt_rtc_now();                /* (the TT's clock is its MC146818: tt_rtc.c) */
+    if (ST_030()) {
+        return tt_rtc_now();                /* (the TT's and the Falcon's clock is the MC146818: tt_rtc.c) */
     }
 #endif
     LOCK();

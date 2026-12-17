@@ -85,6 +85,7 @@ typedef struct {
 #ifdef ST_TT
     uint8_t *tt_ram;                /* the TT's TT-RAM at $01000000, same word order */
     uint32_t tt_ram_size;
+    st_falcon_monitor_t falcon_monitor;
 #endif
     uint32_t cart_size;
     uint16_t tos_version;           /* $0162, $0206 */
@@ -224,7 +225,11 @@ void video_frame_lines(int cycle);       /* the frame's lines by the frequency a
  * the presenter's line keys: video_wrote() after every store to RAM
  */
 #define VIDEO_PIECE_SHIFT   9
+#ifdef ST_TT
+#define VIDEO_PIECES        2048        /* 1 MB: the Falcon's true colour with overscan */
+#else
 #define VIDEO_PIECES        512         /* 256 KB: 400 lines of the widest stride */
+#endif
 typedef struct {
     uint32_t lo, len;                   /* the displayed frame's screen memory */
     uint32_t total;
@@ -372,6 +377,7 @@ enum { TT_ST_WORD, TT_ST_LONG, TT_TT, TT_TT_BURST, TT_ROM, TT_FETCH, TT_TIMING_N
 extern int st_tt_timing[TT_TIMING_N];
 extern bool st_tt_no_cache;
 void tt_cache_slice(void);                  /* each slice's start: CACR */
+void tt_timing_defaults(void);              /* st_init(): the model's costs */
 #endif
 
 #ifdef ST_TT
@@ -414,6 +420,31 @@ void tt_scc_reset(void);
 void tt_scc_line(uint64_t bus_now);
 bool tt_scc_irq(void);
 int tt_scc_ack(void);                       /* the vector, -1: the autovector */
+#endif
+
+#ifdef ST_TT
+/* The 68030 machines (the TT and the Falcon): their own frames and
+ * pictures (tt.c's, which hand the Falcon's to falcon.c)
+ */
+#define ST_030()        (st.model >= ST_MODEL_TT)
+#define ST_FALCON()     (st.model == ST_MODEL_FALCON)
+
+/* falcon.c: the Falcon030's own hardware */
+void falcon_reset(void);                    /* a reset (the RESET instruction's too) */
+void falcon_power_on(void);                 /* st_reset(): a cold start */
+void falcon_set_monitor(st_falcon_monitor_t monitor);
+bool falcon_io_read8(uint32_t address, uint8_t *value);    /* true: the Falcon answered */
+bool falcon_io_write8(uint32_t address, uint8_t value);
+bool falcon_io_write16(uint32_t address, uint16_t value);  /* true: taken as a word */
+void falcon_frame_start(void);
+int falcon_frame_lines(void);
+int falcon_line_cycles(void);
+int falcon_line_de_end(int line);
+void falcon_get_screen_mode(st_screen_mode_t *mode);
+void falcon_render_line_rgb565(int y, uint16_t *dst);
+void falcon_render_rgb565(uint16_t *dst, int stride);
+uint32_t falcon_screen_signature(void);
+uint32_t falcon_line_key(int y);
 #endif
 
 #ifdef ST_TT

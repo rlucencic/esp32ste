@@ -74,8 +74,8 @@ static inline int64_t tt_address(uint32_t a, uint8_t **mem, bool write)
         *mem = st.tt_ram;
         return a - TT_RAM_START;
     }
-    if (a >= 0xFF000000u) {
-        return a & 0xFFFFFF;
+    if (a >= 0xFF000000u || ST_FALCON()) {
+        return a & 0xFFFFFF;                /* (the Falcon's 24 address lines: all of it) */
     }
     st_bus_error(a, write);
     return -1;
@@ -452,6 +452,23 @@ int st_tt_timing[TT_TIMING_N] = {
     [TT_ST_WORD] = 10, [TT_ST_LONG] = 10, [TT_TT] = 5, [TT_TT_BURST] = 12, [TT_ROM] = 11, [TT_FETCH] = 5,
 };
 bool st_tt_no_cache;                        /* (the host's ST_TT_NOCACHE: the caches as if off) */
+
+/* The Falcon's (st_init()): a 16-bit bus at 16 MHz, every access two of
+ * its words for a long; ST-RAM with 1 wait, the ROM with 2 ($FF8006 says
+ * so), against the cache case's 2-clock 32-bit cycles. Provisional, from
+ * the bus's arithmetic alone (sdltt's TODO.md: GEMBench's FALCON30 set)
+ */
+static const int s_falcon_timing[TT_TIMING_N] = {
+    [TT_ST_WORD] = 2, [TT_ST_LONG] = 6, [TT_TT] = 0, [TT_TT_BURST] = 0, [TT_ROM] = 8, [TT_FETCH] = 2,
+};
+static const int s_tt_timing_default[TT_TIMING_N] = {
+    [TT_ST_WORD] = 10, [TT_ST_LONG] = 10, [TT_TT] = 5, [TT_TT_BURST] = 12, [TT_ROM] = 11, [TT_FETCH] = 5,
+};
+
+void tt_timing_defaults(void)
+{
+    memcpy(st_tt_timing, ST_FALCON() ? s_falcon_timing : s_tt_timing_default, sizeof(st_tt_timing));
+}
 
 #define CACR_EI     0x0001
 #define CACR_FI     0x0002

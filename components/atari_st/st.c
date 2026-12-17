@@ -161,7 +161,7 @@ void st_update_irq(void)
     bool tt = st.model == ST_MODEL_TT;
     bool mfp_level = mfp_irq() || (tt && ttmfp_irq());   /* (both MFPs at 6) */
     int level = mfp_level ? ST_IRQ_MFP :
-                tt && tt_scc_irq() ? ST_IRQ_SCC :      /* (the TT's SCC at 5) */
+                ST_030() && tt_scc_irq() ? ST_IRQ_SCC :    /* (the TT's and the Falcon's SCC at 5) */
 #else
     int level = mfp_irq() ? ST_IRQ_MFP :
 #endif
@@ -369,8 +369,8 @@ bool st_init(const st_config_t *config)
 
 #ifdef ST_TT
     bool tos_size_ok = config->tos_size == 192 * 1024 || config->tos_size == 256 * 1024;
-    if (config->model == ST_MODEL_TT) {
-        tos_size_ok = config->tos_size == 512 * 1024 && base == 0xE00000;   /* (TOS 3.06) */
+    if (config->model == ST_MODEL_TT || config->model == ST_MODEL_FALCON) {
+        tos_size_ok = config->tos_size == 512 * 1024 && base == 0xE00000;   /* (TOS 3.06, 4.0x) */
     }
     if (tos[0] != 0x60 || (base != 0xE00000 && base != 0xFC0000) || !tos_size_ok) {
 #else
@@ -405,6 +405,10 @@ bool st_init(const st_config_t *config)
     if (st.model == ST_MODEL_TT) {
         st.blitter = false;             /* (the TT has none) */
     }
+    if (st.model == ST_MODEL_FALCON) {
+        st.tt_ram_size = 0;             /* (no TT-RAM: its 24 address lines) */
+        st.falcon_monitor = config->falcon_monitor;
+    }
 #endif
     st.start_resolution = config->start_resolution;
     st.resolution_changed = config->resolution_changed;
@@ -415,6 +419,10 @@ bool st_init(const st_config_t *config)
     if (st.model == ST_MODEL_TT) {
         st.cpu_speed = st.cpu_speed_want = 4 * ST_CPU_SPEED_8MHZ;   /* (32 MHz) */
     }
+    if (st.model == ST_MODEL_FALCON) {
+        st.cpu_speed = st.cpu_speed_want = 2 * ST_CPU_SPEED_8MHZ;   /* (16 MHz) */
+    }
+    tt_timing_defaults();
 #endif
 
     /* Word-swapped working copy of the ROM */
@@ -433,7 +441,7 @@ bool st_init(const st_config_t *config)
 #ifdef ST_TT
     /* The TT's 68030 with its MMU, and the 68882 beside it */
     m68k_set_cpu_type(M68K_CPU_TYPE_68030);
-    m68k_set_fpu(st.model == ST_MODEL_TT ? 2 : 0);   /* (2: a 68882, its FSAVE frames) */
+    m68k_set_fpu(st.model == ST_MODEL_TT ? 2 : 0);   /* (2: a 68882, its FSAVE frames; the Falcon has none) */
 #else
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
 #endif
@@ -462,6 +470,12 @@ bool st_init(const st_config_t *config)
         model_name = "TT030";
         ST_LOGI("TT030: 68030 at 32 MHz, %lu KB TT-RAM", (unsigned long)(st.tt_ram_size / 1024));
     }
+    if (st.model == ST_MODEL_FALCON) {
+        model_name = "Falcon030";
+        ST_LOGI("Falcon030: 68030 at 16 MHz, %s monitor",
+                st.falcon_monitor == ST_FALCON_RGB ? "RGB" : st.falcon_monitor == ST_FALCON_TV ? "TV" :
+                st.falcon_monitor == ST_FALCON_MONO ? "SM124" : "VGA");
+    }
     ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
             model_name, tos[2], tos[3],
 #else
@@ -482,6 +496,15 @@ bool st_init(const st_config_t *config)
  */
 void st_update_gpip7(void)
 {
+#ifdef ST_TT
+    if (ST_FALCON()) {
+        /* The Falcon's GPIP 7 is the sound system's SNDINT alone (high
+         * while DMA sound plays): its monitor is in $FF8006 (Hatari's)
+         */
+        mfp_set_gpip(MFP_GPIP_MONO, audio_dma_active());
+        return;
+    }
+#endif
     mfp_set_gpip(MFP_GPIP_MONO, (st.monitor != ST_MONITOR_MONO) ^ audio_dma_active());
 }
 
@@ -530,6 +553,10 @@ void st_reset(void)
             write_long(SV_RAMVALID, 0x1357BD13);
         }
         tt_reset();
+    }
+    if (st.model == ST_MODEL_FALCON) {
+        falcon_power_on();
+        falcon_set_monitor(st.falcon_monitor);
     }
 #endif
 
@@ -675,7 +702,7 @@ static const int s_de_ends[] = { 372, 376, 464 };
 void st_timer_b_due(void)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {          /* (the TT's lines: tt.c's timing) */
+    if (ST_030()) {                         /* (the TT's and the Falcon's lines: tt.c's timing) */
         int end = tt_line_de_end(st.line);
         if (!s_tb_fired && st.cpu_running && end >= 0 && st_access_cycle_in_line() >= end) {
             timer_b();
@@ -757,7 +784,7 @@ static void run_line_tt(void)
 static void run_line(void)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
+    if (ST_030()) {
         run_line_tt();
         return;
     }
@@ -805,8 +832,8 @@ void st_run_frame(void)
 {
     acia_frame();
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
-        tt_frame_start();                   /* (the TT's own timing) */
+    if (ST_030()) {
+        tt_frame_start();                   /* (the TT's own timing, the Falcon's Videl's) */
         st.lines_per_frame = tt_frame_lines();
         st.line_cycles = tt_line_cycles();
     } else {
@@ -835,6 +862,8 @@ void st_run_frame(void)
 #ifdef ST_TT
         if (st.model == ST_MODEL_TT) {
             ttmfp_sync(st.line_bus);
+        }
+        if (ST_030()) {
             tt_rtc_line(st.line_bus);
             tt_scc_line(st.line_bus);
         }

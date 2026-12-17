@@ -98,6 +98,19 @@ static void power_on(void)
     rtc.ram[REG_A] = 0x26;                  /* 32 kHz, 1024 Hz periodic rate */
     rtc.ram[REG_B] = B_DM | B_24H;
     rtc.ram[REG_D] = 0x80;                  /* the battery's good */
+    if (ST_FALCON()) {
+        /* The Falcon's boot video mode (bytes 28-29, TOS 4's VsetMode
+         * word), a European machine's: TOS 4 keeps PAL or NTSC from the
+         * current mode's bit 5 whatever a program asks for (its Setscreen
+         * copies it), and a zeroed NVRAM made every RGB mode 60 Hz. 640 x
+         * 480 in 16 colours on VGA ($003A: VGA's timing ignores the bit,
+         * kept for a change of monitor), 640 x 400 interlaced on RGB and TV
+         * ($012A), as Hatari's defaults
+         */
+        unsigned mode = st.falcon_monitor == ST_FALCON_VGA ? 0x003A : 0x012A;
+        rtc.ram[28] = mode >> 8;
+        rtc.ram[29] = mode & 0xFF;
+    }
     checksum();
     rtc.ready = true;
 }
@@ -163,7 +176,9 @@ static void irq_update(void)
     uint8_t c = rtc.ram[REG_C], b = rtc.ram[REG_B];
     bool irq = ((c & C_PF) && (b & B_PIE)) || ((c & C_AF) && (b & B_AIE)) || ((c & C_UF) && (b & B_UIE));
     rtc.ram[REG_C] = irq ? (c | C_IRQF) : (c & ~C_IRQF);
-    ttmfp_set_gpip(6, !irq);
+    if (st.model == ST_MODEL_TT) {
+        ttmfp_set_gpip(6, !irq);            /* (the Falcon's isn't wired) */
+    }
 }
 
 /* The periodic rate's bus cycles (register A's RS), 0: none */

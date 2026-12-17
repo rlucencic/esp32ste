@@ -77,6 +77,9 @@
 #define BP_BLEN     0x1C
 #define BP_DTA      0x20
 #define BP_DEFDRV   0x37
+#ifdef ST_TT
+#define BP_DEFDRV4  0x38            /* TOS 4's GEMDOS keeps it a word here (its Dgetdrv), not in $37 */
+#endif
 
 /* DTA */
 #define DTA_MAGIC   0x47484453          /* "GHDS" in the reserved area */
@@ -256,6 +259,11 @@ static uint32_t current_basepage(void)
 
 static int current_drive(void)
 {
+#ifdef ST_TT
+    if (st.tos_version >= 0x0400) {
+        return st_peek16(current_basepage() + BP_DEFDRV4);
+    }
+#endif
     return st_peek8(current_basepage() + BP_DEFDRV);
 }
 
@@ -1181,6 +1189,11 @@ static void native_install(void)
         uint32_t bp = st_peek32(st_peek32(st.rom_base + 0x28));
         if (st_ram_range(bp, 256)) {
             st_poke8(bp + BP_DEFDRV, hd.drive);
+#ifdef ST_TT
+            if (st.tos_version >= 0x0400) {
+                st_poke16(bp + BP_DEFDRV4, hd.drive);
+            }
+#endif
         }
     }
     ST_LOGI("GEMDOS drive %c: on %s%s", 'A' + hd.drive, hd.root, boot ? ", boot drive" :

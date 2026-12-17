@@ -489,6 +489,95 @@ original code, not a rewritten one.
   99-100% of real time (emulation 22-23% of a core). What's left: sdltt's
   TODO.md.
 
+### The Falcon (`ST_TT` builds: sdltt, 2026-12-17)
+
+The user's request: the Falcon in sdltt beside the TT, the DSP from
+esp32emu's `dsp56k` (the Indigo's). The same `ST_TT` build as the TT's
+(the 68030 the CPU type either way); `ST_MODEL_FALCON` (`st.h`), its own
+hardware in `falcon.c` (hooked in `io.c` after the TT's, its frames and
+pictures through tt.c's functions, which hand them on: `ST_030()` and
+`ST_FALCON()` in `st_internal.h`). The non-TT builds' objects unchanged
+(objcmp: 0 of 20 differ; `falcon.c` compiles empty without the flag).
+
+- The machine: the 68030 at 16 MHz (`cpu_speed` 2 x 8 MHz; $FF8007 bit
+  0 switches it to 8), no FPU (`m68k_set_fpu(0)`), TOS 4.04 or 4.02 (512
+  KB at $E00000), 1, 4 or 14 MB of ST-RAM (`memvalid` as for the others:
+  TOS skips its memory test), no TT-RAM. Its 24 address lines: `mem.c`'s
+  slow paths take every address past $FFFFFF as its low 24 bits (TOS 4
+  reaches I/O at $FFFF8xxx and IDE at $FFF00000). $FF8006 reads the
+  monitor (bits 7-6: 0 SM124, 1 RGB, 2 VGA, 3 TV; `st_config_t.
+  falcon_monitor`) and the memory (bits 5, 4, 1, with the ROM's 2 waits:
+  Hatari's values); $FF8007 the bus control (bit 6 a warm start, kept
+  through resets); the configuration switches at $FF9200's high byte $BF
+  (the AJAX floppy controller, DMA sound). The ST's MFP, ACIAs, YM2149,
+  DMA chip and blitter; the TT's SCC (level 5, vectored) and MC146818 (its
+  interrupt not wired on the Falcon; the machine's wall clock as on the
+  TT). GPIP 7 is the sound system's SNDINT alone (`st_update_gpip7()`: no
+  monochrome detect, the monitor is $FF8006's). The DSP's host port
+  ($FFA200-$FFA207) reads $FF and the sound matrix ($FF8930-$FF8943)
+  keeps its registers until their items (sdltt's TODO.md); IDE's space
+  bus errors, which TOS 4 takes for no drive ($F00039).
+- **The Videl** (`falcon.c`): video base (the high and middle bytes clear
+  the low one), the counter (moving along the shown lines, as the TT's),
+  sync, line offset and width, the ST palette ($0RGB, a byte written to
+  both halves, as Hatari has it) and shift mode ($FF8260: writing it sets
+  the line width and VMD for the monitor and makes the ST palette the one
+  shown), fine scroll, SPSHIFT ($FF8266: 2 colours, true colour, 8
+  planes; writing it makes the Falcon palette the one shown), HHC/HHT
+  and the rest of the horizontal registers, VFC/VFT and the vertical ones,
+  VCO, VMD, the Falcon palette at $FF9800 (256 longs, R G 0 B, 6 bits a
+  gun; unused bits 0). The frame takes the registers as it begins and
+  draws from them: the size as Hatari works it out (the line width in
+  words x 16 / bits a pixel; VDE - VDB in half-lines, halved unless
+  interlaced, halved again for doubled lines), no borders; 1, 2, 4 and 8
+  interleaved planes (fine scroll moving the bits), 16-bit true colour
+  (5-6-5, the front end's own RGB565). The timing: the line rate from HHT
+  and the pixel clock (VCO bit 2: 25.175 MHz, else 32 MHz), its divider
+  16 in the ST modes on any monitor (VGA's ST Low has HHT $17: 31.47
+  kHz; Hatari checks the monitor first and gets 252 kHz there), else by
+  VMD's pixel width; the frame's lines from VFT (half-lines), its rate
+  rounded to the whole hertz sdlemu paces by (VGA 525 lines at 60 Hz,
+  RGB 313 at 50, SM124 71); the VBL 64 cycles into line 0, Timer B's
+  event at display enable's end on every scan line shown, as the TT's.
+  Line keys as the TT's (`video_window` 1 MB in `ST_TT` builds: true
+  colour with overscan).
+- **What TOS 4 does that mattered**: (1) its 4-colour modes go through
+  $FF8260 = 1 (the ST palette), its ST High through SPSHIFT $400 (the
+  Falcon palette), ST Low and Medium through $FF8260; (2) its Setscreen
+  copies the PAL bit from the current mode, whatever a program asks for,
+  so a zeroed NVRAM (video mode 0) made every RGB mode 60 Hz: `tt_rtc.c`
+  gives a Falcon's NVRAM a European machine's boot mode at power-on (VGA
+  $003A, 640 x 480 in 16 colours; RGB and TV $012A, 640 x 400 interlaced:
+  Hatari's defaults), the front end keeps it after; (3) its GEMDOS keeps
+  a process's default drive as a word at basepage + $38 (its Dgetdrv),
+  not in the documented byte at $37, and its Pexec copies that: the folder
+  drive's boot drive went unseen and the AUTO folder never ran
+  (`gemdos.c`'s `current_drive()` and `native_install()` read and set the
+  word for TOS 4, under `ST_TT`); (4) the STE's XBIOS year patch matches
+  TOS 4.04's code and its ROM CRC check then warned "BAD ROM CRC IN CHIP
+  E": the IKBD clock patches are left out on the Falcon (its clock is the
+  RTC), the ROM copy untouched. With a blank NVRAM and no NEWDESK.INF,
+  GEM starts its desktop in ST Low after the boot's 640 x 480 (Hatari
+  2.6.1's Falcon does the same, the same Videl values). The boot waits on
+  TOS's own: its ROM CRC, a SCSI bus reset's settling, three restores
+  with no drive selected (a drive B probe; the WD1772 gives up after 255
+  steps, 1.5 s each, as a real one does).
+- Checked (tt_host: `ST_MODEL=falcon`, `ST_FALCON_MON=vga|rgb|tv|mono`,
+  `ST_VMODE=<hex>` the NVRAM's boot mode): TOS 4.04 and 4.02 to the
+  desktop with 4 and 14 MB (14,504,028 bytes free), the folder drive C:
+  and its AUTO folder; an AUTO probe (`vmodeprobe.py`, scratch) going
+  through Setscreen(..., 3, mode) with a pattern and a palette of its own:
+  12 VGA modes (640 x 480 in 2, 4, 16, 256 colours, 320 x 480 in 16, 256
+  and true colour, 640 x 240, 320 x 240 true colour, ST Low, Medium,
+  High) and 13 RGB ones (640 x 200 and 400 interlaced in 16, 320 x 200 in
+  16, 256 and true colour, 640 x 200 true colour, 320 x 400 true colour,
+  768 x 240 and 384 x 240 true colour with overscan, 640 x 200 in 256 and
+  2, ST Low and Medium) every pixel as the mode word alone says (a checker
+  of its own, not our registers' arithmetic), 60 Hz on VGA and 50 Hz on
+  RGB; `ST_KEYCHECK` through both runs: no missed line; the SM124
+  desktop 640 x 400 at 71 Hz as Hatari's; sdltt headless 100%, 59.8
+  frames a second, the emulation 13% of a core.
+
 ### The emulator core (`components/atari_st`)
 
 - RAM/ROM stored with each 16-bit word in host order (byte n at index n^1).

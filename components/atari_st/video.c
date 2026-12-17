@@ -535,7 +535,7 @@ void video_start_frame(void)
     }
     glue.wide = glue.tall = false;
 #ifdef ST_TT
-    if (st.any_resolution && st.model != ST_MODEL_TT) {    /* (the TT's monitor follows its own shifter: tt.c) */
+    if (st.any_resolution && !ST_030()) {    /* (the TT's monitor follows its own shifter: tt.c) */
 #else
     if (st.any_resolution) {
 #endif
@@ -708,7 +708,7 @@ void video_write(uint32_t a, uint8_t v)
 void st_get_screen_mode(st_screen_mode_t *mode)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
+    if (ST_030()) {
         tt_get_screen_mode(mode);           /* (the TT shifter's: tt.c) */
         return;
     }
@@ -999,7 +999,7 @@ static void draw_row(int y, uint16_t *dst, const st_screen_mode_t *mode)
 void st_render_line_rgb565(int y, uint16_t *dst)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
+    if (ST_030()) {
         tt_render_line_rgb565(y, dst);
         return;
     }
@@ -1012,7 +1012,7 @@ void st_render_line_rgb565(int y, uint16_t *dst)
 void st_render_rgb565(uint16_t *dst, int stride)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
+    if (ST_030()) {
         tt_render_rgb565(dst, stride);
         return;
     }
@@ -1028,7 +1028,7 @@ void st_render_rgb565(uint16_t *dst, int stride)
 uint32_t st_screen_signature(void)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
+    if (ST_030()) {
         return tt_screen_signature();
     }
 #endif
@@ -1038,7 +1038,7 @@ uint32_t st_screen_signature(void)
 uint32_t st_line_key(int y)
 {
 #ifdef ST_TT
-    if (st.model == ST_MODEL_TT) {
+    if (ST_030()) {
         return tt_line_key(y);
     }
 #endif

@@ -538,6 +538,13 @@ int main(int argc, char **argv)
         cfg.tt_ram_size = (getenv("ST_TTRAM") ? atoi(getenv("ST_TTRAM")) : 4) * 1024 * 1024;
         cfg.tt_ram = cfg.tt_ram_size ? malloc(cfg.tt_ram_size) : NULL;
     }
+    /* ST_MODEL=falcon: the Falcon030, ST_FALCON_MON=vga|rgb|tv|mono (VGA) */
+    if (getenv("ST_MODEL") && strcmp(getenv("ST_MODEL"), "falcon") == 0) {
+        cfg.model = ST_MODEL_FALCON;
+        const char *m = getenv("ST_FALCON_MON") ? getenv("ST_FALCON_MON") : "vga";
+        cfg.falcon_monitor = !strcmp(m, "rgb") ? ST_FALCON_RGB : !strcmp(m, "tv") ? ST_FALCON_TV :
+                             !strcmp(m, "mono") ? ST_FALCON_MONO : ST_FALCON_VGA;
+    }
 #endif
     cfg.tos = load_file(argv[1], &cfg.tos_size);
     if (cfg.tos == NULL) {
@@ -582,19 +589,6 @@ int main(int argc, char **argv)
      * <frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and CTS
      */
     st_tt_mfp_tx(mfp_out);
-    /* The TT's memory timing (mem.c): ST_TT_TIMING=<ST word>,<ST long>,
-     * <TT-RAM>,<TT-RAM burst>,<ROM>,<fetch> extra clocks; ST_TT_NOCACHE=1
-     * the caches as if off
-     */
-    if (getenv("ST_TT_TIMING")) {
-        extern int st_tt_timing[];
-        const char *p = getenv("ST_TT_TIMING");
-        for (int i = 0; i < 6 && *p; i++) {
-            char *end;
-            st_tt_timing[i] = (int)strtol(p, &end, 10);
-            p = *end ? end + 1 : end;
-        }
-    }
     extern bool st_tt_no_cache;
     st_tt_no_cache = getenv("ST_TT_NOCACHE") != NULL;
     for (int d = 0; d < ST_SCSI_DEVICES; d++) {
@@ -609,6 +603,39 @@ int main(int argc, char **argv)
     if (!st_init(&cfg)) {
         return 1;
     }
+#ifdef ST_TT
+    /* The TT's or the Falcon's memory timing (mem.c), over st_init()'s
+     * defaults: ST_TT_TIMING=<ST word>,<ST long>,<TT-RAM>,<TT-RAM burst>,
+     * <ROM>,<fetch> extra clocks (ST_TT_NOCACHE=1 above: the caches as if
+     * off)
+     */
+    if (getenv("ST_TT_TIMING")) {
+        extern int st_tt_timing[];
+        const char *p = getenv("ST_TT_TIMING");
+        for (int i = 0; i < 6 && *p; i++) {
+            char *end;
+            st_tt_timing[i] = (int)strtol(p, &end, 10);
+            p = *end ? end + 1 : end;
+        }
+    }
+    /* ST_VMODE=<hex>: the NVRAM's boot video mode (TOS 4's VsetMode word,
+     * its bytes 28-29; the checksum over 14-61 made again)
+     */
+    if (getenv("ST_VMODE")) {
+        uint8_t nv[ST_TT_NVRAM_SIZE];
+        unsigned mode = (unsigned)strtoul(getenv("ST_VMODE"), NULL, 16);
+        st_tt_nvram_get(nv);
+        nv[28 - 14] = mode >> 8;
+        nv[29 - 14] = mode & 0xFF;
+        uint8_t sum = 0;
+        for (int i = 0; i < 48; i++) {
+            sum += nv[i];
+        }
+        nv[62 - 14] = ~sum;
+        nv[63 - 14] = sum;
+        st_tt_nvram_set(nv);
+    }
+#endif
     /* ST_FDC=fast|real|auto: the floppy's timing (st_set_floppy_timing()) */
     if (getenv("ST_FDC")) {
         const char *t = getenv("ST_FDC");
