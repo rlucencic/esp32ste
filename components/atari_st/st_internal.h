@@ -374,9 +374,11 @@ uint32_t tt_line_key(int y);
  * into a cache from TT-RAM, the ROM a long; an instruction fetch from the
  * ROM more)
  */
-enum { TT_ST_WORD, TT_ST_LONG, TT_TT, TT_TT_BURST, TT_ROM, TT_FETCH, TT_BLIT, TT_TIMING_N };   /* (TT_BLIT: the
-                                               Falcon's blitter access in half bus cycles) */
+enum { TT_ST_WORD, TT_ST_LONG, TT_TT, TT_TT_BURST, TT_ROM, TT_FETCH, TT_BLIT, TT_VIDEL, TT_TIMING_N };  /* (TT_BLIT:
+                                               the Falcon's blitter access in half bus cycles; TT_VIDEL: the Videl's
+                                               bus clocks a screen word, in sixteenths) */
 extern int st_tt_timing[TT_TIMING_N];
+extern int st_videl_load;                   /* the line's: ST-RAM's accesses' extra time x 256 (falcon.c's) */
 extern bool st_tt_no_cache;
 void tt_cache_slice(void);                  /* each slice's start: CACR */
 void tt_timing_defaults(void);              /* st_init(): the model's costs */
@@ -443,6 +445,7 @@ void falcon_frame_start(void);
 int falcon_frame_lines(void);
 int falcon_line_cycles(void);
 int falcon_line_de_end(int line);
+int falcon_videl_load(int line);            /* the Videl's share of ST-RAM's bus on a line (st_videl_load) */
 void falcon_get_screen_mode(st_screen_mode_t *mode);
 void falcon_render_line_rgb565(int y, uint16_t *dst);
 void falcon_render_rgb565(uint16_t *dst, int stride);

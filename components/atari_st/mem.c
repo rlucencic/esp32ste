@@ -515,10 +515,16 @@ bool st_tt_no_cache;                        /* (the host's ST_TT_NOCACHE: the ca
  * MHz 3 bus cycles an access (TT_BLIT in halves: $FF8007 bit 2, as TOS 4
  * sets it); every test but Float Math within 0.93-1.09 of the real one, the
  * geometric mean 1.000 (1.10 with the bus's arithmetic alone and an 8 MHz
- * blitter's 4)
+ * blitter's 4). The Videl's share of the bus (TT_VIDEL, falcon.c): 11
+ * sixteenths of a bus clock a screen word, fitted to CoreMark 1.0's Atari
+ * port on a real Falcon (its results page: 6.49 in ST High, 5.38 in true
+ * colour; here on a VGA monitor 6.50 and 5.38); GEMBench's set then within
+ * 0.96-1.10 (RAM Access 1.08 on VGA, 1.03 on RGB: the set's monitor not
+ * said), the geometric mean 1.018 and 1.006
  */
 static const int s_falcon_timing[TT_TIMING_N] = {
     [TT_ST_WORD] = 2, [TT_ST_LONG] = 5, [TT_TT] = 0, [TT_TT_BURST] = 0, [TT_ROM] = 7, [TT_FETCH] = 2, [TT_BLIT] = 6,
+    [TT_VIDEL] = 11,
 };
 static const int s_tt_timing_default[TT_TIMING_N] = {
     [TT_ST_WORD] = 10, [TT_ST_LONG] = 10, [TT_TT] = 5, [TT_TT_BURST] = 12, [TT_ROM] = 11, [TT_FETCH] = 5,
@@ -580,6 +586,24 @@ static inline void wait_clocks(int clocks)
     }
 }
 
+/* An access's time, its memory's extra clocks; on a Falcon line the Videl
+ * shows, an ST-RAM access waits for the bus the Videl leaves: its time
+ * (its own bus cycles, bus clocks, and the extra) x st_videl_load / 256
+ * more, the fractions carried
+ */
+int st_videl_load;
+static unsigned s_videl_frac;
+
+static inline void access_wait(int r, int clocks, int bus)
+{
+    if (r == R_ST && st_videl_load) {
+        unsigned x = (unsigned)(clocks + bus) * (unsigned)st_videl_load + s_videl_frac;
+        clocks += (int)(x >> 8);
+        s_videl_frac = x & 255;
+    }
+    wait_clocks(clocks);
+}
+
 /* A long's (or a cache fill's) extra clocks from its memory */
 static inline int long_cost(int r)
 {
@@ -608,7 +632,7 @@ static inline void cache_miss(uint32_t *cache, uint32_t a, int r, uint32_t burst
         }
         *e = lw;
     }
-    wait_clocks(long_cost(r) + extra);
+    access_wait(r, long_cost(r) + extra, 4);
 }
 
 /* An instruction word or PC-relative operand at a */
@@ -625,7 +649,7 @@ static inline void fetch_time(uint32_t a)
     uint32_t lw = (a & ~3u) | 1;
     if (lw != s_last_fetch) {
         s_last_fetch = lw;
-        wait_clocks(long_cost(r) + (r == R_ROM ? st_tt_timing[TT_FETCH] : 0));
+        access_wait(r, long_cost(r) + (r == R_ROM ? st_tt_timing[TT_FETCH] : 0), 4);
     }
 }
 
@@ -639,7 +663,7 @@ static inline void read_time(uint32_t a, int size)
         cache_miss(s_dcache, a, r, CACR_DBE, CACR_FD, 0);   /* (a fill reads the whole long) */
         return;
     }
-    wait_clocks(r == R_ST && size < 4 ? st_tt_timing[TT_ST_WORD] : long_cost(r));
+    access_wait(r, r == R_ST && size < 4 ? st_tt_timing[TT_ST_WORD] : long_cost(r), size < 4 ? 2 : 4);
 }
 
 static inline void write_time(uint32_t a, int size)
@@ -648,7 +672,7 @@ static inline void write_time(uint32_t a, int size)
     if (r == R_IO) {
         return;
     }
-    wait_clocks(r == R_ST && size < 4 ? st_tt_timing[TT_ST_WORD] : long_cost(r));
+    access_wait(r, r == R_ST && size < 4 ? st_tt_timing[TT_ST_WORD] : long_cost(r), size < 4 ? 2 : 4);
     if ((s_cacr & (CACR_ED | CACR_WA)) == (CACR_ED | CACR_WA) && size == 4 && !(a & 3)) {
         s_dcache[(a >> 2) & 63] = a | 1;    /* (written through; a hit just stays) */
     }

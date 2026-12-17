@@ -82,6 +82,7 @@ static struct {
     int hscroll;
     bool st_palette;
     int hz, lines, line_cycles, first, shown, repeat;   /* repeat: scan lines a picture line */
+    int videl_load;                     /* st_videl_load on a line shown */
     uint32_t geometry;                  /* bumped when the picture's place or shape changes */
     uint16_t rgb[256];                  /* its colours as RGB565 (the palette's writes redo them) */
     bool rgb_stale;
@@ -262,6 +263,17 @@ void falcon_frame_start(void)
     ff.shown = h > 0 ? shown : 0;
     ff.repeat = (fv.vmd & 1) ? 2 : 1;
 
+    /* The Videl's share of ST-RAM's bus on each scan line it shows (a
+     * doubled line read again: it keeps no line): its words x TT_VIDEL /
+     * 16 of the line's 16 MHz bus clocks; what's left is the CPU's, so its
+     * accesses take 1 / (1 - share) of their time, L / (1 - L) more
+     */
+    uint32_t words = h > 0 ? (uint32_t)w * bpp / 16 : 0;
+    uint32_t line_bus = 2u * 16 * (uint32_t)ff.line_cycles;
+    uint32_t used = words * (uint32_t)st_tt_timing[TT_VIDEL];
+    used = used > line_bus * 15 / 16 ? line_bus * 15 / 16 : used;
+    ff.videl_load = line_bus > 0 ? (int)(used * 256 / (line_bus - used)) : 0;
+
     uint32_t base = fv.base;
     uint32_t stride = ((uint32_t)(fv.line_width & 0x3FF) + (fv.line_offset & 0x1FF)) * 2;
     if (bpp < 16 && (fv.hscroll & 15)) {
@@ -313,6 +325,11 @@ static int de_start(void)
 static int de_end(void)
 {
     return ff.line_cycles / 8 + ff.line_cycles * 3 / 4;
+}
+
+int falcon_videl_load(int line)
+{
+    return line >= ff.first && line < ff.first + ff.shown ? ff.videl_load : 0;
 }
 
 int falcon_line_de_end(int line)

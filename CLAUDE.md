@@ -752,6 +752,34 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   looks faster than a 16 MHz 68882 (one with its own oscillator, a
   common fit), or that TT's slower; one figure can't tell, so not
   fitted. The other 13 tests are the same with or without it.
+  **The Videl's share of the bus** (2026-12-17, sdltt's TODO item 4): on
+  each scan line it shows, the Videl reads its line's words from ST-RAM
+  (a doubled line read again: it keeps no line), `TT_VIDEL` sixteenths
+  of a 16 MHz bus clock each (11); the CPU's ST-RAM accesses on that line
+  (their bus cycles and extra clocks) take L / (1 - L) more, L the
+  Videl's share of the line (`falcon.c`'s `videl_load`, set as each line
+  begins: `st_videl_load`; `mem.c`'s `access_wait()`, the fractions
+  carried). Fitted to CoreMark 1.0's Atari port (czietz/coremark's
+  release; its wiki's results: a stock Falcon 6.49 in ST High, 5.38 in
+  true colour, the monitor not said), run by script (its own shell's
+  AUTOEXEC, NEWDESK.INF's autorun and boot mode, the score read off the
+  screen against TOS's own 8x8 and 8x16 system fonts): on a VGA monitor
+  6.50 and 5.38 (at 8: 6.52 and 5.78; at 12: 6.50 and 5.21; before, the
+  Videl free, 6.54 and 6.55); ST High on the SM124 6.44, true colour 320
+  x 200 on RGB 6.22, TOS's VGA desktop (640 x 480, 16 colours) 6.06.
+  GEMBench's FALCON30 set (ST Medium) with it: RAM Access 1.08 of the
+  real time on VGA, 1.03 on RGB (the set's monitor not recorded), the
+  rest as before, the geometric mean 1.018 and 1.006; the ST-RAM costs
+  left as fitted. The survey's programs again (12 that ran): all running,
+  at their own pace (Star Wars' film further behind); the Dutch demo
+  quits on Space and now takes the script's key at its slower pace (run
+  without keys it plays on, as before). sdltt's Falcon 10% of a core
+  headless. Not modelled: the Videl's bursts within a line (its FIFO),
+  the blitter's and DMA's share, ROM and I/O accesses while it reads.
+  Float Math with the 68882 unchanged by it (10.4 s, 1.42). A 1994 spec
+  sheet gives the Falcon's FPU socket 16 MHz, ours; the CT2's author
+  found GEMBench's FPU test moving with the RAM's speed (with the
+  resolution): the set's figure stays unexplained, not fitted.
 - **The Videl** (`falcon.c`): video base (the high and middle bytes clear
   the low one), the counter (moving along the shown lines, as the TT's),
   sync, line offset and width, the ST palette ($0RGB, a byte written to

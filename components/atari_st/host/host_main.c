@@ -620,13 +620,14 @@ int main(int argc, char **argv)
 #ifdef ST_TT
     /* The TT's or the Falcon's memory timing (mem.c), over st_init()'s
      * defaults: ST_TT_TIMING=<ST word>,<ST long>,<TT-RAM>,<TT-RAM burst>,
-     * <ROM>,<fetch> extra clocks (ST_TT_NOCACHE=1 above: the caches as if
-     * off)
+     * <ROM>,<fetch> extra clocks, <blitter> (the Falcon's half bus cycles),
+     * <Videl> (the Falcon's bus clocks a screen word, in sixteenths)
+     * (ST_TT_NOCACHE=1 above: the caches as if off)
      */
     if (getenv("ST_TT_TIMING")) {
         extern int st_tt_timing[];
         const char *p = getenv("ST_TT_TIMING");
-        for (int i = 0; i < 7 && *p; i++) {
+        for (int i = 0; i < 8 && *p; i++) {
             char *end;
             st_tt_timing[i] = (int)strtol(p, &end, 10);
             p = *end ? end + 1 : end;
