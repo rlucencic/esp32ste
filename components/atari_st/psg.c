@@ -36,6 +36,11 @@ void psg_reset(void)
     for (int r = 0; r < 14; r++) {
         psg_sound_write(r, psg.reg[r]);
     }
+#ifdef ST_TT
+    if (ST_FALCON()) {
+        falcon_dsp_port_a(psg.reg[14]);         /* (the pins inputs, high: the DSP held) */
+    }
+#endif
 }
 
 uint8_t psg_port_a(void)
@@ -75,6 +80,11 @@ void psg_write(uint32_t a, uint8_t v)
         if (psg.select < 14) {
             psg_sound_write(psg.select, psg.reg[psg.select]);
         }
+#ifdef ST_TT
+        if (psg.select == 14 && ST_FALCON()) {
+            falcon_dsp_port_a(psg.reg[14]);     /* (bit 4: the Falcon's DSP held in reset) */
+        }
+#endif
         break;
     }
 }

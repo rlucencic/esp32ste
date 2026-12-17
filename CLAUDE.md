@@ -513,10 +513,31 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   DMA chip and blitter; the TT's SCC (level 5, vectored) and MC146818 (its
   interrupt not wired on the Falcon; the machine's wall clock as on the
   TT). GPIP 7 is the sound system's SNDINT alone (`st_update_gpip7()`: no
-  monochrome detect, the monitor is $FF8006's). The DSP's host port
-  ($FFA200-$FFA207) reads $FF and the sound matrix ($FF8930-$FF8943)
-  keeps its registers until their items (sdltt's TODO.md); IDE's space
-  bus errors, which TOS 4 takes for no drive ($F00039).
+  monochrome detect, the monitor is $FF8006's). The sound matrix
+  ($FF8930-$FF8943) keeps its registers until its item (sdltt's
+  TODO.md); IDE's space bus errors, which TOS 4 takes for no drive
+  ($F00039).
+- **The DSP56001** (2026-12-17, `falcon_dsp.c`): esp32emu's `dsp56k`
+  (the Indigo's core) as the Falcon wires it: its clock the 68030's
+  oscillator, 4 DSP clocks a bus cycle (32 MHz, 16 MIPS at most), run up
+  to the 68030's present before every host interface access and at each
+  line's end; 32K words of SRAM, P: all of it, X: the upper 16K, Y: the
+  lower (each 16K again up the space; Y:$FF00-$FFFF through the bus
+  callback, the SRAM there too), cleared at power-on only; the host
+  interface at $FFA200-$FFA207 (`dsp56k_host_read/write()`), its HREQ the
+  68030's level 6 beside the MFP, acknowledged first with IVR's vector
+  (Hatari's); RESET from the YM2149's port A bit 4 (high: held; the YM's
+  reset makes it high, so from power-on and the RESET instruction the DSP
+  waits until TOS lets it go), the mode pins 1: the real bootstrap ROM
+  (the core's, from the data sheet) loads through the host interface. The
+  SSI isn't clocked yet (the sound matrix's item). Checked with an AUTO
+  probe (`dspprobe.py`, scratch): TOS 4.04's Dsp_ExecBoot booted a DSP
+  program through the bootstrap ROM, 16 words through Dsp_DoBlock (polled)
+  came back as the program's MPY X0,X0,A and x + 1 (worked out apart:
+  all 32 right, negative squares too), a second program through
+  Dsp_IOStream (TOS's interrupt handler on the DSP's vector, a word each
+  way an interrupt) gave its 8 running sums right; sdltt the same, 100%,
+  the emulation 12% of a core.
 - **The Videl** (`falcon.c`): video base (the high and middle bytes clear
   the low one), the counter (moving along the shown lines, as the TT's),
   sync, line offset and width, the ST palette ($0RGB, a byte written to

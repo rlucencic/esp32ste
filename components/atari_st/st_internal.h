@@ -445,6 +445,15 @@ void falcon_render_line_rgb565(int y, uint16_t *dst);
 void falcon_render_rgb565(uint16_t *dst, int stride);
 uint32_t falcon_screen_signature(void);
 uint32_t falcon_line_key(int y);
+
+/* falcon_dsp.c: the DSP56001 (esp32emu's dsp56k), its host interface */
+void falcon_dsp_power_on(void);
+void falcon_dsp_port_a(uint8_t value);      /* the YM's port A: bit 4 its RESET */
+void falcon_dsp_sync(uint64_t bus_now);     /* run to then (each line's end) */
+uint8_t falcon_dsp_read(uint32_t address);  /* $FFA200-$FFA207 */
+void falcon_dsp_write(uint32_t address, uint8_t value);
+bool falcon_dsp_irq(void);                  /* HREQ: level 6 */
+int falcon_dsp_vector(void);                /* IVR */
 #endif
 
 #ifdef ST_TT

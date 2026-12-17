@@ -20,7 +20,7 @@
  *   $FF9200          (its high byte) the configuration switches: $BF
  *   $FF9800-$FF9BFF  the Falcon palette, 256 longs: R, G, 0, B (6 bits a
  *                    gun in each byte's top bits)
- *   $FFA200-$FFA207  the DSP's host interface (no DSP yet: reads $FF)
+ *   $FFA200-$FFA207  the DSP's host interface: falcon_dsp.c
  *
  * The picture: the frame as the Videl's registers are when it begins (no
  * raster tricks), its size worked out from them as Hatari does it (the
@@ -521,7 +521,7 @@ bool falcon_io_read8(uint32_t a, uint8_t *v)
         return true;
     }
     if (a >= 0xFFA200 && a <= 0xFFA207) {
-        *v = 0xFF;                          /* (the DSP: none yet) */
+        *v = falcon_dsp_read(a);            /* (the DSP's host interface: falcon_dsp.c) */
         return true;
     }
     return false;
@@ -566,6 +566,7 @@ bool falcon_io_write8(uint32_t a, uint8_t v)
         return tt_io_write8(a, v);
     }
     if (a >= 0xFFA200 && a <= 0xFFA207) {
+        falcon_dsp_write(a, v);
         return true;
     }
     return false;

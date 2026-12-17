@@ -25,10 +25,13 @@ DS_OBJS   := $(BUILD)/diskspace_fat.o
 TT_BUILD  := build-tt
 SCSI      := ../../../../esp32emu/components/scsi
 Z8530     := ../../../../esp32emu/components/z8530
-TT_CFLAGS := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_68030 -DM68K_FETCH_CALLBACKS -DST_TT -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include -I$(SCSI)/include -I$(Z8530)/include
+DSP56K    := ../../../../esp32emu/components/dsp56k
+TT_CFLAGS := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_68030 -DM68K_FETCH_CALLBACKS -DST_TT -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include -I$(SCSI)/include -I$(Z8530)/include -I$(DSP56K)/include
+DSP56K_SRCS := $(DSP56K)/dsp56k.c $(DSP56K)/dsp56k_rom.c $(DSP56K)/dsp56k_dis.c $(DSP56K)/dsp56k_jit.c
 TT_OBJS   := $(patsubst $(ST)/%.c,$(TT_BUILD)/st/%.o,$(ST_SRCS)) \
              $(patsubst $(MUSASHI)/%.c,$(TT_BUILD)/m68k/%.o,$(M68K_SRCS)) \
-             $(TT_BUILD)/emudbg.o $(TT_BUILD)/emudbg_posix.o $(TT_BUILD)/diskspace_fat.o $(TT_BUILD)/scsi.o $(TT_BUILD)/z8530.o
+             $(TT_BUILD)/emudbg.o $(TT_BUILD)/emudbg_posix.o $(TT_BUILD)/diskspace_fat.o $(TT_BUILD)/scsi.o $(TT_BUILD)/z8530.o \
+             $(patsubst $(DSP56K)/%.c,$(TT_BUILD)/dsp56k/%.o,$(DSP56K_SRCS))
 
 tt: $(TT_BUILD)/tt_host
 
@@ -54,6 +57,10 @@ $(TT_BUILD)/diskspace_fat.o: $(DISKSPACE)/fat.c
 	$(CC) $(TT_CFLAGS) -c $< -o $@
 
 $(TT_BUILD)/scsi.o: $(SCSI)/scsi.c $(SCSI)/include/scsi.h
+	@mkdir -p $(dir $@)
+	$(CC) $(TT_CFLAGS) -c $< -o $@
+
+$(TT_BUILD)/dsp56k/%.o: $(DSP56K)/%.c $(DSP56K)/include/dsp56k.h
 	@mkdir -p $(dir $@)
 	$(CC) $(TT_CFLAGS) -c $< -o $@
 

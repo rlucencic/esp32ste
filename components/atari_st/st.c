@@ -159,7 +159,8 @@ void st_update_irq(void)
 {
 #ifdef ST_TT
     bool tt = st.model == ST_MODEL_TT;
-    bool mfp_level = mfp_irq() || (tt && ttmfp_irq());   /* (both MFPs at 6) */
+    bool mfp_level = mfp_irq() || (tt && ttmfp_irq()) ||   /* (both MFPs at 6) */
+                     (ST_FALCON() && falcon_dsp_irq());   /* (the Falcon's DSP at 6 too) */
     int level = mfp_level ? ST_IRQ_MFP :
                 ST_030() && tt_scc_irq() ? ST_IRQ_SCC :    /* (the TT's and the Falcon's SCC at 5) */
 #else
@@ -275,6 +276,11 @@ static int int_ack(int level)
     case ST_IRQ_MFP:
 #ifdef ST_TT
         /* (the ST's MFP first, then the TT-MFP) */
+        if (ST_FALCON() && falcon_dsp_irq()) {
+            vector = falcon_dsp_vector();   /* (the DSP first, its IVR: Hatari's) */
+            st_update_irq();
+            return vector;
+        }
         vector = st.model == ST_MODEL_TT && !mfp_irq() && ttmfp_irq() ? ttmfp_ack() : mfp_ack();
 #else
         vector = mfp_ack();
@@ -557,6 +563,7 @@ void st_reset(void)
     if (st.model == ST_MODEL_FALCON) {
         falcon_power_on();
         falcon_set_monitor(st.falcon_monitor);
+        falcon_dsp_power_on();
     }
 #endif
 
@@ -866,6 +873,9 @@ void st_run_frame(void)
         if (ST_030()) {
             tt_rtc_line(st.line_bus);
             tt_scc_line(st.line_bus);
+        }
+        if (ST_FALCON()) {
+            falcon_dsp_sync(st.line_bus);
         }
 #endif
         acia_advance(st.line_cycles);
