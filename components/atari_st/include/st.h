@@ -520,6 +520,15 @@ bool st_tt_scc_receive(int channel, uint8_t byte);
 void st_tt_mfp_tx(void (*tx)(int line, uint8_t byte));
 bool st_tt_mfp_receive(int line, uint8_t byte);
 void st_tt_modem1_carrier(bool on);
+/* MIDI (the ACIA at $FFFC04, 31250 baud: a byte each 320 us either way):
+ * st_tt_midi_tx() gives what the machine sends (each byte as its last bit
+ * goes), st_tt_midi_receive() queues one for it (false: its queue is full;
+ * MIDI has no flow control, so the machine misses bytes it doesn't read in
+ * time: OVRN). The TT and the Falcon; the ST builds keep their MIDI ACIA
+ * as it was (no line)
+ */
+void st_tt_midi_tx(void (*tx)(uint8_t byte));
+bool st_tt_midi_receive(uint8_t byte);
 #endif
 
 #ifdef ST_TT

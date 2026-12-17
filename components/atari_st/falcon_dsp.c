@@ -62,12 +62,23 @@ static void hreq(void *ctx, bool asserted)
     }
 }
 
+/* Port C written: PC4 (SC1) driven high as an output asks the sound
+ * matrix for DMA play's next word in handshake mode (Hatari's; NoCrew's MP2
+ * decoder sets it, waits for RDF, clears it) */
+static void port_out(void *ctx, int port, uint16_t levels, uint16_t ddr)
+{
+    (void)ctx;
+    if (port == 1 && (ddr & levels & 0x10)) {
+        falcon_snd_dsp_request();
+    }
+}
+
 static void ready(void)
 {
     if (s_ready) {
         return;
     }
-    const dsp56k_bus_t bus = { .read = bus_read, .write = bus_write, .hreq = hreq };
+    const dsp56k_bus_t bus = { .read = bus_read, .write = bus_write, .hreq = hreq, .port_out = port_out };
     dsp56k_init(&s_dsp, &bus);
     dsp56k_set_ops(&s_dsp, s_ops);
     for (uint32_t a = 0; a < 0x10000; a += 0x4000) {
@@ -112,6 +123,16 @@ uint32_t falcon_dsp_ssi(uint32_t rx, bool rx_valid, bool first, bool *valid)
                 (unsigned)st.frames);
     }
     return *valid ? tx : 0;
+}
+
+/* A word to the SSI's receiver on its own clock (the sound matrix's DMA
+ * handshake: RX's top 16 bits), its transmitter untouched */
+void falcon_dsp_ssi_receive(uint32_t rx)
+{
+    unsigned tx_flags;
+    if (s_ready) {
+        (void)dsp56k_ssi_slot(&s_dsp, rx, DSP56K_SSI_RX_VALID | DSP56K_SSI_RX_ONLY, &tx_flags);
+    }
 }
 
 /* Power-on: the SRAM cleared, the DSP held in reset (the YM's port A

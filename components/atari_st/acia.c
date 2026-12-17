@@ -83,6 +83,23 @@ static struct {
 static input_event_t events[EVENT_QUEUE_SIZE];
 static volatile uint32_t ev_head, ev_tail;
 
+#ifdef ST_TT
+/* MIDI (the TT's and the Falcon's line, st.h): the ACIA's transmit data
+ * register and shift register, the receive queue (the front end's task
+ * fills it, the emulation empties it), each byte 10 bits at 31250 baud
+ */
+#define MIDI_BYTE_CYCLES    (ST_CPU_HZ * 10 / 31250)
+#define MIDI_QUEUE          256
+static struct {
+    void (*tx)(uint8_t byte);
+    uint8_t tdr, shift;
+    bool tdr_full, shifting;
+    int tx_delay, rx_delay;
+    uint8_t rx[MIDI_QUEUE];
+    volatile uint32_t rx_head, rx_tail;
+} midi;
+#endif
+
 static void push_event(const input_event_t *ev)
 {
     LOCK();
@@ -390,9 +407,70 @@ static void ikbd_receive(uint8_t b)
     }
 }
 
+#ifdef ST_TT
+void st_tt_midi_tx(void (*tx)(uint8_t byte))
+{
+    midi.tx = tx;
+}
+
+bool st_tt_midi_receive(uint8_t byte)
+{
+    uint32_t head = midi.rx_head, tail = __atomic_load_n(&midi.rx_tail, __ATOMIC_ACQUIRE);
+    if (head - tail >= MIDI_QUEUE) {
+        return false;
+    }
+    midi.rx[head % MIDI_QUEUE] = byte;
+    __atomic_store_n(&midi.rx_head, head + 1, __ATOMIC_RELEASE);
+    return true;
+}
+
+/* A line's time on the MIDI ACIA: the byte shifting out, the next in */
+static void midi_advance(int cycles)
+{
+    acia_t *a = &ikbd.midi;
+    bool changed = false;
+    if (midi.shifting && (midi.tx_delay -= cycles) <= 0) {
+        if (midi.tx) {
+            midi.tx(midi.shift);
+        }
+        if (midi.tdr_full) {
+            midi.shift = midi.tdr;
+            midi.tdr_full = false;
+            midi.tx_delay += MIDI_BYTE_CYCLES;
+            a->status |= ACIA_TDRE;
+        } else {
+            midi.shifting = false;
+        }
+        changed = true;
+    }
+    if (midi.rx_delay > 0) {
+        midi.rx_delay -= cycles;
+    }
+    uint32_t tail = midi.rx_tail;
+    if (midi.rx_delay <= 0 && tail != __atomic_load_n(&midi.rx_head, __ATOMIC_ACQUIRE)) {
+        if (a->status & ACIA_RDRF) {
+            a->status |= ACIA_OVRN;         /* (the one before not read in time) */
+        }
+        a->rx_data = midi.rx[tail % MIDI_QUEUE];
+        a->status |= ACIA_RDRF;
+        __atomic_store_n(&midi.rx_tail, tail + 1, __ATOMIC_RELEASE);
+        midi.rx_delay = MIDI_BYTE_CYCLES;
+        changed = true;
+    }
+    if (changed) {
+        update_irq_line();
+    }
+}
+#endif
+
 /* Called once per scanline */
 void acia_advance(int cpu_cycles)
 {
+#ifdef ST_TT
+    if (st.model == ST_MODEL_TT || ST_FALCON()) {
+        midi_advance(cpu_cycles);
+    }
+#endif
     uint32_t tail = ev_tail;
     uint32_t head = __atomic_load_n(&ev_head, __ATOMIC_ACQUIRE);
     while (tail != head) {
@@ -541,6 +619,10 @@ void acia_reset(void)
     acia_master_reset(&ikbd.kbd);
     acia_master_reset(&ikbd.midi);
     ikbd.kbd.control = ikbd.midi.control = 0;
+#ifdef ST_TT
+    midi.tdr_full = midi.shifting = false;
+    midi.rx_delay = 0;
+#endif
     ikbd.cmd_len = 0;
     ikbd.out_delay = 0;
     ikbd_reset();
@@ -575,10 +657,29 @@ void acia_write(uint32_t address, uint8_t value)
     if ((address & 2) == 0) {
         if ((value & 0x03) == 0x03) {
             acia_master_reset(a);
+#ifdef ST_TT
+            if (a == &ikbd.midi) {
+                midi.tdr_full = midi.shifting = false;  /* (its transmitter stopped too) */
+            }
+#endif
         }
         a->control = value;
     } else if (a == &ikbd.kbd) {
         ikbd_receive(value);
     }
+#ifdef ST_TT
+    else if (st.model == ST_MODEL_TT || ST_FALCON()) {
+        midi.tdr = value;                   /* (a byte written over an unsent one replaces it) */
+        midi.tdr_full = true;
+        a->status &= ~ACIA_TDRE;
+        if (!midi.shifting) {
+            midi.shift = midi.tdr;
+            midi.tdr_full = false;
+            midi.shifting = true;
+            midi.tx_delay = MIDI_BYTE_CYCLES;
+            a->status |= ACIA_TDRE;
+        }
+    }
+#endif
     update_irq_line();
 }

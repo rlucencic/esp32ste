@@ -539,6 +539,15 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   the image's FAT); on the HD disk all 180 sector commands at density 3,
   on the DD one all at 0 after one seek-verify failed at 3 (TOS 4 tries
   HD first); sdltt the same on both models, 99-100%.
+- **MIDI** (2026-12-17, the TT and the Falcon; the ST builds' MIDI ACIA
+  as before): the ACIA at $FFFC04 with a transmit data and shift register
+  and a receive queue, a byte each 320 us either way (31250 baud, 10
+  bits), its interrupts as the keyboard's; the front end's
+  `st_tt_midi_tx()` and `st_tt_midi_receive()` (st.h; sdltt's TCP port
+  2334). An overrun when the machine doesn't read in time (MIDI has no
+  flow control). Checked: sdltt headless, an AUTO probe sending "MIDI"
+  through TOS's BIOS device 3 and reading two bytes back, a client on
+  2334: "MIDI" out, "ok" in, on both models.
 - **Real Falcon programs** (2026-12-17, sdltt's TODO item 2: the user's
   TCE Falcon 030 Power CDs; a survey script in scratch unpacks each
   program from its ARJ into a C: folder of its own and starts it from the
@@ -638,9 +647,31 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   Microwire isn't there ($FF8922 reads 0; $FF8924 NOTed for 4 bus cycles
   after a write, as Hatari has it). `ST_AUDIO_HZ` is 50066 in `ST_TT`
   builds (the TT's too: the STE's top DMA rate exact, the Falcon's 49170
-  Hz unaliased). Not yet: the handshake modes (continuous only), the
-  external clock and port, the microphone, the YM into the DSP or DMA
-  record (the render side's alone). Checked with AUTO probes
+  Hz unaliased). Since 2026-12-17 (sdltt's TODO item 3): **the
+  handshake** from DMA play to the DSP's receive ($FF8932 bits 7-4
+  %1000: connected, from DMA play, its handshake bit clear): DMA play
+  moves a word only when the DSP's PC4 (SC1 as an output) asks,
+  `falcon_dsp.c`'s port C hook, one a slot of DMA play's clock at most,
+  into the SSI's receiver alone (esp32emu's `DSP56K_SSI_RX_ONLY`: the
+  asynchronous mode's receive clock); at 32 MHz two bits late (the word
+  before's low 14 bits and this one's top 2: Hatari's crossbar, which
+  NoCrew's MP2 decoders shift back). Checked: NoCrew's MP2 player 0.95
+  (the TCE CD) loaded a stereo MP2 made by ffmpeg (440 Hz left, 1000 Hz
+  right, 32 kHz) through its file selector by script and played it, 450.8
+  and 1024.4 Hz (the song's 32 kHz at the Falcon's 32780 Hz, 2.44% high),
+  both clean; without the handshake it was silent. **The ADC** a source on
+  its own clock ($FF8930 bits 13-12), running while the DAC, DMA record or
+  the external output takes it: the YM2149 in time, a second YM
+  synthesised here (psg.c's algorithms, every register write passed on by
+  `psg_write()` with its time, stepped to each slot), 3/4 of its sum
+  through the ADC's gain and its DC away, as the render side's; the
+  microphone's input silence. Checked: DMA record from the ADC caught a
+  1000 Hz YM tone (3905, a square of the model's level); the DAC from the
+  ADC through the matrix with the adder on the matrix alone played it
+  (3902; silent before). Nothing on the DSP's port connector or the
+  external input (silence; a source on the external clock no slots).
+  Not yet: the handshake from the DSP's transmit to DMA record (PC5 and
+  each TX write: the core has no TX-write hook). Checked with AUTO probes
   (`sndprobe.py`, scratch) and the host's `ST_WAV`: 16-bit stereo DMA at
   49170 Hz in loop, 1000 Hz at 15986 (of 16000) left and 2000 Hz at 7972
   (of 8000) right, 1000 crossings a second; the STE's 8-bit mono at
