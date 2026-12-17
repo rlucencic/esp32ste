@@ -704,6 +704,27 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   QED, GFA Basic 3.6TT, Gemini, GemBench, Cardfile, Dacapo, GemHex,
   SysInfo, FPU-Check (the 68882) all start and show their screens;
   Diskus wants sectors (the folder drive has none), Winx is TOS 4.04's.
+  **TOSEC's Falcon and TT disks** (2026-12-17, sdltt's second list, item
+  2): the "Collections - Falcon" set (14 PD floppies, German GEM programs
+  and games) run from the image in drive A (the survey script's floppy
+  entries: the desktop's autorun at A:\, the image a copy), 25 programs
+  on the Falcon: all start; ST-resolution ones run in their own mode
+  through #E's Falcon mode word (ST Low $0092, ST High $0098): Coltris,
+  Colorchrome, Drachen, Delta-X, HASCS II, Archivarius, SAME (a mono game
+  that doesn't check). Cheetah's "Error Getting BPB!" (the folder drive
+  answers no BIOS Getbpb), Mega Depack's file error after a stray key,
+  Ausguck and Petra going back to the desktop: the same in Hatari 2.6.1
+  (built on the Mac, `--disk-a`, BMP screenshots: its PNG ones came out
+  empty, a libpng header mismatch). The floppy's boot sector runs at
+  power-on as in Hatari ("Kein Virus im Bootsektor"). TOSEC's TT titles
+  on the TT: TT Wars and STE Wars (Moving Pixels) run their 3D, Devpac
+  TT's GenTT and MonTT, TT-Artist's resident part and SMC boot; InShape's
+  IS_SHADE printed nothing and kept a busy pointer where Hatari says
+  "File open error!": esp32emu's Musashi had no `FMOVE.X FPn,(d8,An,Xn)`
+  (its patch 0036, every FPU addressing mode), the same as Hatari since.
+  Revenge of the Mutant Camels' TT Megamix image boots to the desktop
+  (its boot sector holds raw track bytes: a bad dump), Studio Effet's
+  set is marked bad (its resources missing).
   The host's `ST_DSPLOG` logs
   each host port access, word and sound register write, an underrun,
   and at the run's end the DSP's state, vectors and code (`ST_DSPDIS=<P:
