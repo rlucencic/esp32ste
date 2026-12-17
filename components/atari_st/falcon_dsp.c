@@ -25,6 +25,7 @@
  *   port connector's pins.
  */
 #include <string.h>
+#include <stdio.h>
 #include "st_internal.h"
 
 #ifdef ST_TT
@@ -92,6 +93,46 @@ static void ready(void)
     s_ready = true;
 }
 
+/* The host build's DSP stop (ST_DSPSTOP=<P: address>:<frame>): from that
+ * frame the DSP runs an instruction at a time, and the first time it is at
+ * the address its registers and its X:, Y: and P: memory (the SRAM's 32K
+ * words each way, as it sees them) go to ST_DSPDUMP's file, as text */
+int st_debug_dsp_stop = -1;
+uint32_t st_debug_dsp_stop_frame;
+const char *st_debug_dsp_dump;
+uint32_t st_debug_dsp_trace;            /* (ST_DSPTRACE=<n>: then n instructions, one a line, to stdout) */
+
+static void dsp_dump(void)
+{
+    FILE *f = fopen(st_debug_dsp_dump ? st_debug_dsp_dump : "dsp.dump", "w");
+    if (f == NULL) {
+        return;
+    }
+    fprintf(f, "frame %u, 68030 PC $%06X, DSP instructions %llu\n", (unsigned)st.frames,
+            (unsigned)(m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF), (unsigned long long)s_dsp.insns);
+    fprintf(f, "PC %04X SR %04X OMR %02X SP %02X LA %04X LC %04X\n", s_dsp.pc, s_dsp.sr, s_dsp.omr, s_dsp.sp,
+            s_dsp.la, s_dsp.lc);
+    fprintf(f, "A %014llX B %014llX\n", (unsigned long long)(dsp56k_acc(&s_dsp, 0) & 0xFFFFFFFFFFFFFFull),
+            (unsigned long long)(dsp56k_acc(&s_dsp, 1) & 0xFFFFFFFFFFFFFFull));
+    fprintf(f, "X0 %06X X1 %06X Y0 %06X Y1 %06X\n", (unsigned)s_dsp.x0 & 0xFFFFFF, (unsigned)s_dsp.x1 & 0xFFFFFF,
+            (unsigned)s_dsp.y0 & 0xFFFFFF, (unsigned)s_dsp.y1 & 0xFFFFFF);
+    for (int i = 0; i < 8; i++) {
+        fprintf(f, "R%d %04X N%d %04X M%d %04X\n", i, s_dsp.r[i], i, s_dsp.n[i], i, s_dsp.m[i]);
+    }
+    for (int i = 1; i < 16; i++) {
+        fprintf(f, "SS%d %04X %04X\n", i, s_dsp.ssh[i], s_dsp.ssl[i]);
+    }
+    static const char spaces[] = "XYP";
+    static const int space_ids[] = { DSP56K_X, DSP56K_Y, DSP56K_P };
+    for (int s = 0; s < 3; s++) {
+        for (unsigned a = 0; a < 0x8000; a++) {
+            fprintf(f, "%c:%04X %06X\n", spaces[s], a, (unsigned)dsp56k_peek(&s_dsp, space_ids[s], (uint16_t)a));
+        }
+    }
+    fclose(f);
+    ST_LOGI("DSP stop: at P:$%04X in frame %u, dumped", s_dsp.pc, (unsigned)st.frames);
+}
+
 /* The DSP run up to the bus's time t (falcon_snd.c's, between the sound
  * matrix's slots: everything else goes through falcon_snd_advance()) */
 void falcon_dsp_run(uint64_t t)
@@ -100,6 +141,30 @@ void falcon_dsp_run(uint64_t t)
         return;
     }
     uint64_t clk = t * 4;
+    static bool tracing;
+    while (((st_debug_dsp_stop >= 0 && st.frames >= st_debug_dsp_stop_frame) || tracing) && clk > s_dsp.clk) {
+        if (!tracing && s_dsp.pc == st_debug_dsp_stop && !s_dsp.in_reset && !s_dsp.in_vector) {
+            dsp_dump();
+            st_debug_dsp_stop = -1;
+            tracing = st_debug_dsp_trace > 0;
+        }
+        if (tracing) {
+            char buf[64];
+            dsp56k_disassemble(&s_dsp, s_dsp.pc, buf, sizeof(buf));
+            printf("DSP %04X %-34s A %014llX B %014llX X %06X %06X Y %06X %06X R %04X %04X %04X %04X %04X %04X "
+                   "%04X %04X SR %04X SP %02X SS %04X %04X LA %04X LC %04X%s\n", s_dsp.pc, buf,
+                   (unsigned long long)(dsp56k_acc(&s_dsp, 0) & 0xFFFFFFFFFFFFFFull),
+                   (unsigned long long)(dsp56k_acc(&s_dsp, 1) & 0xFFFFFFFFFFFFFFull), (unsigned)s_dsp.x0 & 0xFFFFFF,
+                   (unsigned)s_dsp.x1 & 0xFFFFFF, (unsigned)s_dsp.y0 & 0xFFFFFF, (unsigned)s_dsp.y1 & 0xFFFFFF,
+                   s_dsp.r[0], s_dsp.r[1], s_dsp.r[2], s_dsp.r[3], s_dsp.r[4], s_dsp.r[5], s_dsp.r[6], s_dsp.r[7],
+                   s_dsp.sr, s_dsp.sp, s_dsp.ssh[s_dsp.sp & 15], s_dsp.ssl[s_dsp.sp & 15], s_dsp.la, s_dsp.lc,
+                   s_dsp.in_vector ? " (vector)" : "");
+            tracing = --st_debug_dsp_trace > 0;
+        } else if (st_debug_dsp_stop < 0) {
+            break;
+        }
+        dsp56k_step(&s_dsp);
+    }
     if (clk > s_dsp.clk) {
         s_dsp.until = clk;
         dsp56k_run(&s_dsp);

@@ -681,28 +681,38 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   (past its shareware notice, a click), Super Bomber Man its level as in
   Hatari, Obsession its tables in their colours (Hatari 2.6.1 shows
   black there); the survey's other programs as before or further (Avena
-  past its key, Llamazap to its protection screen). Still not: Gloop's
-  last part (its DSP answers the object's parameter block with $00FFFF,
-  "no faces", where Hatari's DSP answers $525350 and the object turns;
-  the words before differ only by an interrupt routine's stream, so a
-  word diff can't place it) and Eko System (the same kind: a 68030/DSP
-  exchange interleaved with an interrupt routine's). **TT software**
+  past its key, Llamazap to its protection screen). Gloop's last part
+  and Eko System since too (the same day): a DO loop of theirs ends with
+  a two-word JSR at LA-1 (allowed: the manual forbids only those that
+  begin at LA), whose loop's end comes at LA's fetch, so it stacks the
+  loop's start; esp32emu's core stacked the address after the JSR and
+  lost the loop's end, the routine came back past the loop with its
+  entries still stacked, and Gloop's object got only empty face lists
+  ($00FFFF), Eko System waited at its first scene change. Found by
+  stopping both DSPs at the same moment (the 68030 breakpoint where
+  Gloop's routine first sends the block, then the DSP's at P:$0071 after
+  its last word; Hatari's `b pc = ...`, `db pc = ...`, `dm`, `trace
+  dsp_disasm,dsp_disasm_reg`) and comparing: the code the same, much of
+  the data random (time-seeded), the instruction paths the same for 5220
+  instructions until an RTS went elsewhere. Gloop's torus now turns, Eko
+  System runs its scenes (its 3D room, the Z-buffer Gouraud spheres).
+  **TT software**
   (the same day): a survey of 22 GEM applications and checkers from the
   TCE CD (`survey.py`'s monitor "tt": TOS 3.06, TT Medium through
   NEWDESK.INF's #E second byte, the resolution + 1): Thing, Kobold,
   CAT, Calamus SL, GemView, Zoom, the TT/F030 Morpher, Everest, Papyrus,
   QED, GFA Basic 3.6TT, Gemini, GemBench, Cardfile, Dacapo, GemHex,
   SysInfo, FPU-Check (the 68882) all start and show their screens;
-  Diskus wants sectors (the folder drive has none), Winx is TOS 4.04's. Not yet: Eko System (a 68030/DSP deadlock
-  at its first scene change: the words sent are Hatari's word for word,
-  yet our DSP waits for one more; its renders came ~3 times slower than
-  Hatari's, the time values in the stream show it), Super Bomber Man
-  (its sprite list calls into TOS's data at $E00BA4: an illegal
-  instruction, TOS's bombs: fixed, above), Graoumf Tracker ("Error 026":
-  fixed, above). The host's `ST_DSPLOG` logs
+  Diskus wants sectors (the folder drive has none), Winx is TOS 4.04's.
+  The host's `ST_DSPLOG` logs
   each host port access, word and sound register write, an underrun,
   and at the run's end the DSP's state, vectors and code (`ST_DSPDIS=<P:
-  address>` more); `tt_host`'s disassembler is a 68030's.
+  address>` more); `ST_DSPSTOP=<P: address>:<frame>` steps the DSP an
+  instruction at a time from that frame and, the first time it is at the
+  address, writes its registers and X:, Y:, P: memory to `ST_DSPDUMP`'s
+  file (`dsp.dump`), then `ST_DSPTRACE=<n>` instructions one a line
+  (registers, SP, the stack's top, LA, LC); `tt_host`'s disassembler is
+  a 68030's.
 - **The DSP56001** (2026-12-17, `falcon_dsp.c`): esp32emu's `dsp56k`
   (the Indigo's core) as the Falcon wires it: its clock the 68030's
   oscillator, 4 DSP clocks a bus cycle (32 MHz, 16 MIPS at most), run up

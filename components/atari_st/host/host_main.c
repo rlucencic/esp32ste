@@ -805,6 +805,19 @@ int main(int argc, char **argv)
     st_debug_ikbd = getenv("ST_IKBDLOG") != NULL;
 #ifdef ST_TT
     st_debug_dsp = getenv("ST_DSPLOG") != NULL;     /* the Falcon's DSP: host accesses, and its state at the end */
+    /* ST_DSPSTOP=<P: address>:<frame>: the DSP's registers and memory to
+     * ST_DSPDUMP's file (dsp.dump) the first time it is there from that frame */
+    if (getenv("ST_DSPSTOP")) {
+        extern int st_debug_dsp_stop;
+        extern uint32_t st_debug_dsp_stop_frame;
+        extern const char *st_debug_dsp_dump;
+        char *end;
+        st_debug_dsp_stop = (int)strtol(getenv("ST_DSPSTOP"), &end, 16);
+        st_debug_dsp_stop_frame = *end == ':' ? (uint32_t)atoi(end + 1) : 0;
+        st_debug_dsp_dump = getenv("ST_DSPDUMP");
+        extern uint32_t st_debug_dsp_trace;
+        st_debug_dsp_trace = getenv("ST_DSPTRACE") ? (uint32_t)atoi(getenv("ST_DSPTRACE")) : 0;
+    }
 #endif
     bool quiet = getenv("ST_QUIET") != NULL;
     /* ST_DEBUG=<port>: serve the debugger (esp32emu's docs/debugger.md) on
