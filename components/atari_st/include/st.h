@@ -456,6 +456,20 @@ bool st_tt_scc_receive(int channel, uint8_t byte);
 #endif
 
 #ifdef ST_TT
+/* ---- The TT's MFP lines (0: Modem 1, the ST-MFP's USART; 1: Serial 1,
+ * the TT-MFP's) ----
+ *
+ * As the SCC's: bytes out through tx as their last bit goes, in through
+ * st_tt_mfp_receive() (false: its queue is full; they land at the line's
+ * rate). st_tt_modem1_carrier() sets Modem 1's DCD and CTS inputs (GPIP 1
+ * and 2): on while something is connected (Serial 1 has no such lines).
+ */
+void st_tt_mfp_tx(void (*tx)(int line, uint8_t byte));
+bool st_tt_mfp_receive(int line, uint8_t byte);
+void st_tt_modem1_carrier(bool on);
+#endif
+
+#ifdef ST_TT
 /* The TT's colours as its mode shows them ($0RGB, 4 bits a gun: TT Low's
  * 256, the bank's 16 or 4, the monochrome modes' paper and ink); how many
  */

@@ -39,6 +39,8 @@ $(TT_BUILD)/st/%.o: $(ST)/%.c $(wildcard $(ST)/*.h $(ST)/include/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(TT_CFLAGS) -c $< -o $@
 
+$(TT_BUILD)/st/tt_mfp.o: $(ST)/mfp.c          # (tt_mfp.c includes it)
+
 $(TT_BUILD)/m68k/%.o: $(MUSASHI)/%.c $(MUSASHI)/m68kconf.h $(EMUDBG)/include/emudbg.h $(wildcard $(MUSASHI)/musashi/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(TT_CFLAGS) -w -c $< -o $@

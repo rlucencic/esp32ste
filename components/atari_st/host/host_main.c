@@ -458,6 +458,34 @@ static void scc_in(uint32_t frame)
         text = NULL;
     }
 }
+
+static void mfp_out(int line, uint8_t byte)
+{
+    extern uint64_t st_bus_now(void);       /* (the core's: when the last bit went) */
+    printf("%s out: $%02x '%c' at bus cycle %llu\n", line ? "Serial 1" : "Modem 1", byte,
+           byte >= 32 && byte < 127 ? byte : '.', (unsigned long long)st_bus_now());
+}
+
+/* ST_MFP_IN's text into its line at its frame (from then, a byte a frame
+ * while the core's queue is full)
+ */
+static void mfp_in(uint32_t frame)
+{
+    static int line = -1;
+    static uint32_t at;
+    static const char *text;
+    if (line < 0 && getenv("ST_MFP_IN")) {
+        char *end;
+        line = (int)strtol(getenv("ST_MFP_IN"), &end, 10);
+        at = (uint32_t)strtoul(end + 1, &end, 10);
+        text = end + 1;
+    }
+    if (line >= 0 && frame >= at && text) {
+        while (*text && st_tt_mfp_receive(line, (uint8_t)*text)) {
+            text++;
+        }
+    }
+}
 #endif
 
 int main(int argc, char **argv)
@@ -550,6 +578,10 @@ int main(int argc, char **argv)
      * 1 B>:<frame>:<text> typed into one at that frame
      */
     st_tt_scc_tx(scc_out);
+    /* The MFPs' lines likewise: ST_MFP_IN=<line 0 Modem 1, 1 Serial 1>:
+     * <frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and CTS
+     */
+    st_tt_mfp_tx(mfp_out);
     for (int d = 0; d < ST_SCSI_DEVICES; d++) {
         char name[16];
         snprintf(name, sizeof(name), "ST_SCSI%d", d);
@@ -641,6 +673,10 @@ int main(int argc, char **argv)
         run_script(i);
 #ifdef ST_TT
         scc_in((uint32_t)i);
+        mfp_in((uint32_t)i);
+        if (getenv("ST_MODEM1_CARRIER")) {
+            st_tt_modem1_carrier(atoi(getenv("ST_MODEM1_CARRIER")) != 0);
+        }
 #endif
         vec_frame_now = i;
         st_run_frame();

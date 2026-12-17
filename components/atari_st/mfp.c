@@ -7,7 +7,14 @@
  * only: a data register read mid-line was up to a line stale and an
  * interrupt up to a line late (The Overscan Demos' calibration read
  * Timer B 11 counts off and its full screen never synced). The USART is
- * a stub that is always ready to send.
+ * a stub that is always ready to send, except in ST_TT builds: there both
+ * MFPs' USARTs work (the ST-MFP's is the TT's Modem 1, the TT-MFP's its
+ * Serial 1), clocked by their Timer D's output as on the board (TDO into
+ * TC and RC: its underflow rate / 2, / 16 with UCR's bit 7), a character's
+ * bits by UCR. A byte goes out through mfp_usart_hook()'s callback as its
+ * last bit goes; mfp_usart_receive()'s bytes land one a character time
+ * apart while the receiver is on and its buffer empty (held, never an
+ * overrun). Both step at every sync: a register access, a line's end.
  */
 #include <string.h>
 #include "m68k.h"
@@ -22,6 +29,15 @@ enum {
 
 #define VR_SOFTWARE_EOI     0x08
 #define TSR_BUFFER_EMPTY    0x80
+#ifdef ST_TT
+#define TSR_END             0x10
+#define TSR_TX_ENABLE       0x01
+#define RSR_BUFFER_FULL     0x80
+#define RSR_RX_ENABLE       0x01
+#define MFP_INT_TX_EMPTY    10
+#define MFP_INT_RX_FULL     12
+#define USART_RXQ           32
+#endif
 #define TIMER_EVENT_MODE    8
 
 static const uint16_t prescale[8] = { 0, 4, 10, 16, 50, 64, 100, 200 };
@@ -46,6 +62,12 @@ static struct {
     uint16_t ier, ipr, isr, imr;    /* bit n = channel n */
     mfp_timer_t timer[4];
     uint8_t scr, ucr, rsr, tsr;
+#ifdef ST_TT
+    uint8_t tx_buffer, tx_shift, rx_buffer;     /* (tsr's buffer empty bit clear: tx_buffer waits) */
+    bool tx_shifting;                       /* tx_shift going out, its last bit at tx_done */
+    uint64_t tx_done, tx_written, rx_next;  /* (rx_next: when the next received byte may land) */
+    uint8_t rxq[USART_RXQ], rxq_head, rxq_n;
+#endif
     uint64_t time;          /* the bus time the timers are counted to */
     uint64_t next;          /* mfp_next_event()'s answer, while next_stale is false */
     bool next_stale;        /* (an underflow, a timer or IER/IMR written since) */
@@ -90,6 +112,76 @@ static void request(int ch)
         st_update_irq();
     }
 }
+
+#ifdef ST_TT
+static void (*usart_out)(uint8_t byte);
+
+void mfp_usart_hook(void (*out)(uint8_t byte))
+{
+    usart_out = out;
+}
+
+/* A character's time in bus cycles: its bits (start, data, parity, stop:
+ * counted in halves for 1.5 stop bits) at Timer D's output (a stopped
+ * Timer D, no clock: 9600 baud's, TOS's default, rather than a line that
+ * never sends)
+ */
+static uint32_t usart_char_bus(void)
+{
+    static const uint8_t framing_halves[4] = { 0, 4, 5, 6 };   /* sync; 1 start + 1, 1.5 or 2 stop */
+    const mfp_timer_t *d = &mfp.timer[MFP_TIMER_D];
+    uint32_t div = d->mode ? prescale[d->mode & 7] : 4;
+    uint32_t period = d->mode ? (d->reload ? d->reload : 256) : 2;
+    uint32_t halves = 2 * (8 - ((mfp.ucr >> 5) & 3) + ((mfp.ucr >> 2) & 1)) + framing_halves[(mfp.ucr >> 3) & 3];
+    /* a bit: 2 underflows of div x period MFP clocks, x 16 */
+    uint64_t clocks = (uint64_t)halves * div * period * ((mfp.ucr & 0x80) ? 16 : 1);
+    return (uint32_t)((clocks * ST_CPU_HZ + ST_MFP_HZ - 1) / ST_MFP_HZ);
+}
+
+/* The USART up to mfp.time: a character finished, the waiting one started
+ * (the buffer empty again: its interrupt), a received byte landed
+ */
+static void usart_step(void)
+{
+    for (;;) {
+        if (mfp.tx_shifting && mfp.time >= mfp.tx_done) {
+            mfp.tx_shifting = false;
+            if (usart_out) {
+                usart_out(mfp.tx_shift);
+            }
+        }
+        if (mfp.tx_shifting || (mfp.tsr & TSR_BUFFER_EMPTY) || !(mfp.tsr & TSR_TX_ENABLE)) {
+            break;
+        }
+        uint64_t start = mfp.tx_written > mfp.tx_done ? mfp.tx_written : mfp.tx_done;
+        mfp.tx_shift = mfp.tx_buffer;
+        mfp.tx_shifting = true;
+        mfp.tx_done = start + usart_char_bus();
+        mfp.tsr |= TSR_BUFFER_EMPTY;
+        request(MFP_INT_TX_EMPTY);
+    }
+    if (mfp.rxq_n && (mfp.rsr & RSR_RX_ENABLE) && !(mfp.rsr & RSR_BUFFER_FULL) && mfp.time >= mfp.rx_next) {
+        uint8_t mask = 0xFF >> ((mfp.ucr >> 5) & 3);
+        mfp.rx_buffer = mfp.rxq[mfp.rxq_head] & mask;
+        mfp.rxq_head = (mfp.rxq_head + 1) % USART_RXQ;
+        mfp.rxq_n--;
+        mfp.rsr |= RSR_BUFFER_FULL;
+        mfp.rx_next = mfp.time + usart_char_bus();
+        request(MFP_INT_RX_FULL);
+    }
+}
+
+/* A byte for the receiver (between frames); false if its queue is full */
+bool mfp_usart_receive(uint8_t byte)
+{
+    if (mfp.rxq_n >= USART_RXQ) {
+        return false;
+    }
+    mfp.rxq[(mfp.rxq_head + mfp.rxq_n) % USART_RXQ] = byte;
+    mfp.rxq_n++;
+    return true;
+}
+#endif
 
 /* Inputs go through XOR with AER; a 1 -> 0 transition of the result
  * requests an interrupt.
@@ -231,6 +323,9 @@ void mfp_sync(uint64_t now)
             timer_count(t, acc / div);
         }
     }
+#ifdef ST_TT
+    usart_step();
+#endif
 }
 
 /* When the 68000 takes the next timer interrupt (IER and IMR enabled), in
@@ -303,9 +398,17 @@ uint8_t mfp_read(uint32_t a)
     case REG_TDDR:  return timer_read(MFP_TIMER_D);
     case REG_SCR:   return mfp.scr;
     case REG_UCR:   return mfp.ucr;
+#ifdef ST_TT
+    case REG_RSR:   return mfp.rsr;
+    case REG_TSR:   return mfp.tsr | (!(mfp.tsr & TSR_TX_ENABLE) && !mfp.tx_shifting ? TSR_END : 0);
+    case REG_UDR:
+        mfp.rsr &= ~RSR_BUFFER_FULL;
+        return mfp.rx_buffer;
+#else
     case REG_RSR:   return mfp.rsr;
     case REG_TSR:   return mfp.tsr;
     case REG_UDR:   return 0;
+#endif
     }
     return 0xFF;
 }
@@ -382,9 +485,30 @@ void mfp_write(uint32_t a, uint8_t v)
     case REG_TDDR:  timer_write_data(MFP_TIMER_D, v); break;
     case REG_SCR:   mfp.scr = v; break;
     case REG_UCR:   mfp.ucr = v; break;
+#ifdef ST_TT
+    case REG_RSR:
+        /* (the receiver off: its status and buffer cleared) */
+        mfp.rsr = (v & RSR_RX_ENABLE) ? (mfp.rsr & 0xF0) | (v & 0x0F) : (v & 0x0F);
+        usart_step();
+        break;
+    case REG_TSR:
+        if ((v & TSR_TX_ENABLE) && !(mfp.tsr & TSR_TX_ENABLE)) {
+            mfp.tx_written = mfp.time;      /* (a waiting byte starts now) */
+        }
+        mfp.tsr = (mfp.tsr & TSR_BUFFER_EMPTY) | (v & 0x2F);
+        usart_step();
+        break;
+    case REG_UDR:
+        mfp.tx_buffer = v;
+        mfp.tx_written = mfp.time;
+        mfp.tsr &= ~TSR_BUFFER_EMPTY;
+        usart_step();
+        break;
+#else
     case REG_RSR:   mfp.rsr = v; break;
     case REG_TSR:   mfp.tsr = (v & 0x0F) | TSR_BUFFER_EMPTY; break;
     case REG_UDR:   break;
+#endif
     }
     st_update_irq();
     /* A timer started or changed, an interrupt enabled: the next event may

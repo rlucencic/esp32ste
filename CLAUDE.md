@@ -324,8 +324,29 @@ original code, not a rewritten one.
   TOS's BIOS sent "Hi" on device 7, Modem 2 = SCC B, and "A" on 9, Serial
   2 = SCC A, and took "ok" typed into SCC B through its receive
   interrupts; the host's `ST_SCC_IN=<channel>:<frame>:<text>` types,
-  what's sent is printed) and its DMA ($FF8C00-$FF8C1F, kept). The MFPs'
-  own USARTs (Modem 1, Serial 1) are still the ST's stub.
+  what's sent is printed) and its DMA ($FF8C00-$FF8C1F, kept). **The
+  MFPs' USARTs** (2026-12-17, `mfp.c` under `ST_TT`: the ST's build keeps
+  its stub): the ST-MFP's is Modem 1 (BIOS device 6), the TT-MFP's
+  Serial 1 (device 8, three wires: no handshake inputs). Each is clocked
+  by its own Timer D's output as on the board (TDO into TC and RC: the
+  underflow rate / 2, / 16 with UCR bit 7; a stopped Timer D gives 9600
+  baud's time rather than a line that never sends), a character's bits
+  by UCR (start, 5-8 data, parity, 1, 1.5 or 2 stop). A byte written to
+  UDR moves into the shift register when it's free (the buffer-empty bit
+  and interrupt, channel 10), goes out through `mfp_usart_hook()`'s
+  callback as its last bit goes; received bytes (`mfp_usart_receive()`,
+  a 32-byte queue) land one a character time apart while RSR's enable is
+  set and its buffer is empty (held, never an overrun: buffer full,
+  channel 12; a UDR read empties it). Both step at every sync (a register
+  access, a line's end: a byte's callback up to a line late, its timing
+  exact). The front end's: `st_tt_mfp_tx()`, `st_tt_mfp_receive()`,
+  `st_tt_modem1_carrier()` (DCD and CTS, GPIP 1 and 2, low = on: the
+  ST's RS-232 receivers invert). Checked with an AUTO probe
+  (`ST_MFP_IN=<line>:<frame>:<text>`, `ST_MODEM1_CARRIER=1`, what's sent
+  printed with its bus cycle): TOS's BIOS sent "Hi" on device 6 and "S1"
+  on 8, took "ok" on 6 and "s1" on 8; "H" and "i" 8482 bus cycles apart
+  (9600 baud 8N1: 8356, plus the line's wait); TOS 3.06's default has no
+  handshake, so Modem 1 sends without the carrier too.
 - **The TT's video timing** (2026-12-17, `tt.c`'s `tt_frame_start()`,
   st.c's `run_line_tt()`): the colour modes (ST Low, Medium and High too)
   at a 31.5 kHz line and a fixed ~60 Hz frame (Alive 6's TT article: the

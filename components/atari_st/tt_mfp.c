@@ -4,7 +4,8 @@
  * state its own (mfp.c decodes a register by the address's low six bits:
  * the same at $FFFA81). Its interrupts share level 6 with the ST's MFP
  * (st.c); TOS 3.06 polls its timers while it starts. Its GPIP inputs idle
- * high, nothing on its timers' inputs, its USART a stub as the ST's.
+ * high, nothing on its timers' inputs; its USART is the TT's Serial 1 (a
+ * three-wire line: no handshake inputs).
  */
 #ifdef ST_TT
 #define mfp_irq             ttmfp_irq
@@ -17,6 +18,8 @@
 #define mfp_read            ttmfp_read
 #define mfp_write           ttmfp_write
 #define st_get_mfp_status   ttmfp_get_status
+#define mfp_usart_hook      ttmfp_usart_hook
+#define mfp_usart_receive   ttmfp_usart_receive
 #include "mfp.c"
 #else
 typedef int tt_mfp_unused;                  /* (not a TT build: nothing here) */

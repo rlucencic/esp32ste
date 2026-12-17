@@ -349,6 +349,43 @@ bool st_tt_scc_receive(int channel, uint8_t byte)
     return z8530_receive(&s_scc, channel & 1, byte, st_bus_now());
 }
 
+/* ---- Modem 1 and Serial 1: the two MFPs' USARTs (mfp.c) ---- */
+
+static void (*s_mfp_out)(int line, uint8_t byte);
+
+static void modem1_out(uint8_t byte)
+{
+    if (s_mfp_out) {
+        s_mfp_out(0, byte);
+    }
+}
+
+static void serial1_out(uint8_t byte)
+{
+    if (s_mfp_out) {
+        s_mfp_out(1, byte);
+    }
+}
+
+void st_tt_mfp_tx(void (*tx)(int line, uint8_t byte))
+{
+    s_mfp_out = tx;
+    mfp_usart_hook(modem1_out);
+    ttmfp_usart_hook(serial1_out);
+}
+
+bool st_tt_mfp_receive(int line, uint8_t byte)
+{
+    return line ? ttmfp_usart_receive(byte) : mfp_usart_receive(byte);
+}
+
+/* (the ST's RS-232 receivers invert: an active line reads 0) */
+void st_tt_modem1_carrier(bool on)
+{
+    mfp_set_gpip(1, !on);                   /* DCD */
+    mfp_set_gpip(2, !on);                   /* CTS */
+}
+
 /* True if the TT answers at a (its value in *v); false: the ST's map */
 bool tt_io_read8(uint32_t a, uint8_t *v)
 {

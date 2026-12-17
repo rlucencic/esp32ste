@@ -206,6 +206,10 @@ uint64_t mfp_next_event(void);          /* the next interrupt's underflow (bus t
 void mfp_timer_event(int timer);
 bool mfp_irq(void);
 int mfp_ack(void);
+#ifdef ST_TT
+void mfp_usart_hook(void (*out)(uint8_t byte));    /* the USART's bytes out (TT: Modem 1) */
+bool mfp_usart_receive(uint8_t byte);   /* one in; false: its queue full */
+#endif
 
 /* video.c */
 void video_reset(void);
@@ -367,6 +371,8 @@ void ttmfp_sync(uint64_t now);
 uint64_t ttmfp_next_event(void);
 bool ttmfp_irq(void);
 int ttmfp_ack(void);
+void ttmfp_usart_hook(void (*out)(uint8_t byte));  /* Serial 1 */
+bool ttmfp_usart_receive(uint8_t byte);
 #endif
 
 #ifdef ST_TT
