@@ -532,7 +532,13 @@ void st_desktop_resolution(int rez)
 {
     if (rez != st.desktop_resolution) {
         st.desktop_resolution = rez;
+#ifdef ST_TT
+        /* (TOS 3.06's: Getrez's TT modes too) */
+        ST_LOGI("desktop resolution %s", rez == 0 ? "low" : rez == 1 ? "medium" : rez == 2 ? "high" :
+                rez == 4 ? "TT medium" : rez == 6 ? "TT high" : "TT low");
+#else
         ST_LOGI("desktop resolution %s", rez == 0 ? "low" : rez == 1 ? "medium" : "high");
+#endif
         if (st.resolution_changed) {
             st.resolution_changed(rez);
         }

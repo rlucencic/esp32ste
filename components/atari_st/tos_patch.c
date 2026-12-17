@@ -244,11 +244,28 @@ static const uint8_t t306_keep_old[] = { 0x67, 0x36 };                  /* beq.s
 static const uint8_t t306_high_old[] = { 0x66, 0x04 };                  /* bne.s (not TT High: as asked) */
 static const uint8_t t306_high_new[] = { 0x60, 0x04 };                  /* bra.s */
 
+/* And the resolution remembered, as the STs' AES routine does it (above):
+ * the same routine reads its request (move.w (a0),d1: 1 the current mode,
+ * else the mode + 2, Getrez's 0-2, 4, 6 or 7) and ends with the mode GEM
+ * runs in (moveq #0,d0 before move.b sshiftmd,d0): native calls in their
+ * places, the first may put the remembered mode in d1 at GEM's first
+ * start after a reset, the second reports the mode (2026-12-17: the
+ * user's TT High gone after a restart)
+ */
+#define T306_ADJUST     0x066E0
+#define T306_REPORT     0x0678A
+static const uint8_t t306_request_old[] = { 0x32, 0x10 };              /* move.w (a0),d1 */
+static const uint8_t t306_request_new[] = { 0x00, 0x09 };              /* native ADJUST_REQUEST */
+static const uint8_t t306_report_old[]  = { 0x70, 0x00 };              /* moveq #0,d0 */
+static const uint8_t t306_report_new[]  = { 0x00, 0x0E };              /* native REPORT_REZ */
+
 static const patch_block_t tos306_blocks[] = {
     BLOCK(0x33DFE, t306_mono_old, t306_mono_new),
     BLOCK(0x33E14, t306_fill_old, t306_fill_new),
     BLOCK(0x066EC, t306_keep_old, nop),
     BLOCK(0x06704, t306_high_old, t306_high_new),
+    BLOCK(T306_ADJUST, t306_request_old, t306_request_new),
+    BLOCK(T306_REPORT, t306_report_old, t306_report_new),
 };
 #endif
 
@@ -526,6 +543,12 @@ void tos_patch_apply(uint16_t version, bool any_resolution)
         for (int b = 0; b < p->count; b++) {
             block_write(&p->blocks[b]);
         }
+#ifdef ST_TT
+        if (p->version == 0x0306 && p->feature == FEATURE_ANY_RESOLUTION) {
+            st.rez_adjust_pc = st.rom_base + T306_ADJUST;
+            st.rez_report_pc = st.rom_base + T306_REPORT;
+        }
+#endif
         ST_LOGI("TOS patch: %s", p->what);
     }
 #ifdef ST_TT

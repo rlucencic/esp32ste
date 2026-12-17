@@ -558,7 +558,20 @@ original code, not a rewritten one.
   at $94CC filled for all six (the monitor's test at $33DFE always the
   colour path, the fill $33E14 six bytes), and GEM's start ($E066D4) no
   longer keeps TT High once in it ($066EC) or turns a request for it into
-  ST Low ($06704).
+  ST Low ($06704). **The resolution remembered** (2026-12-17: the user's
+  TT High was ST Low again after sdltt's restart; the ADJUST and REPORT
+  calls were the STs' AES routine's alone): the same routine's `move.w
+  (a0),d1` ($066E0, the request: 1 the current mode, else the mode + 2)
+  and `moveq #0,d0` ($0678A, before it returns sshiftmd) are native
+  calls (`gemdos.c`'s `native_adjust_request_306()`,
+  `native_report_rez_306()`): GEM's first start after a reset takes
+  `start_resolution` (Getrez's 0-2, 4, 6, 7), and every start reports
+  the mode (`resolution_changed`) and keeps it for a reset too. Checked
+  in tt_host (`ST_REZ=6/4/7/1`: TT High, TT Medium, TT Low, ST Medium;
+  Set Preferences to TT High by script, then a reset: TT High again) and
+  sdltt headless (TT High chosen through the console's mouse: `rez=6`
+  saved, and the next start in TT High); the ST builds' objects byte for
+  byte as before (st.c, gemdos.c, tos_patch.c).
 - The host's `tt_host` (`make -C components/atari_st/host tt`, objects in
   `build-tt/`): `ST_MODEL=tt` (the default there), `ST_TTRAM=<MB>` (4),
   `ST_NET=1` or `<port>:<the TT's port>[,...]` (the LAN card's cable:

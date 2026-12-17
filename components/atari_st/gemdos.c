@@ -1327,9 +1327,50 @@ static void native_pexec_load(void)
     m68k_set_reg(M68K_REG_PC, hd.old_trap1);
 }
 
+#ifdef ST_TT
+/* TOS 3.06's GEM start (tos_patch.c's T306_ADJUST and T306_REPORT): the
+ * request in (a0) for d1 (1 the current mode, else the mode + 2), the
+ * remembered mode instead at GEM's first start after a reset; the mode it
+ * runs in from sshiftmd for d0's moveq #0
+ */
+static bool tt_mode(int rez)
+{
+    return rez == 0 || rez == 1 || rez == 2 || rez == 4 || rez == 6 || rez == 7;
+}
+
+static void native_adjust_request_306(void)
+{
+    uint32_t d1 = m68k_get_reg(NULL, M68K_REG_D1) & 0xFFFF0000;
+    uint16_t request = st_peek16(m68k_get_reg(NULL, M68K_REG_A0));
+    if (st.first_gem_start) {
+        st.first_gem_start = false;
+        if (tt_mode(st.start_resolution)) {
+            request = st.start_resolution + 2;
+        }
+    }
+    m68k_set_reg(M68K_REG_D1, d1 | request);
+}
+
+static void native_report_rez_306(void)
+{
+    m68k_set_reg(M68K_REG_D0, 0);
+    int rez = st_peek8(0x44C);              /* sshiftmd: Getrez's mode */
+    if (tt_mode(rez)) {
+        st.start_resolution = rez;          /* (a reset's too, not only the next power-on's) */
+        st_desktop_resolution(rez);
+    }
+}
+#endif
+
 /* GEM's first start after a reset goes to the remembered resolution */
 static void native_adjust_request(void)
 {
+#ifdef ST_TT
+    if (st.tos_version == 0x0306) {
+        native_adjust_request_306();
+        return;
+    }
+#endif
     if (st.first_gem_start) {
         st.first_gem_start = false;
         int rez = st.start_resolution;
@@ -1372,6 +1413,12 @@ int m68k_host_illegal(int opcode)
         return 1;
     }
     if (opcode == OP_REPORT_REZ && pc == st.rez_report_pc && pc) {
+#ifdef ST_TT
+        if (st.tos_version == 0x0306) {
+            native_report_rez_306();
+            return 1;
+        }
+#endif
         st_desktop_resolution(m68k_get_reg(NULL, M68K_REG_D2) & 3);
         return 1;
     }
