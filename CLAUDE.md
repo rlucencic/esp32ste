@@ -744,6 +744,25 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   Revenge of the Mutant Camels' TT Megamix image boots to the desktop
   (its boot sector holds raw track bytes: a bad dump), Studio Effet's
   set is marked bad (its resources missing).
+  **The Power CDs' party demos** (2026-12-17, the same day): 62 more
+  archives from the first CD's DEMOS folders (Silly Venture 97, Fried Bits
+  2 and 3, Intercon 96, Agressive 2, NAS 96, 1996, 1997); 18 are graphics
+  competition entries (PCX pictures, no program), 44 ran. With the survey
+  script's keys (Space, Return, fire) many quit early, as they're meant
+  to; run without them (`INPUT=0`) and beside Hatari 2.6.1 (built on the
+  Mac) all as there but two. Black Scorpion's Sexy Eyes drew its eyes
+  edge-on: esp32emu's DSP core gave the instruction after `ORI #4,OMR`
+  the old data map, and the demo reads the sine ROM there (the core now
+  switches at once, as Motorola's SIM56000 and Hatari: its eyes round and
+  facing front). 6 Sievert hangs on a white screen at the survey's
+  timing: its DSP program sets the SSI going (CRB, then PCC) a few
+  instructions before it unmasks its interrupts, a frame sync comes in
+  between, the underrun's exception vector ($0012) has no handler and
+  runs for ever; the 68030 waits for the DSP's first word. That happens
+  for about 10 DSP clocks in every 650, so a real Falcon would hang about
+  1 start in 50; with another monitor or RAM size here it runs (its logo
+  and cube). Hatari never raises the exception vector (an underrun takes
+  the plain transmit vector there). Not changed.
   The host's `ST_DSPLOG` logs
   each host port access, word and sound register write, an underrun,
   and at the run's end the DSP's state, vectors and code (`ST_DSPDIS=<P:
