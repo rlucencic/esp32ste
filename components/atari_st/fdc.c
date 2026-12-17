@@ -128,7 +128,8 @@ static bool fdc_irq, hdc_irq;
 
 #ifdef ST_TT
 static bool ide_irq;                /* (the Falcon's IDE drive's INTRQ on the same line: falcon_ide.c) */
-#define GPIP5_IRQ   (fdc_irq || hdc_irq || ide_irq)
+static bool scsi_irq;               /* (and its 5380's: tt_scsi.c) */
+#define GPIP5_IRQ   (fdc_irq || hdc_irq || ide_irq || scsi_irq)
 #else
 #define GPIP5_IRQ   (fdc_irq || hdc_irq)
 #endif
@@ -149,6 +150,12 @@ void fdc_set_hdc_irq(bool active)
 void fdc_set_ide_irq(bool active)
 {
     ide_irq = active;
+    mfp_set_gpip(MFP_GPIP_FDC, !GPIP5_IRQ);
+}
+
+void fdc_set_scsi_irq(bool active)
+{
+    scsi_irq = active;
     mfp_set_gpip(MFP_GPIP_FDC, !GPIP5_IRQ);
 }
 #endif
@@ -1064,6 +1071,17 @@ static void fdc_register_write(uint8_t v)
 }
 
 #ifdef ST_TT
+/* The DMA chip's mode and sectors left, for the Falcon's 5380 (tt_scsi.c) */
+uint16_t fdc_dma_mode(void)
+{
+    return fdc.mode;
+}
+
+int fdc_dma_sectors(void)
+{
+    return fdc.sector_count;
+}
+
 /* The Falcon's density register ($FF860E: bits 1-0 3 HD, 0 DD), read back
  * as written (Hatari's; AHDI's Falcon SCSI code waits for its bit 3 clear) */
 static uint16_t s_density;
@@ -1082,6 +1100,11 @@ uint8_t fdc_read(uint32_t a)
             return fdc.sector_count;
         }
         if (fdc.mode & MODE_HDC) {
+#ifdef ST_TT
+            if (ST_FALCON()) {
+                return falcon_scsi_read(fdc.mode & 7);      /* (the Falcon's 5380: tt_scsi.c) */
+            }
+#endif
             return acsi_status();
         }
         return fdc_register_read();
@@ -1113,6 +1136,12 @@ void fdc_write(uint32_t a, uint8_t v)
             fdc.sector_count = v;
             fdc.dma_bytes = 0;
         } else if (fdc.mode & MODE_HDC) {
+#ifdef ST_TT
+            if (ST_FALCON()) {
+                falcon_scsi_write(fdc.mode & 7, v);
+                break;
+            }
+#endif
             acsi_command_byte(v, !(fdc.mode & MODE_A0));    /* A0 low: a command's first byte */
         } else {
             fdc_register_write(v);
@@ -1127,8 +1156,20 @@ void fdc_write(uint32_t a, uint8_t v)
         break;
     case 0xFF8607:
         fdc.mode = (fdc.mode & 0xFF00) | v;
+#ifdef ST_TT
+        if (ST_FALCON()) {
+            falcon_scsi_dma_mode();         /* (the Falcon's 5380 DMA may go now: tt_scsi.c) */
+        }
+#endif
         break;
     case 0xFF8609:
+#ifdef ST_TT
+        if (ST_030()) {
+            /* (the 68030 machines' DMA reaches all of their ST-RAM: 10 and 14 MB) */
+            fdc.dma_address = (fdc.dma_address & 0x00FFFF) | ((uint32_t)v << 16);
+            break;
+        }
+#endif
         fdc.dma_address = (fdc.dma_address & 0x00FFFF) | ((v & 0x3F) << 16);
         break;
     case 0xFF860B:

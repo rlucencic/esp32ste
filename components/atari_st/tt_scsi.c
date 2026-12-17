@@ -26,6 +26,14 @@
  *
  * Images open "r+b" (else read-only), written through; they stay in across
  * resets as the ACSI ones do.
+ *
+ * The Falcon (2026-12-17) has the same 5380 behind its DMA chip (Hatari's
+ * wiring): with the mode register's HDC bit (3) set, $FF8604 reaches the
+ * 5380's register in the mode's bits 2-0 (fdc.c); its DMA moves through
+ * the DMA chip's address and sector count (512 bytes a count:
+ * fdc_dma_to_ram()/fdc_dma_from_ram()) while the mode's bits 7-6 are 0, set
+ * going by the 5380's start registers or the mode's write; its interrupt
+ * joins GPIP 5 with the floppy's and IDE's (low while raised).
  */
 #include <errno.h>
 #include <stdio.h>
@@ -246,6 +254,10 @@ static bool phase_match(void)
  */
 static void irq_update(void)
 {
+    if (ST_FALCON()) {
+        fdc_set_scsi_irq(n.irq);            /* (the Falcon's: GPIP 5, with the floppy's) */
+        return;
+    }
     ttmfp_set_gpip(7, n.irq);
     ttmfp_set_gpip(5, !n.dmac_irq);
 }
@@ -392,8 +404,53 @@ static void icr_write(uint8_t v)
  * leaves the phase; then the end of DMA, the count's zero and the 5380's
  * interrupt (a phase change, or the EOP the mode asks for)
  */
+/* The Falcon's: a data phase through the DMA chip, a sector at a time
+ * while its count lasts (fdc.c), the DMA chip's mode on (bits 7-6 0)
+ */
+static void falcon_dma_run(void)
+{
+    if (!n.dma_started || n.cur < 0 || (fdc_dma_mode() & 0xC0) != 0) {
+        return;
+    }
+    scsi_phase_t want = n.dma_send ? SCSI_PHASE_DATA_OUT : SCSI_PHASE_DATA_IN;
+    uint8_t buf[SECTOR];
+    while (n.req && n.bus == want && phase_match() && fdc_dma_sectors() > 0) {
+        if (n.dma_send) {
+            fdc_dma_from_ram(buf, SECTOR);
+            for (int i = 0; i < SECTOR && n.req && n.bus == want; i++) {
+                target_take(buf[i]);
+                n.req = false;
+                target_next();
+            }
+        } else {
+            int k = 0;
+            while (k < SECTOR && n.req && n.bus == want) {
+                buf[k++] = n.data;
+                n.req = false;
+                target_next();
+            }
+            fdc_dma_to_ram(buf, k);
+        }
+    }
+    if (fdc_dma_sectors() == 0) {
+        n.end_of_dma = true;
+        if (n.mode & MODE_EOP_IRQ) {
+            n.irq = true;
+        }
+    }
+    if (n.cur < 0 || (n.req && !phase_match())) {
+        n.irq = true;                       /* (the phase changed: the target wants status) */
+    }
+    n.dma_started = false;
+    irq_update();
+}
+
 static void dma_run(void)
 {
+    if (ST_FALCON()) {
+        falcon_dma_run();
+        return;
+    }
     if (!n.dma_started || !(n.dma_ctrl & DMAC_ON) || n.cur < 0) {
         return;
     }
@@ -579,6 +636,23 @@ static void dmac_write(uint32_t a, uint8_t v)
         dma_run();
     }
     irq_update();
+}
+
+/* The Falcon's 5380 through its DMA chip (fdc.c): register r, and the
+ * DMA chip's mode written (a DMA the 5380 has started may go now) */
+uint8_t falcon_scsi_read(int r)
+{
+    return ncr_read(r & 7);
+}
+
+void falcon_scsi_write(int r, uint8_t v)
+{
+    ncr_write(r & 7, v);
+}
+
+void falcon_scsi_dma_mode(void)
+{
+    dma_run();
 }
 
 bool tt_scsi_read8(uint32_t a, uint8_t *v)

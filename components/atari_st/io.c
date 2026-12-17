@@ -98,6 +98,7 @@ void st_io_reset(void)
         falcon_reset();
         falcon_snd_reset();
         falcon_ide_reset();
+        tt_scsi_reset();                    /* (the 5380 behind its DMA chip) */
         tt_rtc_reset();
         tt_scc_reset();
     }

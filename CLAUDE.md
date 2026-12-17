@@ -605,6 +605,22 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   IDENTIFY's string in order), C: on it to the desktop; the desktop's
   Save Desktop wrote C:\NEWDESK.INF (839 bytes, read back from the image's
   FAT by a script); sdltt the same from its IDE 0 slot.
+- **SCSI** (2026-12-17, `tt_scsi.c`'s 5380 and disks, the Falcon's way
+  in, Hatari's wiring): with the DMA chip's mode HDC bit (3) set, $FF8604
+  reaches the 5380's register in the mode's bits 2-0 (`fdc.c`, under
+  `ST_TT`, `falcon_scsi_read/write()`); its DMA moves a data phase through
+  the DMA chip's address and sector count, a sector at a time
+  (`fdc_dma_to_ram()`/`fdc_dma_from_ram()`, ACSI's), while the mode's bits
+  7-6 are 0, set going by the 5380's start registers or the mode's write
+  (`falcon_scsi_dma_mode()`); the end of DMA and the 5380's interrupt (a
+  phase change, or EOP as its mode asks) on GPIP 5 with the floppy's and
+  IDE's (`fdc_set_scsi_irq()`). The DMA chip's address takes all 8 bits of
+  its high byte on the 68030 machines (the ST's 6 left the Falcon's 14 MB
+  and the TT's 10 out of reach). Checked: TOS 4.04 boots from the AHDI
+  6.061 disk on SCSI ID 0 (AHDI's "Unit 0 - EMU TT SCSI disk") to the
+  desktop; Save Desktop wrote C:\NEWDESK.INF into the image, its data
+  phases through the DMA chip both ways; the TT's own SCSI disk and boot
+  as before.
 - **The Videl** (`falcon.c`): video base (the high and middle bytes clear
   the low one), the counter (moving along the shown lines, as the TT's),
   sync, line offset and width, the ST palette ($0RGB, a byte written to

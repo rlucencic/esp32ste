@@ -473,6 +473,12 @@ void falcon_ide_write8(uint32_t address, uint8_t value);
 void falcon_ide_write16(uint32_t address, uint16_t value);
 FILE *falcon_ide_file(int n, uint32_t *sectors);    /* an image (boot, free space), or NULL */
 void fdc_set_ide_irq(bool active);          /* GPIP 5 with the floppy's */
+void fdc_set_scsi_irq(bool active);         /* the Falcon's 5380 on GPIP 5 too */
+uint16_t fdc_dma_mode(void);                /* the DMA chip's mode ($FF8606) */
+int fdc_dma_sectors(void);                  /* its sector count */
+uint8_t falcon_scsi_read(int reg);          /* tt_scsi.c: the Falcon's 5380 through the DMA chip */
+void falcon_scsi_write(int reg, uint8_t value);
+void falcon_scsi_dma_mode(void);            /* the DMA chip's mode written */
 /* audio.c: the codec's adder and the ADC's inputs and gain (the YM's way in) */
 void audio_falcon_codec(uint8_t codec_in, uint8_t adc_in, uint8_t gain);
 #endif
