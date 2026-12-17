@@ -17,7 +17,8 @@
  *                    vectored; its lines the front end's (st.h)
  *   $FF8E01-$FF8E0F  the SCU (odd bytes; general purpose register 1 reads 1
  *                    after a reset, as the Mega STE's)
- *   $FF9200          the configuration switches (TOS 3's _SWI cookie): $FF
+ *   $FF9200          the configuration switches (TOS 3's _SWI cookie): $BF,
+ *                    switch 7 on: a 1.44 MB drive (Hatari's)
  *   $FFFA80-$FFFABF  the TT-MFP (odd bytes): tt_mfp.c, mfp.c's second copy
  *
  * Begun 2026-12-16 (sdltt's start) as enough for TOS 3.06 to find its
@@ -441,7 +442,9 @@ bool tt_io_read8(uint32_t a, uint8_t *v)
         return true;
     }
     if (a == 0xFF9200 || a == 0xFF9201) {
-        *v = 0xFF;                          /* the configuration switches (TOS's _SWI): all open */
+        /* the configuration switches (TOS's _SWI; on = 0): switch 7, a 1.44
+         * MB drive fitted (TOS 3.06 then reads HD disks through $FF860E) */
+        *v = a == 0xFF9200 ? 0xBF : 0xFF;
         return true;
     }
     if ((a >= 0xFF8A00 && a <= 0xFF8A3F) || (a >= 0xFF9202 && a <= 0xFF923F)) {

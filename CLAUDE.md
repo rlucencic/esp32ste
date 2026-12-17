@@ -315,7 +315,8 @@ original code, not a rewritten one.
   order), every mode drawn at its size (ST Low 320 x 200, ST Medium 640 x
   200, ST High 640 x 400, TT Medium 640 x 480, TT Low 320 x 480 with 8
   planes, TT High 1280 x 960); the SCU; the configuration switches at $FF9200
-  (TOS 3's `_SWI`: $FF); the SCC ($FF8C81-$FF8C87, since 2026-12-17
+  (TOS 3's `_SWI`: $BF since 2026-12-17, switch 7 on: a 1.44 MB drive, as
+  Hatari's; $FF before, a 720 KB one); the SCC ($FF8C81-$FF8C87, since 2026-12-17
   esp32emu's Z8530: PCLK 8 MHz, RTxC 3.672 MHz, timed by the bus clock,
   synced each line; its interrupt the 68030's level 5, between the MFPs'
   6 and the VBL's 4, vectored: `z8530_vector()` in the acknowledge, the
@@ -518,6 +519,26 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   monochrome detect, the monitor is $FF8006's). The DMA chip's
   $FF860E (the floppy's density) reads back as written (Hatari's; AHDI's
   Falcon SCSI code waits for its bit 3 clear, and hung on our $FF).
+- **High-density floppies** (2026-12-17, the TT and the Falcon): a track
+  of 12 or more sectors is a high-density one (`floppy.c`'s
+  `standard_track()`, `ST_TT` only: 12500 bytes a turn, 500 kbit/s, so
+  its bytes come twice as fast; the 18 of a 1.44 MB disk), and both
+  machines' drives read a track at its own density only: $FF860E's bits
+  1-0 3 for HD, 0 for DD, else the WD1772 finds no ID there (`fdc.c`'s
+  `density_matches()`, Hatari's rule; read track gives gap bytes), so TOS
+  tries the other density, as on the real machines. The TT has the
+  register too, and its switches say an HD drive (above). Formatting
+  with the HD bits writes a track's 12500 bytes. Before, an HD image's
+  18 sectors were squeezed into a DD track and read at DD speed whatever
+  the register said. The host's `ST_FDCLOG` logs the register's writes.
+  Checked with an AUTO probe on the disk itself (`hdprobe.py`, scratch:
+  a FAT12 disk with a 20 KB file over several tracks; the program reads
+  it, writes it back as A:\HDOUT.TXT and saves what it read on C:):
+  TOS 4.04 and 3.06 boot from a 1.44 MB disk and from a 720 KB one, the
+  file read and written back right on both (a script checked the copy in
+  the image's FAT); on the HD disk all 180 sector commands at density 3,
+  on the DD one all at 0 after one seek-verify failed at 3 (TOS 4 tries
+  HD first); sdltt the same on both models, 99-100%.
 - **The DSP56001** (2026-12-17, `falcon_dsp.c`): esp32emu's `dsp56k`
   (the Indigo's core) as the Falcon wires it: its clock the 68030's
   oscillator, 4 DSP clocks a bus cycle (32 MHz, 16 MIPS at most), run up
@@ -1221,7 +1242,8 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   with an ST running). The written sectors' table grows as they come (32
   entries, doubled as needed, 2048 at most): it was 24 KB at every insert,
   and a Pasti disk in a drive at Start left the MaTouch's runtime no room
-  for its touch task (esp32emu's lessons). Blank disks: 720 KB, random serial.
+  for its touch task (esp32emu's lessons). Blank disks: 720 KB, random serial (on every model: the TT and the
+  Falcon read them too).
 
 ### Persistent state
 

@@ -50,7 +50,11 @@
 
 #define SECTOR              512
 #define TRACK_BYTES         6250    /* raw MFM track at 250 kbit/s */
+#ifdef ST_TT
+#define TRACK_MAX           12800   /* read track's longest (a high-density track: 12500) */
+#else
 #define TRACK_MAX           10240   /* read track's longest (Pasti's track images: 9216) */
+#endif
 #define SECTOR_MAX          1024
 
 /* Times in CPU cycles */
@@ -130,6 +134,22 @@ static bool fdc_irq, hdc_irq;
 static bool ide_irq;                /* (the Falcon's IDE drive's INTRQ on the same line: falcon_ide.c) */
 static bool scsi_irq;               /* (and its 5380's: tt_scsi.c) */
 #define GPIP5_IRQ   (fdc_irq || hdc_irq || ide_irq || scsi_irq)
+
+/* The TT's and the Falcon's density register ($FF860E: bits 1-0 3 HD, 0
+ * DD), read back as written (Hatari's; AHDI's Falcon SCSI code waits for
+ * its bit 3 clear). Their drives read a track at its own density only: a
+ * high-density one (floppy.c's, 12500 bytes a turn) with 3, a double-
+ * density one with 0, as Hatari has it; else the WD1772 finds no ID there
+ * and TOS tries the other density
+ */
+static uint16_t s_density;
+static floppy_track_t s_wrong_density;  /* (no IDs: what such a track reads as) */
+
+static bool density_matches(const floppy_track_t *t)
+{
+    bool hd = t->length > TRACK_BYTES * 3 / 2;
+    return !ST_030() || (s_density & 3) == (hd ? 3 : 0);
+}
 #else
 #define GPIP5_IRQ   (fdc_irq || hdc_irq)
 #endif
@@ -469,8 +489,27 @@ static const floppy_track_t *head_track(void)
     if (fdc.drive < 0 || !floppy_present(fdc.drive)) {
         return NULL;
     }
+#ifdef ST_TT
+    const floppy_track_t *t = floppy_track(fdc.drive, fdc.head[fdc.drive], fdc.side);
+    if (t != NULL && !density_matches(t)) {
+        s_wrong_density.length = t->length;
+        return &s_wrong_density;
+    }
+    return t;
+#else
     return floppy_track(fdc.drive, fdc.head[fdc.drive], fdc.side);
+#endif
 }
+
+#ifdef ST_TT
+/* The image's own picture of the track under the head, 0 if none (or read
+ * at the other density: then one made from no IDs, gap bytes)
+ */
+static int track_image(const floppy_track_t *t)
+{
+    return t == &s_wrong_density ? 0 : floppy_track_image(fdc.drive, buffer, TRACK_MAX);
+}
+#endif
 
 /* Read or write sector from `after`: the time to the command's event, the
  * sector's data field gone by (fdc.found) or the WD1772 giving up
@@ -744,7 +783,11 @@ static int build_track(const floppy_track_t *t)
  */
 static void plan_track_dma(const floppy_track_t *t)
 {
+#ifdef ST_TT
+    int len = track_image(t);
+#else
     int len = floppy_track_image(fdc.drive, buffer, TRACK_MAX);
+#endif
     fdc.size = len > 0 ? len : build_track(t);
     fdc.blocks = (fdc.size + 15) / 16;
     fdc.blocks_done = 0;
@@ -766,7 +809,11 @@ static void read_track_event(void)
         finish();
         return;
     }
+#ifdef ST_TT
+    int len = track_image(t);
+#else
     int len = floppy_track_image(fdc.drive, buffer, TRACK_MAX);
+#endif
     if (len == 0) {
         len = build_track(t);
     }
@@ -791,8 +838,15 @@ static void write_track_event(void)
         return;
     }
     int len = 0;
+#ifdef ST_TT
+    /* (a high-density track, written with $FF860E's HD bits: twice the bytes) */
+    int track_bytes = ST_030() && (s_density & 3) == 3 ? 2 * TRACK_BYTES : TRACK_BYTES;
+    while (len < track_bytes) {
+        int chunk = track_bytes - len < SECTOR ? track_bytes - len : SECTOR;
+#else
     while (len < TRACK_BYTES) {
         int chunk = TRACK_BYTES - len < SECTOR ? TRACK_BYTES - len : SECTOR;
+#endif
         if (!fdc_dma_from_ram(buffer + len, chunk)) {
             break;
         }
@@ -1082,15 +1136,12 @@ int fdc_dma_sectors(void)
     return fdc.sector_count;
 }
 
-/* The Falcon's density register ($FF860E: bits 1-0 3 HD, 0 DD), read back
- * as written (Hatari's; AHDI's Falcon SCSI code waits for its bit 3 clear) */
-static uint16_t s_density;
 #endif
 
 uint8_t fdc_read(uint32_t a)
 {
 #ifdef ST_TT
-    if (ST_FALCON() && (a == 0xFF860E || a == 0xFF860F)) {
+    if (ST_030() && (a == 0xFF860E || a == 0xFF860F)) {
         return a & 1 ? (uint8_t)s_density : (uint8_t)(s_density >> 8);
     }
 #endif
@@ -1125,8 +1176,12 @@ uint8_t fdc_read(uint32_t a)
 void fdc_write(uint32_t a, uint8_t v)
 {
 #ifdef ST_TT
-    if (ST_FALCON() && (a == 0xFF860E || a == 0xFF860F)) {
+    if (ST_030() && (a == 0xFF860E || a == 0xFF860F)) {
         s_density = a & 1 ? (uint16_t)((s_density & 0xFF00) | v) : (uint16_t)((s_density & 0x00FF) | (v << 8));
+        if (st_debug_fdc) {
+            ST_LOGI("FDC density $%04X, frame %u PC $%06X", s_density, (unsigned)st.frames,
+                    (unsigned)(m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF));
+        }
         return;
     }
 #endif

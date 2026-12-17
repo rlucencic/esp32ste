@@ -695,9 +695,20 @@ static void make_id(uint8_t *id, int track, int side, int sector, int size)
 /* Sectors 1..count as TOS formats a track */
 static void standard_track(track_cache_t *c, int track, int side, int count)
 {
+#ifdef ST_TT
+    /* 12 sectors or more don't fit a double-density track: a high-density
+     * one, twice the bytes a turn (500 kbit/s), as a 1.44 MB disk's 18 (the
+     * TT's and the Falcon's drives; fdc.c reads it at that density only)
+     */
+    int length = count >= 12 ? 2 * TRACK_BYTES : TRACK_BYTES;
+    int spacing = count <= 10 ? SECTOR_SPACING : (length - TRACK_GAP) / count;
+    c->t.count = count;
+    c->t.length = length;
+#else
     int spacing = count <= 10 ? SECTOR_SPACING : (TRACK_BYTES - TRACK_GAP) / count;
     c->t.count = count;
     c->t.length = TRACK_BYTES;
+#endif
     for (int i = 0; i < count; i++) {
         floppy_sector_t *s = &c->t.sector[i];
         make_id(s->id, track, side, i + 1, 2);
