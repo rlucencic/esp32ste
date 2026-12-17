@@ -474,7 +474,23 @@ original code, not a rewritten one.
   1.19 snapshot's below): `ifconfig rle0 addr 192.0.2.15 netmask
   255.255.255.0 up`, `route add default rle0 gw 192.0.2.2`, `ping -c 3
   192.0.2.2`: ARP answered, three echo replies (5-30 ms), the host's
-  `ST_NET`. Not tried: STinG.
+  `ST_NET`. **STinG** (2026-12-17, sdltt's TODO item 7): STinG 1.06
+  (the TCE Falcon CD's) has no driver for the LAN card, only serial
+  links, so it goes over SLIP on a serial line into the same usernet
+  (esp32emu's SLIP line; the host's `ST_SLIP=modem1`): TOS 3.06 with
+  HSMODEM A07's DRVIN.PRG and MFP.PRG and STING.PRG in AUTO, XControl
+  (the German one, the same CD) with STinG's two CPXs (Internals:
+  Active; Port Setup: Modem 1, Active, IP 192.0.2.15, MTU 1500, SLIP,
+  Reload Routing Table), ROUTE.TAB `0.0.0.0 0.0.0.0 Modem 1 0.0.0.0`,
+  all by scripted mouse and keys: STinG's PING to 192.0.2.2 "5 packets
+  sent, 5 received; 0 % lost". Without HSMODEM, STinG bombs (two, a bus
+  error at $FFFB33) at its first packet: SERIAL.STX calls TOS 3.06's
+  Modem 1 output routine through Bconmap's table and keeps a pointer in
+  A2 across the call, and the routine (the real ROM's, $E0241E) loads
+  $FFFFFA01 into A2: a real TT does the same (STinG's notes lean on
+  HSMODEM). FreeMiNT 1.19's `slattach` on /dev/ttyS0 brings sl0 up but
+  sends nothing, here and in Hatari 2.6.1's TT alike (its MFP driver
+  never writes the transmit register): not a test for it.
 - `tt_rtc.c` (2026-12-17, after esp32pc's `rtc.c`): the MC146818 at
   $FF8961/$FF8963. The time is the host's plus an offset that setting it
   moves (TOS 3.06 raises SET in B, writes binary 24-hour fields with the
@@ -547,7 +563,10 @@ original code, not a rewritten one.
   `build-tt/`): `ST_MODEL=tt` (the default there), `ST_TTRAM=<MB>` (4),
   `ST_NET=1` or `<port>:<the TT's port>[,...]` (the LAN card's cable:
   esp32emu's usernet as sdltt has it, 192.0.2.0/24, its clock the emulated
-  one; `ST_NET_LOG=1` prints each frame's kind, addresses and ports). Its
+  one; `ST_NET_LOG=1` prints each frame's kind, addresses and ports),
+  `ST_SLIP=<modem1|serial1|modem2|serial2>[:<port>:<the TT's port>,...]`
+  (that serial line as a SLIP link into a usernet of its own, the same
+  addresses; Modem 1's carrier on), `ST_PCLOG` prints A0-A6 too. Its
   bus error log gives the 68030's 32-bit addresses (a TT-RAM PC came out
   as its low 24 bits: $1050700 read as $050700, in freed ST-RAM). The
   Makefile has the TT objects depend on esp32emu's chips' headers too: a

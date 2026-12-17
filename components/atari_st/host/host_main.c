@@ -119,8 +119,8 @@ void m68k_host_instruction(unsigned int pc)
                (unsigned long)vec_frame_now, pc);
     }
 
-    /* ST_PCLOG=<pc hex>:<frame>: the line, the cycle in it and D0-D7 each time pc is
-     * reached after that frame */
+    /* ST_PCLOG=<pc hex>:<frame>: the line, the cycle in it, D0-D7 and A0-A6
+     * each time pc is reached after that frame */
     static uint32_t pclog_pc = 1;
     static int pclog_after;
     if (pclog_pc == 1) {
@@ -132,6 +132,10 @@ void m68k_host_instruction(unsigned int pc)
         printf("-- $%06x frame %lu line %d cycle %d:", pc, (unsigned long)vec_frame_now, st.line,
                st_bus_cycle_in_line());
         for (int r = M68K_REG_D0; r <= M68K_REG_D7; r++) {
+            printf(" %x", m68k_get_reg(NULL, r));
+        }
+        printf("  a");
+        for (int r = M68K_REG_A0; r <= M68K_REG_A6; r++) {
             printf(" %x", m68k_get_reg(NULL, r));
         }
         uint32_t sp = m68k_get_reg(NULL, M68K_REG_A7);
@@ -444,8 +448,21 @@ static void drain_audio(void)
 }
 
 #ifdef ST_TT
+/* ST_SLIP=<line>[:<port>:<the TT's port>,...]: a serial line (modem1,
+ * serial1, modem2, serial2) on esp32emu's usernet as a SLIP link (STinG,
+ * MiNT-Net's slattach), the same network as ST_NET's (the guest at
+ * 192.0.2.15, the gateway .2, DNS .3)
+ */
+enum { SLIP_NONE, SLIP_MFP, SLIP_SCC };
+static usernet_t *s_slip;
+static int s_slip_kind, s_slip_channel;
+
 static void scc_out(int channel, uint8_t byte)
 {
+    if (s_slip && s_slip_kind == SLIP_SCC && channel == s_slip_channel) {
+        usernet_slip_from_guest(s_slip, byte);
+        return;
+    }
     printf("SCC %c out: $%02x '%c'\n", channel ? 'B' : 'A', byte, byte >= 32 && byte < 127 ? byte : '.');
 }
 
@@ -472,6 +489,10 @@ static void scc_in(uint32_t frame)
 static void mfp_out(int line, uint8_t byte)
 {
     extern uint64_t st_bus_now(void);       /* (the core's: when the last bit went) */
+    if (s_slip && s_slip_kind == SLIP_MFP && line == s_slip_channel) {
+        usernet_slip_from_guest(s_slip, byte);
+        return;
+    }
     printf("%s out: $%02x '%c' at bus cycle %llu\n", line ? "Serial 1" : "Modem 1", byte,
            byte >= 32 && byte < 127 ? byte : '.', (unsigned long long)st_bus_now());
 }
@@ -537,24 +558,57 @@ static void net_msg(void *ctx, const char *text)
     printf("usernet: %s\n", text);
 }
 
+/* <port>:<the TT's port>[,...] into a usernet's forwards */
+static void net_forwards(usernet_config_t *nc, const char *p, const char *what)
+{
+    while (p && *p && nc->nfwd < USERNET_FORWARDS) {
+        unsigned h, g;
+        if (sscanf(p, "%u:%u", &h, &g) != 2 || !h || h > 65535 || !g || g > 65535) {
+            fprintf(stderr, "%s: %s: not <port>:<the TT's port>[,...]\n", what, p);
+            break;
+        }
+        nc->fwd[nc->nfwd].host_port = (uint16_t)h;
+        nc->fwd[nc->nfwd++].guest_port = (uint16_t)g;
+        p = strchr(p, ',');
+        p = p ? p + 1 : NULL;
+    }
+}
+
+static void slip_start(void)
+{
+    static const struct { const char *name; int kind, channel; } lines[] = {
+        { "modem1", SLIP_MFP, 0 }, { "serial1", SLIP_MFP, 1 }, { "modem2", SLIP_SCC, 1 }, { "serial2", SLIP_SCC, 0 },
+    };
+    const char *spec = getenv("ST_SLIP");
+    if (!spec) {
+        return;
+    }
+    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        size_t n = strlen(lines[i].name);
+        if (strncmp(spec, lines[i].name, n) == 0 && (spec[n] == 0 || spec[n] == ':')) {
+            s_slip_kind = lines[i].kind;
+            s_slip_channel = lines[i].channel;
+            usernet_config_t nc = { .loopback_only = true, .log = net_msg };
+            net_forwards(&nc, spec[n] == ':' ? spec + n + 1 : NULL, "ST_SLIP");
+            s_slip = usernet_new(&nc);
+            if (!s_slip) {
+                fprintf(stderr, "ST_SLIP: usernet couldn't start\n");
+            }
+            return;
+        }
+    }
+    fprintf(stderr, "ST_SLIP: %s: not modem1, serial1, modem2 or serial2[:<port>:<the TT's port>,...]\n", spec);
+}
+
 static void net_start(void)
 {
+    slip_start();
     const char *spec = getenv("ST_NET");
     if (!spec) {
         return;
     }
     usernet_config_t nc = { .loopback_only = true, .log = net_msg };
-    for (const char *p = strchr(spec, ':') ? spec : NULL; p && *p && nc.nfwd < USERNET_FORWARDS;) {
-        unsigned h, g;
-        if (sscanf(p, "%u:%u", &h, &g) != 2 || !h || h > 65535 || !g || g > 65535) {
-            fprintf(stderr, "ST_NET: %s: not <port>:<the TT's port>[,...]\n", p);
-            break;
-        }
-        nc.fwd[nc.nfwd].host_port = (uint16_t)h;
-        nc.fwd[nc.nfwd++].guest_port = (uint16_t)g;
-        p = strchr(p, ',');
-        p = p ? p + 1 : NULL;
-    }
+    net_forwards(&nc, strchr(spec, ':') ? spec : NULL, "ST_NET");
     s_net = usernet_new(&nc);
     if (!s_net) {
         fprintf(stderr, "ST_NET: usernet couldn't start\n");
@@ -567,6 +621,18 @@ static void net_start(void)
 /* Each frame: the sockets and timers, then the frames the card has room for */
 static void net_frame(uint32_t frame)
 {
+    if (s_slip) {                           /* (the line's bytes as its receiver takes them) */
+        int b;
+        usernet_poll(s_slip, frame * 20u);
+        while ((b = usernet_slip_peek(s_slip)) >= 0 &&
+               (s_slip_kind == SLIP_MFP ? st_tt_mfp_receive(s_slip_channel, (uint8_t)b)
+                                        : st_tt_scc_receive(s_slip_channel, (uint8_t)b))) {
+            usernet_slip_pop(s_slip);
+        }
+        if (s_slip_kind == SLIP_MFP && s_slip_channel == 0) {
+            st_tt_modem1_carrier(true);     /* (each frame: a reset puts the MFP's lines back) */
+        }
+    }
     if (!s_net) {
         return;
     }
