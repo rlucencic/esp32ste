@@ -162,7 +162,8 @@ void st_update_irq(void)
     bool mfp_level = mfp_irq() || (tt && ttmfp_irq()) ||   /* (both MFPs at 6) */
                      (ST_FALCON() && falcon_dsp_irq());   /* (the Falcon's DSP at 6 too) */
     int level = mfp_level ? ST_IRQ_MFP :
-                ST_030() && tt_scc_irq() ? ST_IRQ_SCC :    /* (the TT's and the Falcon's SCC at 5) */
+                ST_030() && (tt_scc_irq() || (tt && tt_vme_irq())) ? ST_IRQ_SCC :   /* (the SCC at 5; the TT's
+                                                                    VME card's IRQ 5) */
 #else
     int level = mfp_irq() ? ST_IRQ_MFP :
 #endif
@@ -308,7 +309,7 @@ static int int_ack(int level)
         break;
 #ifdef ST_TT
     case ST_IRQ_SCC: {
-        int v = tt_scc_ack();
+        int v = tt_scc_irq() || st.model != ST_MODEL_TT ? tt_scc_ack() : tt_vme_ack();  /* (the SCC first) */
         vector = v >= 0 ? v : (int)M68K_INT_ACK_AUTOVECTOR;
         break;
     }
@@ -881,6 +882,9 @@ void st_run_frame(void)
         if (ST_030()) {
             tt_rtc_line(st.line_bus);
             tt_scc_line(st.line_bus);
+        }
+        if (st.model == ST_MODEL_TT) {
+            tt_vme_line(st.line_bus);
         }
         if (ST_FALCON()) {
             falcon_snd_advance(st.line_bus);    /* (the sound matrix's slots, the DSP) */

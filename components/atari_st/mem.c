@@ -12,7 +12,7 @@
  *
  * The TT (ST_TT builds: a 68030's 32-bit addresses): TT-RAM from
  * $01000000, the 24-bit space above again at $FF000000-$FFFFFFFF, bus
- * errors between (VME's $FE000000 too: no card); words and longs at odd
+ * errors between (VME's $FE000000: tt_vme.c's LAN card); words and longs at odd
  * addresses, which the 68030 allows, a byte at a time
  */
 #ifdef ST_TT
@@ -107,6 +107,14 @@ static uint8_t slow_read8(uint32_t a)
     }
 #ifdef ST_TT
     if (a > 0xFFFFFF) {
+        uint8_t vb;
+        if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
+            if (!tt_vme_read8(a, &vb)) {
+                st_bus_error(a, false);
+                return 0xFF;
+            }
+            return vb;
+        }
         uint8_t *mem;
         int64_t r = tt_address(a, &mem, false);
         if (r < 0) {
@@ -173,6 +181,14 @@ static uint16_t slow_read16(uint32_t a)
     }
 #ifdef ST_TT
     if (a > 0xFFFFFF) {
+        uint16_t vw;
+        if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
+            if (!tt_vme_read16(a, &vw)) {
+                st_bus_error(a, false);
+                return 0xFFFF;
+            }
+            return vw;
+        }
         uint8_t *mem;
         int64_t r = tt_address(a, &mem, false);
         if (r < 0) {
@@ -235,6 +251,12 @@ static void slow_write8(uint32_t a, uint8_t v)
     }
 #ifdef ST_TT
     if (a > 0xFFFFFF) {
+        if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
+            if (!tt_vme_write8(a, v)) {
+                st_bus_error(a, true);
+            }
+            return;
+        }
         uint8_t *mem;
         int64_t r = tt_address(a, &mem, true);
         if (r < 0) {
@@ -294,6 +316,12 @@ static void slow_write16(uint32_t a, uint16_t v)
     }
 #ifdef ST_TT
     if (a > 0xFFFFFF) {
+        if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
+            if (!tt_vme_write16(a, v)) {
+                st_bus_error(a, true);
+            }
+            return;
+        }
         uint8_t *mem;
         int64_t r = tt_address(a, &mem, true);
         if (r < 0) {

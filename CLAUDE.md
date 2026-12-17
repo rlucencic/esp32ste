@@ -278,8 +278,7 @@ original code, not a rewritten one.
   as programs size the chip; an AUTO probe's FSAVE -(a7)/FRESTORE (a7)+
   saw that and FMUL still multiplied. TOS 3.06's `_FPU` cookie is
   $00020000, "a 68881 or 68882", whichever: its probe runs one FPU
-  instruction, $E00460), no VME card (its spaces bus errors, the SCU's
-  VME masks registers only), no blitter (the TT has none: TOS 3.06 probes
+  instruction, $E00460), a VME card: Riebl's LAN card (below, `tt_vme.c`), no blitter (the TT has none: TOS 3.06 probes
   $FF8A00 and gets its bus error). At reset TT-RAM's `ramtop` ($5A4) and
   `ramvalid` ($5A8 = $1357BD13) as after a warm reset, as ST-RAM's
   `memvalid`: TOS takes the size without probing. **Memory sizes**
@@ -443,6 +442,36 @@ original code, not a rewritten one.
   into the cartridge's call), so GEMDOS loads it into TT-RAM as a real
   TT does (mode 5 had put everything in ST-RAM; GEMBench's "Ran from
   ALT-RAM" needs it).
+- **The VME bus and a LAN card** (2026-12-17, sdltt's TODO item 7,
+  `tt_vme.c`, the TT only): Riebl's VME LAN card, an AMD Am7990 LANCE
+  (esp32emu's `am7990`, moved there from esp32sun) with 64 KB of RAM of
+  its own, all the LANCE sees; its map as FreeMiNT's LANCE driver has it
+  for the TT (RIEBLTT.XIF, read as a hardware reference only): the
+  LANCE's data and address ports at $FE00FFF0/$FE00FFF2, the RAM at
+  $FE010000 (battery backed: the Ethernet address 00:00:36:04:54:54 in
+  the initialization block's place, the driver checks Riebl's four
+  bytes; its last byte the vector the card answers its acknowledge
+  with), the rest of the VME spaces bus errors (`mem.c`'s slow paths).
+  Its interrupt is VME IRQ 5: the 68030's level 5 while the SCU's VME
+  mask has bit 5 (TOS 3.06 writes $40, then sets bit 5: $60), acknowledged
+  after the SCC. The cable is the front end's (`st_tt_lan_tx()`,
+  `st_tt_lan_receive()`: sdltt's usernet, a NAT, 192.0.2.0/24); without
+  one the LANCE has no transceiver. Checked with an AUTO probe
+  (`lanprobe.py`, scratch, programming the LANCE as the driver does): an
+  init block and one-entry rings in the card's RAM, INIT (IDON), a 32-byte
+  frame to the card's own address through internal loopback received
+  whole with its CRC, the descriptors handed back; with INEA its
+  interrupt through vector $50 once, the handler's clear taking it down;
+  in sdltt an ARP request for 192.0.2.2 answered by usernet's gateway
+  into the receive ring. And FreeMiNT 1.18.0 (its release's MINT030.PRG,
+  inet4.xdd and riebltt.xif on a 1.44 MB floppy) boots to its shell and
+  its driver finds the card: "AM7990: driver v1.2 (rle0) for RIEBL VME
+  (TT) (00:00:36:04:54:54)". FreeMiNT hadn't started on the TT before:
+  esp32emu's Musashi ran a 68040's CINVA ($F418, FreeMiNT's CPU probe)
+  as nothing on a 68030, so FreeMiNT took it for a 68040, ran `movec tc`
+  and crashed into TOS's handler (Musashi's patch 0033: line 1111 for
+  coprocessors 2-7). Not tried: MiNTnet's tools (ifconfig, ping) over it,
+  STinG.
 - `tt_rtc.c` (2026-12-17, after esp32pc's `rtc.c`): the MC146818 at
   $FF8961/$FF8963. The time is the host's plus an offset that setting it
   moves (TOS 3.06 raises SET in B, writes binary 24-hour fields with the

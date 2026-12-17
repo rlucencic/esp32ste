@@ -424,6 +424,17 @@ void tt_scc_reset(void);
 void tt_scc_line(uint64_t bus_now);
 bool tt_scc_irq(void);
 int tt_scc_ack(void);                       /* the vector, -1: the autovector */
+bool tt_scu_vme_mask(int level);            /* the SCU's VME interrupt mask ($FF8E0D) lets the level through */
+/* tt_vme.c: the VME bus and its LAN card ($FE000000-$FEFFFFFF; false:
+ * a bus error) */
+void tt_vme_reset(void);
+void tt_vme_line(uint64_t bus_now);
+bool tt_vme_irq(void);
+int tt_vme_ack(void);
+bool tt_vme_read8(uint32_t a, uint8_t *v);
+bool tt_vme_read16(uint32_t a, uint16_t *v);
+bool tt_vme_write8(uint32_t a, uint8_t v);
+bool tt_vme_write16(uint32_t a, uint16_t v);
 #endif
 
 #ifdef ST_TT

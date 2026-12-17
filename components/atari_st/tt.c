@@ -497,6 +497,11 @@ bool tt_scc_irq(void)
     return s_scc_irq;
 }
 
+bool tt_scu_vme_mask(int level)
+{
+    return (tt.scu[(0xFF8E0D - 0xFF8E01) >> 1] >> level) & 1;
+}
+
 /* The interrupt acknowledge: the SCC's vector (status in it as WR9 asks),
  * the autovector if WR9 says no vector
  */

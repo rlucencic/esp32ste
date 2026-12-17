@@ -529,6 +529,22 @@ void st_tt_modem1_carrier(bool on);
  */
 void st_tt_midi_tx(void (*tx)(uint8_t byte));
 bool st_tt_midi_receive(uint8_t byte);
+
+/* The TT's VME LAN card (Riebl's, an Am7990 LANCE: tt_vme.c): the cable.
+ * st_tt_lan_tx() gives each frame the machine sends (destination first, no
+ * CRC; none set: no transceiver, so no carrier); st_tt_lan_receive() offers
+ * one from the cable: taken, dropped (as a real cable loses it: the
+ * receiver off, the address filter's), or busy (no buffer of the
+ * machine's free yet: offer it again later)
+ */
+enum { ST_LAN_TAKEN, ST_LAN_DROPPED, ST_LAN_BUSY };
+void st_tt_lan_tx(void (*tx)(const uint8_t *frame, int len));
+int st_tt_lan_receive(const uint8_t *frame, int len);
+typedef struct {
+    uint8_t mac[6];                         /* the card's Ethernet address */
+    bool running;                           /* its LANCE's receiver or transmitter on */
+} st_tt_lan_status_t;
+void st_tt_lan_status(st_tt_lan_status_t *s);
 #endif
 
 #ifdef ST_TT
