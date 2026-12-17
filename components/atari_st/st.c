@@ -303,7 +303,7 @@ static int int_ack(int level)
 #ifdef ST_TT
     case ST_IRQ_SCC: {
         int v = tt_scc_ack();
-        vector = v >= 0 ? v : M68K_INT_ACK_AUTOVECTOR;
+        vector = v >= 0 ? v : (int)M68K_INT_ACK_AUTOVECTOR;
         break;
     }
 #endif
