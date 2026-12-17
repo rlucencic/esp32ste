@@ -70,15 +70,18 @@ void m68k_host_instruction(unsigned int pc)
 
     ring[ring_pos++ % RING_SIZE] = pc;
 
-    /* ST_STOP=<pc hex>[:<after frame>]: on reaching pc, show how we got there and exit */
-    static uint32_t stop_pc = 1;
+    /* ST_STOP=<pc hex>[-<end hex>][:<after frame>]: on reaching pc (or the
+     * first pc in the range: a jump into data), show how we got there and exit */
+    static uint32_t stop_pc = 1, stop_end;
     static int stop_after;
     if (stop_pc == 1) {
         const char *e = getenv("ST_STOP");
-        stop_pc = e ? strtoul(e, NULL, 16) : 0;
+        char *end = NULL;
+        stop_pc = e ? strtoul(e, &end, 16) : 0;
+        stop_end = end && *end == '-' ? strtoul(end + 1, NULL, 16) : stop_pc;
         stop_after = e && strchr(e, ':') ? atoi(strchr(e, ':') + 1) : 0;
     }
-    if (stop_pc && pc == stop_pc && (int)vec_frame_now > stop_after) {
+    if (stop_pc && pc >= stop_pc && pc <= stop_end && (int)vec_frame_now > stop_after) {
         printf("-- reached $%06x at frame %lu after:\n", pc, (unsigned long)vec_frame_now);
         for (uint32_t i = ring_pos - 80; i != ring_pos; i++) {
             disassemble(ring[i % RING_SIZE], 1);

@@ -94,6 +94,7 @@ static struct {
     uint32_t dma_addr, dma_count;
     uint8_t dma_ctrl;
     uint8_t residue[4];
+    uint8_t lanes;                      /* the residue's lanes a transfer in has filled */
 } n = { .cur = -1 };
 
 /* ---- the images ---------------------------------------------------------- */
@@ -445,6 +446,39 @@ static void falcon_dma_run(void)
     irq_update();
 }
 
+/* Bytes in from the bus as the TT's DMA controller writes them (the TT030
+ * Hardware Reference Manual's 11.6.1): into the lanes of the long the
+ * pointer is in, a long written once its last lane comes; a transfer's
+ * last bytes short of a long stay in the residue ($FF8710-$FF8713) for the
+ * driver to merge (AHDI 6 does; written at once, its merge put stale
+ * residue bytes over a transfer's end: FreeMiNT, loaded from a SCSI disk
+ * into TT-RAM, had a relocated word broken) */
+static void dma_in(const uint8_t *buf, uint32_t k)
+{
+    for (uint32_t i = 0; i < k; i++) {
+        int lane = n.dma_addr & 3;
+        if (lane == 0 && n.lanes == 0 && k - i >= 4) {
+            uint32_t whole = (k - i) & ~3u;
+            st_ram_write(n.dma_addr, buf + i, whole);
+            n.dma_addr += whole;
+            i += whole - 1;
+            continue;
+        }
+        n.residue[lane] = buf[i];
+        n.lanes |= 1 << lane;
+        if (lane == 3) {
+            uint32_t base = n.dma_addr & ~3u;
+            for (int l = 0; l < 4; l++) {
+                if (n.lanes & (1 << l)) {
+                    st_ram_write(base + l, &n.residue[l], 1);
+                }
+            }
+            n.lanes = 0;
+        }
+        n.dma_addr++;
+    }
+}
+
 static void dma_run(void)
 {
     if (ST_FALCON()) {
@@ -475,8 +509,7 @@ static void dma_run(void)
                 n.req = false;
                 target_next();
             }
-            st_ram_write(n.dma_addr, buf, k);
-            n.dma_addr += k;
+            dma_in(buf, k);
             n.dma_count -= k;
         }
     }
@@ -618,6 +651,7 @@ static void dmac_write(uint32_t a, uint8_t v)
     if (a >= 0xFF8701 && a <= 0xFF8707 && (a & 1)) {
         int s = 8 * ((0xFF8707 - a) >> 1);
         n.dma_addr = (n.dma_addr & ~(0xFFu << s)) | ((uint32_t)v << s);
+        n.lanes = 0;
     } else if (a >= 0xFF8709 && a <= 0xFF870F && (a & 1)) {
         int s = 8 * ((0xFF870F - a) >> 1);
         n.dma_count = (n.dma_count & ~(0xFFu << s)) | ((uint32_t)v << s);
