@@ -15,6 +15,9 @@
  * errors between (VME's $FE000000 too: no card); words and longs at odd
  * addresses, which the 68030 allows, a byte at a time
  */
+#ifdef ST_TT
+#include <string.h>
+#endif
 #include "m68k.h"
 #include "st_internal.h"
 
@@ -46,6 +49,19 @@ static inline bool in_cart(uint32_t a)
 
 #ifdef ST_TT
 #define ADDR_NEXT(a)    (a)             /* (a 68030's addresses: 32 bits) */
+
+/* The callbacks below are the bus; the 68030's own (at the end, with the
+ * TT's memory timing and the caches) call them
+ */
+#ifndef M68K_FETCH_CALLBACKS
+#error "the TT's instruction cache needs Musashi's fetch callbacks: -DM68K_FETCH_CALLBACKS"
+#endif
+#define m68k_read_memory_8      bus_read8
+#define m68k_read_memory_16     bus_read16
+#define m68k_read_memory_32     bus_read32
+#define m68k_write_memory_8     bus_write8
+#define m68k_write_memory_16    bus_write16
+#define m68k_write_memory_32    bus_write32
 
 /* A slow path's address past the 24-bit space: TT-RAM (*mem, the offset
  * returned), the mirror at $FF000000 (the 24-bit address returned, *mem
@@ -395,6 +411,228 @@ void ST_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
     slow_write16(a, v >> 16);
     slow_write16(ADDR_NEXT(a + 2), v & 0xFFFF);
 }
+
+#ifdef ST_TT
+#undef m68k_read_memory_8
+#undef m68k_read_memory_16
+#undef m68k_read_memory_32
+#undef m68k_write_memory_8
+#undef m68k_write_memory_16
+#undef m68k_write_memory_32
+
+/* ---- The TT's memory timing and the 68030's caches (2026-12-17) ----
+ *
+ * Musashi's 68030 times instructions as its cache case (every word from
+ * the instruction cache, no wait): a real TT waits for ST-RAM (16 bits,
+ * shared with the video), TT-RAM and the ROM (32 bits), and its 68030's
+ * caches hide some of it. Each access the CPU makes is charged its
+ * memory's extra clocks here (CPU clocks, ~32 MHz), unless a cache has it:
+ * the instruction and data caches (16 lines of 4 longs each, direct
+ * mapped by address bits 4-7) kept as tags only, timing alone (data always
+ * comes from memory, so DMA never leaves them stale), as CACR says (read
+ * at each slice's start, `tt_cache_slice()`: its clear bits act then and
+ * read 0 after, as a 68030's do): enable, freeze, burst fill (TT-RAM's
+ * nybble-mode DRAM alone bursts: a line in one go), the data cache written
+ * through, a long write allocating with WA. I/O keeps its own waits
+ * (`st_io_wait()`), uncached. With the caches off the 68030 still fetches
+ * a long at a time: a fetch in the long before costs nothing. The costs
+ * were fitted to GEMBench 6.31's two real TTs (its sets TT16MED: TOS 3.06,
+ * both caches, from TT-RAM; TTNOCACH: no caches, from ST-RAM; the host's
+ * ST_TT_TIMING overrides them, ST_TT_NOCACHE the caches): ST-RAM 10 a word
+ * or a long (the fit wanted them the same), TT-RAM 5 a long and 12 a burst
+ * line, the ROM 11 a long and 5 more for an instruction (the ROM's code
+ * fitted apart from GEMBench's own ROM reads: VDI's tests). Every test
+ * then within 0.88-1.12 of both machines' times, the geometric means 0.98
+ * and 0.99 (0.42 before, everything at the cache case's speed); the two
+ * machines differ from each other by that much (RAM Access 15.3 s cached
+ * against 14.7 uncached).
+ */
+extern int m68ki_remaining_cycles;
+int st_tt_timing[TT_TIMING_N] = {
+    [TT_ST_WORD] = 10, [TT_ST_LONG] = 10, [TT_TT] = 5, [TT_TT_BURST] = 12, [TT_ROM] = 11, [TT_FETCH] = 5,
+};
+bool st_tt_no_cache;                        /* (the host's ST_TT_NOCACHE: the caches as if off) */
+
+#define CACR_EI     0x0001
+#define CACR_FI     0x0002
+#define CACR_IBE    0x0010
+#define CACR_ED     0x0100
+#define CACR_FD     0x0200
+#define CACR_DBE    0x1000
+#define CACR_WA     0x2000
+#define CACR_CLEARS 0x0C0C                  /* CI, CEI, CD, CED: they read 0 */
+
+enum { R_ST, R_TT, R_ROM, R_IO };
+static uint32_t s_icache[64], s_dcache[64]; /* a long's address | 1, by address bits 2-7 */
+static uint32_t s_cacr, s_last_fetch;
+
+void tt_cache_slice(void)
+{
+    uint32_t cacr = m68k_get_reg(NULL, M68K_REG_CACR);
+    if (cacr & CACR_CLEARS) {
+        if (cacr & 0x0008) {
+            memset(s_icache, 0, sizeof(s_icache));
+        }
+        if (cacr & 0x0800) {
+            memset(s_dcache, 0, sizeof(s_dcache));
+        }
+        cacr &= ~CACR_CLEARS;               /* (CEI and CED: an entry each, not followed) */
+        m68k_set_reg(M68K_REG_CACR, cacr);
+    }
+    s_cacr = st_tt_no_cache ? 0 : cacr;
+}
+
+static inline int region(uint32_t a)
+{
+    if (a < st.ram_size) {
+        return R_ST;
+    }
+    if (a - TT_RAM_START < st.tt_ram_size) {
+        return R_TT;
+    }
+    a &= 0xFFFFFF;
+    if (a - st.rom_base < st.rom_size) {
+        return R_ROM;
+    }
+    return a >= IO_START ? R_IO : R_ST;     /* (the cartridge, empty space: the ST's bus) */
+}
+
+static inline void wait_clocks(int clocks)
+{
+    if (st.cpu_running) {
+        m68ki_remaining_cycles -= clocks;
+    }
+}
+
+/* A long's (or a cache fill's) extra clocks from its memory */
+static inline int long_cost(int r)
+{
+    return r == R_ST ? st_tt_timing[TT_ST_LONG] : r == R_TT ? st_tt_timing[TT_TT] :
+           r == R_ROM ? st_tt_timing[TT_ROM] : 0;
+}
+
+/* Through a cache: false on a hit; on a miss the line or long filled
+ * (unless frozen) and its time charged
+ */
+static inline void cache_miss(uint32_t *cache, uint32_t a, int r, uint32_t burst, uint32_t freeze, int extra)
+{
+    uint32_t lw = (a & ~3u) | 1;
+    uint32_t *e = &cache[(a >> 2) & 63];
+    if (*e == lw) {
+        return;
+    }
+    if (!(s_cacr & freeze)) {
+        if ((s_cacr & burst) && r == R_TT) {
+            uint32_t *line = &cache[(a >> 2) & 60], base = (a & ~15u) | 1;
+            for (int i = 0; i < 4; i++) {
+                line[i] = base + 4 * i;
+            }
+            wait_clocks(st_tt_timing[TT_TT_BURST] + extra);
+            return;
+        }
+        *e = lw;
+    }
+    wait_clocks(long_cost(r) + extra);
+}
+
+/* An instruction word or PC-relative operand at a */
+static inline void fetch_time(uint32_t a)
+{
+    int r = region(a);
+    if (r == R_IO) {
+        return;
+    }
+    if (s_cacr & CACR_EI) {
+        cache_miss(s_icache, a, r, CACR_IBE, CACR_FI, r == R_ROM ? st_tt_timing[TT_FETCH] : 0);
+        return;
+    }
+    uint32_t lw = (a & ~3u) | 1;
+    if (lw != s_last_fetch) {
+        s_last_fetch = lw;
+        wait_clocks(long_cost(r) + (r == R_ROM ? st_tt_timing[TT_FETCH] : 0));
+    }
+}
+
+static inline void read_time(uint32_t a, int size)
+{
+    int r = region(a);
+    if (r == R_IO) {
+        return;
+    }
+    if (s_cacr & CACR_ED) {
+        cache_miss(s_dcache, a, r, CACR_DBE, CACR_FD, 0);   /* (a fill reads the whole long) */
+        return;
+    }
+    wait_clocks(r == R_ST && size < 4 ? st_tt_timing[TT_ST_WORD] : long_cost(r));
+}
+
+static inline void write_time(uint32_t a, int size)
+{
+    int r = region(a);
+    if (r == R_IO) {
+        return;
+    }
+    wait_clocks(r == R_ST && size < 4 ? st_tt_timing[TT_ST_WORD] : long_cost(r));
+    if ((s_cacr & (CACR_ED | CACR_WA)) == (CACR_ED | CACR_WA) && size == 4 && !(a & 3)) {
+        s_dcache[(a >> 2) & 63] = a | 1;    /* (written through; a hit just stays) */
+    }
+}
+
+unsigned int ST_HOT m68k_read_memory_8(unsigned int a)
+{
+    read_time(a, 1);
+    return bus_read8(a);
+}
+
+unsigned int ST_HOT m68k_read_memory_16(unsigned int a)
+{
+    read_time(a, 2);
+    return bus_read16(a);
+}
+
+unsigned int ST_HOT m68k_read_memory_32(unsigned int a)
+{
+    read_time(a, 4);
+    return bus_read32(a);
+}
+
+void ST_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
+{
+    write_time(a, 1);
+    bus_write8(a, v);
+}
+
+void ST_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
+{
+    write_time(a, 2);
+    bus_write16(a, v);
+}
+
+void ST_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
+{
+    write_time(a, 4);
+    bus_write32(a, v);
+}
+
+unsigned int ST_HOT m68k_fetch_memory_8(unsigned int a)
+{
+    fetch_time(a);
+    return bus_read8(a);
+}
+
+unsigned int ST_HOT m68k_fetch_memory_16(unsigned int a)
+{
+    fetch_time(a);
+    return bus_read16(a);
+}
+
+unsigned int ST_HOT m68k_fetch_memory_32(unsigned int a)
+{
+    fetch_time(a);
+    fetch_time(a + 2);                      /* (the next long's, if it crosses) */
+    return bus_read32(a);
+}
+#endif
 
 uint16_t st_peek16(uint32_t a)
 {

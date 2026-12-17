@@ -372,6 +372,46 @@ original code, not a rewritten one.
   Preferences into TT High, TT Medium and TT Low: no line changed under
   an unchanged key; sdltt headless 100%, 60.0 frames a second, the
   emulation 25% of a core (22-23% with the STE's 313 longer lines).
+- **The TT's memory timing and the 68030's caches** (2026-12-17, `mem.c`
+  under `ST_TT`, `tt_cache_slice()` from st.c at each slice's start):
+  Musashi's 68030 times instructions as the cache case (no fetch, no
+  wait), so the TT ran GEMBench 6.31 2.4 times as fast as a real one
+  (its RAM and ROM tests 3.2 times; only Integer Division, all in the
+  cache, at the real time). Each CPU access is now charged its memory's
+  extra 68030 clocks unless a cache has it: ST-RAM 10 a word or a long,
+  TT-RAM 5 a long and 12 for a burst line, the ROM 11 a long and 5 more
+  for an instruction, I/O its own waits (`st_tt_timing[]`); the
+  instruction and data caches as tags only (16 lines of 4 longs, direct
+  mapped; timing alone, the data always from memory, so DMA can't leave
+  them stale), as CACR says: enable, freeze, burst fill (TT-RAM alone
+  bursts), the data cache written through, WA allocating long writes;
+  CACR's clear bits act at the next slice and then read 0, as a 68030's
+  (TOS 3.06's $3111 read back $3919 before). Without the instruction
+  cache a fetch still brings a long. Instruction reads reach mem.c apart
+  from data through esp32emu's Musashi fetch callbacks (its patch 0029,
+  `-DM68K_FETCH_CALLBACKS`, which `mem.c` requires), and MOVEM.L to
+  -(An) writes longs now (patch 0030: it wrote two words, the 68000's
+  way, and GEMBench's RAM test paid for twice the writes). Fitted to
+  GEMBench's own reference sets from two real TTs (TT16MED: TOS 3.06,
+  both caches, running from TT-RAM; TTNOCACH: no caches, from ST-RAM),
+  run in `tt_host` by script in ST Medium (`ST_TT_TIMING=<ST word>,<ST
+  long>,<TT>,<TT burst>,<ROM>,<ROM fetch>` overrides the costs,
+  `ST_TT_NOCACHE=1` turns the caches off): every test but Float Math
+  within 0.90-1.02 of the cached machine (geometric mean 0.98) and
+  0.88-1.12 of the uncached one (0.99), against 0.28-1.00 (0.42) before;
+  the two machines differ by that much themselves (RAM Access 15.3 s
+  cached, 14.7 uncached). The cache-on to cache-off ratios came out as
+  the real ones (VDI Text 0.64 against 0.60, Blitting 0.48 against
+  0.46), so the caches' share is right, not only the level. Float Math:
+  Musashi's FPU times (TODO). Hatari 2.6.1's TT (`--machine tt
+  --cpu-exact --data-cache`) times the same loops quite differently
+  (uncached accesses much cheaper, cached code dearer): no reference
+  for this. sdltt 100%, the emulation 17% of a core (25% before: waits
+  cost no host time). For a TT-RAM program the folder drive's Pexec
+  now creates the basepage with mode 7 and the program's flags (`d1`
+  into the cartridge's call), so GEMDOS loads it into TT-RAM as a real
+  TT does (mode 5 had put everything in ST-RAM; GEMBench's "Ran from
+  ALT-RAM" needs it).
 - `tt_rtc.c` (2026-12-17, after esp32pc's `rtc.c`): the MC146818 at
   $FF8961/$FF8963. The time is the host's plus an offset that setting it
   moves (TOS 3.06 raises SET in B, writes binary 24-hour fields with the

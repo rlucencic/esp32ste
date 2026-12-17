@@ -10,8 +10,9 @@
  * host file system, everything else continues to TOS.
  *
  * Programs on C: are started with TOS's help: Pexec mode 5 creates the
- * basepage, the emulator loads and relocates the program into it, mode 6
- * runs it as the caller's own call (see native_pexec_load).
+ * basepage (the TT's mode 7, with the program's flags: TT-RAM), the
+ * emulator loads and relocates the program into it, mode 6 runs it as the
+ * caller's own call (see native_pexec_load).
  * Long host names show up as upper-case 8.3 names.
  */
 #include <ctype.h>
@@ -128,8 +129,16 @@ static const uint8_t cart_code[] = {
     0x4E, 0x73,                         /* 52 rte:   rte */
     0x2F, 0x09,                         /* 54 pexec: move.l a1,-(sp)    env */
     0x2F, 0x08,                         /* 56        move.l a0,-(sp)    cmdline */
+#ifdef ST_TT
+    /* (the TT: Pexec 7 with the program's flags, so GEMDOS takes its TPA
+     * from TT-RAM when they ask for it, as a real TT's Pexec 0 does)
+     */
+    0x2F, 0x01,                         /* 58        move.l d1,-(sp)    prgflags */
+    0x3F, 0x3C, 0x00, 0x07,             /* 5a        move.w #7,-(sp)    create basepage */
+#else
     0x42, 0xA7,                         /* 58        clr.l  -(sp)       fname */
     0x3F, 0x3C, 0x00, 0x05,             /* 5a        move.w #5,-(sp)    create basepage */
+#endif
     0x3F, 0x3C, 0x00, 0x4B,             /* 5e        move.w #$4b,-(sp)  Pexec */
     0x4E, 0x41,                         /* 62        trap   #1 */
     0x4F, 0xEF, 0x00, 0x10,             /* 64        lea    16(sp),sp */
@@ -674,6 +683,22 @@ static uint32_t rd_be32(const uint8_t *p)
 }
 
 /* Load the program into the basepage Pexec 5 created; 0 or a GEMDOS error */
+#ifdef ST_TT
+/* A program's header flags (TT-RAM load and malloc, its minimum TT-RAM),
+ * 0 if it isn't one
+ */
+static uint32_t program_flags(const char *host)
+{
+    uint8_t h[26];
+    FILE *f = fopen(host, "rb");
+    bool ok = f != NULL && fread(h, 1, sizeof(h), f) == sizeof(h) && h[0] == 0x60 && h[1] == 0x1A;
+    if (f != NULL) {
+        fclose(f);
+    }
+    return ok ? rd_be32(h + 22) : 0;
+}
+#endif
+
 static int32_t load_program(uint32_t bp)
 {
     FILE *f = fopen(hd.pexec_path, "rb");
@@ -963,6 +988,9 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
         note_file("started", host);
         m68k_set_reg(M68K_REG_A0, arg32(args, 8));
         m68k_set_reg(M68K_REG_A1, arg32(args, 12));
+#ifdef ST_TT
+        m68k_set_reg(M68K_REG_D1, program_flags(host));    /* (for Pexec 7) */
+#endif
         return PEXEC;
     }
 

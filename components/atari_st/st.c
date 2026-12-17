@@ -633,6 +633,9 @@ static void run_to(int bus)
             limit = limit > st.cycle_in_line ? limit : st.cycle_in_line + 1;
         }
         st.slice_end_bus = st.line_bus + (uint32_t)limit * (uint32_t)st.line_cycles / (uint32_t)st.cpu_line_cycles;
+#ifdef ST_TT
+        tt_cache_slice();                   /* (CACR as the slice begins: mem.c) */
+#endif
         st.cpu_running = true;
         int used = m68k_execute(limit - st.cycle_in_line);
         st.cpu_running = false;

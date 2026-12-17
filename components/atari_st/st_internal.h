@@ -363,6 +363,18 @@ uint32_t tt_line_key(int y);
 #endif
 
 #ifdef ST_TT
+/* mem.c: the TT's memory timing and the 68030's caches; the extra CPU
+ * clocks an access (ST-RAM a word or a long, TT-RAM a long, a line burst
+ * into a cache from TT-RAM, the ROM a long; an instruction fetch from the
+ * ROM more)
+ */
+enum { TT_ST_WORD, TT_ST_LONG, TT_TT, TT_TT_BURST, TT_ROM, TT_FETCH, TT_TIMING_N };
+extern int st_tt_timing[TT_TIMING_N];
+extern bool st_tt_no_cache;
+void tt_cache_slice(void);                  /* each slice's start: CACR */
+#endif
+
+#ifdef ST_TT
 /* tt_mfp.c: the TT-MFP (mfp.c again, at $FFFA81) */
 void ttmfp_reset(void);
 uint8_t ttmfp_read(uint32_t address);

@@ -582,6 +582,21 @@ int main(int argc, char **argv)
      * <frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and CTS
      */
     st_tt_mfp_tx(mfp_out);
+    /* The TT's memory timing (mem.c): ST_TT_TIMING=<ST word>,<ST long>,
+     * <TT-RAM>,<TT-RAM burst>,<ROM>,<fetch> extra clocks; ST_TT_NOCACHE=1
+     * the caches as if off
+     */
+    if (getenv("ST_TT_TIMING")) {
+        extern int st_tt_timing[];
+        const char *p = getenv("ST_TT_TIMING");
+        for (int i = 0; i < 6 && *p; i++) {
+            char *end;
+            st_tt_timing[i] = (int)strtol(p, &end, 10);
+            p = *end ? end + 1 : end;
+        }
+    }
+    extern bool st_tt_no_cache;
+    st_tt_no_cache = getenv("ST_TT_NOCACHE") != NULL;
     for (int d = 0; d < ST_SCSI_DEVICES; d++) {
         char name[16];
         snprintf(name, sizeof(name), "ST_SCSI%d", d);
