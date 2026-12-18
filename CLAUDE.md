@@ -591,6 +591,23 @@ original code, not a rewritten one.
   `ST_STOP`/`ST_RING` at TOS's crash handler ($E0121C: its own Pterm traps
   into itself before GEMDOS is up, so $380's record shows only the last
   trip) and `ST_PCLOG` at the code writing $FF8262.
+- **The mouse from a fast host** (2026-12-18, the user's: sdltt's mouse
+  wrong on Windows; `acia.c` under `ST_TT`): sdlemu hands on every SDL
+  motion event, and on Windows a relative-mode mouse reports at its
+  polling rate (1000 Hz: a packet each, 3000 bytes a second against the
+  line's 781). The IKBD queued a packet per event, its 256-byte queue
+  filled, `out_byte()` dropped bytes inside packets and TOS read the rest
+  out of step: the pointer jumped, menus opened. The relative motion is
+  summed now and a packet sent when the line is free (the queue empty),
+  as the 6301 sends what it has counted, at most 127 each way a packet;
+  a button change not yet sent goes out before the next one. Checked
+  with sdltt headless (TOS 3.06, ST Low): 100 one-pixel moves right and
+  100 left through the console at 1 kHz, the screen before and after the
+  same pixel for pixel (1359 pixels differed before: the pointer
+  elsewhere, at 300 a menu open). The ST builds still queue packets (an
+  open item for sdlste on Windows; the boards' Bluetooth mice report
+  ~100 times a second, under the line's rate): `acia.c`'s board object
+  the same as before (the MaTouch's compiler, debug info stripped).
 - Checked (2026-12-16): TOS 3.06 to its desktop with 4 MB ST-RAM and 4 MB
   TT-RAM (memory test, folder drive C:), all six resolutions chosen in Set
   Preferences and shown, TT High left again for TT Medium; sdltt at

@@ -5,7 +5,9 @@
  * Host input arrives from other tasks (Bluetooth, USB, the Tab5 Keyboard,
  * the touchpad, the console) through a queue and is turned into IKBD
  * packets on the emulation side. IKBD bytes are delivered at the real
- * 7812.5 baud pace.
+ * 7812.5 baud pace. In ST_TT builds the mouse's relative motion is summed
+ * and sent when the line is free, as the 6301 does, not queued packet by
+ * packet.
  */
 #include <string.h>
 #include <time.h>
@@ -70,6 +72,19 @@ static struct {
     bool y_at_bottom;
     bool paused;
     uint8_t buttons;            /* bit 1 left, bit 0 right (IKBD order) */
+#ifdef ST_TT
+    /* Relative mode: the motion not sent yet, and the buttons last sent.
+     * The 6301 counts the mouse's steps and sends a packet when the line is
+     * free, so a host mouse reporting more often than 7812.5 baud carries
+     * (Windows' at 1000 Hz: 3000 bytes a second against 781) is summed.
+     * Queued as packets, it filled the output queue, out_byte() dropped
+     * bytes inside packets and TOS read the rest out of step: the pointer
+     * jumped, menus opened (2026-12-18, sdltt on Windows). The ST builds
+     * queue them still: an open item for sdlste and the boards
+     */
+    int rel_dx, rel_dy;
+    uint8_t rel_buttons;
+#endif
     int abs_x, abs_y, abs_max_x, abs_max_y;
     uint8_t joystick[2];
 
@@ -174,6 +189,26 @@ static int clamp8(int v)
     return v < -128 ? -128 : v > 127 ? 127 : v;
 }
 
+#ifdef ST_TT
+/* One relative packet: the buttons and what has moved since the last (at
+ * most 127 each way, the rest in the next ones); whole packets only, so
+ * with no room for one it waits
+ */
+static void send_rel_packet(void)
+{
+    if ((uint16_t)(ikbd.out_head - ikbd.out_tail) > OUT_QUEUE_SIZE - 3) {
+        return;
+    }
+    int px = clamp8(ikbd.rel_dx), py = clamp8(ikbd.rel_dy);
+    out_byte(0xF8 | ikbd.buttons);
+    out_byte(px);
+    out_byte(py);
+    ikbd.rel_dx -= px;
+    ikbd.rel_dy -= py;
+    ikbd.rel_buttons = ikbd.buttons;
+}
+#endif
+
 static uint8_t bcd(int v)
 {
     return ((v / 10) << 4) | (v % 10);
@@ -203,6 +238,17 @@ static void handle_event(const input_event_t *ev)
         break;
 
     case EV_MOUSE: {
+#ifdef ST_TT
+        if (ikbd.mouse_mode == MOUSE_RELATIVE) {
+            if (ev->value != ikbd.buttons && ikbd.buttons != ikbd.rel_buttons) {
+                send_rel_packet();      /* the change before this one not sent yet: first */
+            }
+            ikbd.buttons = ev->value;
+            ikbd.rel_dx += ev->dx;
+            ikbd.rel_dy += ikbd.y_at_bottom ? -ev->dy : ev->dy;
+            break;                      /* sent by acia_advance() when the line is free */
+        }
+#endif
         ikbd.buttons = ev->value;
         if (ikbd.mouse_mode == MOUSE_RELATIVE) {
             int dx = ev->dx;
@@ -262,6 +308,10 @@ static void ikbd_reset(void)
     ikbd.y_at_bottom = false;
     ikbd.paused = false;
     ikbd.buttons = 0;
+#ifdef ST_TT
+    ikbd.rel_dx = ikbd.rel_dy = 0;
+    ikbd.rel_buttons = 0;
+#endif
     ikbd.abs_x = ikbd.abs_y = 0;
     ikbd.abs_max_x = 320;
     ikbd.abs_max_y = 200;
@@ -343,7 +393,13 @@ static void run_command(const uint8_t *c)
             out_byte(0xF1);     /* reset complete, firmware version */
         }
         break;
-    case 0x08: ikbd.mouse_mode = MOUSE_RELATIVE; break;
+    case 0x08:
+        ikbd.mouse_mode = MOUSE_RELATIVE;
+#ifdef ST_TT
+        ikbd.rel_dx = ikbd.rel_dy = 0;      /* (nothing from before to send) */
+        ikbd.rel_buttons = ikbd.buttons;
+#endif
+        break;
     case 0x09:
         ikbd.mouse_mode = MOUSE_ABSOLUTE;
         ikbd.abs_max_x = (c[1] << 8) | c[2];
@@ -478,6 +534,12 @@ void acia_advance(int cpu_cycles)
         tail++;
     }
     __atomic_store_n(&ev_tail, tail, __ATOMIC_RELEASE);
+#ifdef ST_TT
+    if (ikbd.mouse_mode == MOUSE_RELATIVE && ikbd.out_head == ikbd.out_tail &&
+        (ikbd.rel_dx || ikbd.rel_dy || ikbd.buttons != ikbd.rel_buttons)) {
+        send_rel_packet();              /* the line free: what has moved since the last */
+    }
+#endif
 
     if (ikbd.out_delay > 0) {
         ikbd.out_delay -= cpu_cycles;
