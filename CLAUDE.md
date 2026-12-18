@@ -1884,6 +1884,15 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   boot image on device 1 alone, or an image TOS can't boot, costs 10 s; on
   device 0 a driver boots at once. TOS 2.06's spin-up wait asks no drive at
   all (the memory test, then a bar until 80 s, a key skips it).
+- **AHDI 6.061 booted from ACSI 1 with no unit 0 crashes, in Hatari too**
+  (2026-12-18): the Pi's 32 MB AHDI disk (`st/EMPTY0001.IMG`) on ACSI 1
+  alone, an STE with TOS 2.06 and 1 MB: "Unit 0 - Not responding",
+  "BOOTLOADED", four bombs, then a double bus fault (the supervisor stack
+  $4E7340xx, halted at $E0FBBA). Hatari 2.6.1 (its Windows build, `--acsi
+  1=...`, a breakpoint `b pc = $e0fbba && a7 > $400000`) the same screen,
+  the same A0 and D0 there; on ACSI 0 both boot to the desktop. The
+  driver's, not ours: put a boot disk on ACSI 0. (Found when sdltt's disks
+  shared sdlste's settings section: sdltt's CLAUDE.md, `ttdisks`.)
 - **Atari hard disk partitions have 16-bit FATs whatever their size**: the
   HDDRIVER demo's 1215-sector partition says "FAT12" in its boot sector, and
   a FAT12 reading of it wrote over HDDRIVER.SYS (in a test tool, not here).
