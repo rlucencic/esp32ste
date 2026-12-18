@@ -592,7 +592,8 @@ original code, not a rewritten one.
   into itself before GEMDOS is up, so $380's record shows only the last
   trip) and `ST_PCLOG` at the code writing $FF8262.
 - **The mouse from a fast host** (2026-12-18, the user's: sdltt's mouse
-  wrong on Windows; `acia.c` under `ST_TT`): sdlemu hands on every SDL
+  wrong on Windows; `acia.c`, first under `ST_TT`, the same day for every
+  model at the user's word: sdlste and the boards too): sdlemu hands on every SDL
   motion event, and on Windows a relative-mode mouse reports at its
   polling rate (1000 Hz: a packet each, 3000 bytes a second against the
   line's 781). The IKBD queued a packet per event, its 256-byte queue
@@ -604,10 +605,10 @@ original code, not a rewritten one.
   with sdltt headless (TOS 3.06, ST Low): 100 one-pixel moves right and
   100 left through the console at 1 kHz, the screen before and after the
   same pixel for pixel (1359 pixels differed before: the pointer
-  elsewhere, at 300 a menu open). The ST builds still queue packets (an
-  open item for sdlste on Windows; the boards' Bluetooth mice report
-  ~100 times a second, under the line's rate): `acia.c`'s board object
-  the same as before (the MaTouch's compiler, debug info stripped).
+  elsewhere, at 300 a menu open); sdlste the same test with TOS 2.06.
+  The boards' Bluetooth mice report ~100 times a second, under the line's
+  rate, so they never filled the queue: built for both, the user's check
+  on them to come.
 - Checked (2026-12-16): TOS 3.06 to its desktop with 4 MB ST-RAM and 4 MB
   TT-RAM (memory test, folder drive C:), all six resolutions chosen in Set
   Preferences and shown, TT High left again for TT Medium; sdltt at
@@ -1276,7 +1277,8 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   STE),
   `mfp.c` (above), `acia.c` (IKBD, clock from `time()`; its input queue is fed by several
   tasks, Bluetooth, USB, the Tab5 Keyboard, the touchpad, the console:
-  under a lock),
+  under a lock; the relative mouse's motion summed and sent when the
+  line is free, since 2026-12-18: the TT's "The mouse from a fast host"),
   `video.c` (multisync: the monitor follows the mode; below), `blitter.c`
   (below),
   `psg.c` + `audio.c` (YM and DMA sound, rendered on another task; the
