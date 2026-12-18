@@ -550,7 +550,10 @@ static bool char_key(char c, int *code, bool *shift)
         find_keytab();
     }
     uint8_t want = c == '\n' ? '\r' : (uint8_t)c;
-    int n = keytab >= 0 ? 0x60 : (int)sizeof(us_plain) - 1;
+    /* (to $60, the ISO key left of Z: the UK TOS's \ and |, the German
+     * one's < and >; the lower keys first, so the US ones as before)
+     */
+    int n = keytab >= 0 ? 0x61 : (int)sizeof(us_plain) - 1;
     for (int s = 0; s < 2; s++) {
         for (int k = 1; k < n; k++) {
             uint8_t got = keytab >= 0 ? rom_byte(keytab + s * 128 + k)
