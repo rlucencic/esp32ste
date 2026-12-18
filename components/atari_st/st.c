@@ -495,15 +495,21 @@ bool st_init(const st_config_t *config)
                 st.falcon_monitor == ST_FALCON_RGB ? "RGB" : st.falcon_monitor == ST_FALCON_TV ? "TV" :
                 st.falcon_monitor == ST_FALCON_MONO ? "SM124" : "VGA");
     }
+    /* (each branch a whole call: a directive inside a macro's arguments is
+     * undefined, and MSVC's preprocessor doesn't take it)
+     */
     ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
             model_name, tos[2], tos[3],
-#else
-    ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
-            st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE", tos[2], tos[3],
-#endif
             (unsigned long)base, (unsigned long)(st.ram_size / 1024),
             st.boot_monitor == ST_MONITOR_MONO ? "mono" : "color",
             st.any_resolution ? ", any resolution" : "");
+#else
+    ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
+            st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE", tos[2], tos[3],
+            (unsigned long)base, (unsigned long)(st.ram_size / 1024),
+            st.boot_monitor == ST_MONITOR_MONO ? "mono" : "color",
+            st.any_resolution ? ", any resolution" : "");
+#endif
 
     st_reset();
     emudbg_set_machine(&s_dbg);
