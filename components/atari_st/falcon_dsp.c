@@ -72,6 +72,9 @@ static void port_out(void *ctx, int port, uint16_t levels, uint16_t ddr)
     if (port == 1 && (ddr & levels & 0x10)) {
         falcon_snd_dsp_request();
     }
+    if (port == 1 && (ddr & levels & 0x20)) {
+        falcon_snd_dsp_rec_ready();
+    }
 }
 
 static void ready(void)

@@ -45,8 +45,9 @@
  * bits late (Hatari's crossbar; NoCrew's MP2 decoders). The ADC a source
  * on its own clock: the YM2149 in time (a second YM here), the microphone
  * silence. Nothing on the DSP's port connector or the external input
- * (silence; a source on the external clock gets no slots). Not yet: the
- * handshake from the DSP's transmit to DMA record (PC5 with each TX write).
+ * (silence; a source on the external clock gets no slots). The handshake
+ * from the DSP's transmit to DMA record ($FF8932 bits 2-0 %010) records
+ * only when the DSP transmits a word (or raises PC5).
  */
 #include <string.h>
 #include "st_internal.h"
@@ -86,6 +87,7 @@ static struct {
     int16_t dma_word;                       /* DMA play's last word */
     int16_t dsp_word;                       /* the DSP's last word out */
     bool hs_request;                        /* the DSP's PC4: DMA play's next word wanted (handshake) */
+    bool hs_rec_ready;                      /* the DSP's PC5: DSP TX word ready for DMA record (handshake) */
     uint64_t slot_now;                      /* the slot being worked: its bus cycle */
     uint16_t hs_last;                       /* the handshake's word before (its skew at 32 MHz) */
     int16_t dac[2];
@@ -153,9 +155,21 @@ static bool dma_handshake(void)
     return ((fs.dst >> 4) & 0xF) == 0x8;
 }
 
+/* DMA record from the DSP's transmit in handshake mode ($FF8932 bits 2-0
+ * %010: source DSP transmit, bit 0 clear: handshake on) */
+static bool rec_handshake(void)
+{
+    return dsp_out() && (fs.dst & 0x07) == 0x02;
+}
+
 void falcon_snd_dsp_request(void)
 {
     fs.hs_request = true;
+}
+
+void falcon_snd_dsp_rec_ready(void)
+{
+    fs.hs_rec_ready = true;
 }
 
 static int tracks(void)
@@ -489,10 +503,10 @@ static void slot(int c)
     } else if (dma_here) {
         fs.dma_word = play_word(word);
     }
+    bool dsp_tx_valid = false;
     if (dsp_here) {
-        bool valid;
         uint32_t rx = (uint32_t)(uint16_t)source_word(fs.dst >> 4, word) << 8;
-        uint32_t tx = falcon_dsp_ssi(rx, dsp_in() && !dma_handshake(), word == 0, &valid);
+        uint32_t tx = falcon_dsp_ssi(rx, dsp_in() && !dma_handshake(), word == 0, &dsp_tx_valid);
         fs.dsp_word = dsp_out() ? (int16_t)(uint16_t)(tx >> 8) : 0;
     }
     /* The DAC hears its source's monitored track (when that source runs on this clock) */
@@ -504,7 +518,14 @@ static void slot(int c)
     }
     int rec_src = (fs.dst >> 1) & 3;
     if ((rec_src == 0 && dma_here) || (rec_src == 1 && dsp_here) || (rec_src == 3 && adc_here)) {
-        record_word(source_word(fs.dst, word));
+        if (rec_src == 1 && rec_handshake()) {
+            if (dsp_tx_valid || fs.hs_rec_ready) {
+                fs.hs_rec_ready = false;
+                record_word(fs.dsp_word);
+            }
+        } else {
+            record_word(source_word(fs.dst, word));
+        }
     }
     k->word = word + 1 >= 2 * tracks() ? 0 : word + 1;
 }

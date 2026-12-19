@@ -474,7 +474,8 @@ void falcon_dsp_write(uint32_t address, uint8_t value);
 bool falcon_dsp_irq(void);                  /* HREQ: level 6 */
 int falcon_dsp_vector(void);                /* IVR */
 void falcon_dsp_ssi_receive(uint32_t rx);   /* the matrix's DMA handshake: a word to RX alone */
-void falcon_snd_dsp_request(void);          /* PC4 high: the DSP asks for DMA play's next word */
+void falcon_snd_dsp_request(void);
+void falcon_snd_dsp_rec_ready(void);          /* PC4 high: the DSP asks for DMA play's next word */
 void falcon_snd_ym_write(uint8_t reg, uint8_t v);  /* a YM register write: the ADC's YM (falcon_snd.c) */
 extern bool st_debug_dsp;                   /* the host's ST_DSPLOG: each host interface access */
 void falcon_dsp_debug_summary(int dis);      /* the host's: the DSP's state at a run's end */
