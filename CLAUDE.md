@@ -907,7 +907,9 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   (TOS 4 takes the bus error for no IDE at once; with the port and no
   drive it waits out its scan, which Hatari avoids the same way). Its
   disks count for booting and the folder drive's letter
-  (`acsi_boot_partitions()`), their free space too (`st_ide_space()`);
+  (`acsi_boot_partitions()`; TOS 4 boots from the master alone, since
+  2026-12-18: an AHDI disk only on IDE 1 left no driver and no C:, and
+  the folder drive had kept C: for it), their free space too (`st_ide_space()`);
   `st_ide_insert()` ... (st.h), the host's `ST_IDE0`/`ST_IDE1`. Checked:
   TOS 4.04 boots from a new 32 MB AHDI 6.061 disk on IDE 0 (AHDI's
   "Doing programmed I/O for IDE", "Unit 0 - ESP32STE IDE DISK IMAGE":

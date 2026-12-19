@@ -357,7 +357,11 @@ int acsi_boot_partitions(void)
         int atari = atari_partitions(&d, root, NULL);
         n += atari > 0 ? atari : dos_partitions(&d, root);
     }
-    /* The Falcon's IDE disks (falcon_ide.c) */
+    /* The Falcon's IDE disks (falcon_ide.c): TOS 4 boots from the master
+     * alone, the driver then mounts the slave's partitions too (sdltt with
+     * an AHDI disk only on IDE 1, 2026-12-18: no driver, no C:, and the
+     * folder drive had left C: free for it)
+     */
     for (int i = 0; i < ST_IDE_DEVICES; i++) {
         disk_t d = { .file = NULL };
         d.file = falcon_ide_file(i, &d.sectors);
@@ -368,7 +372,7 @@ int acsi_boot_partitions(void)
         for (int k = 0; k < SECTOR; k += 2) {
             sum += (root[k] << 8) | root[k + 1];
         }
-        boots |= sum == 0x1234;
+        boots |= i == 0 && sum == 0x1234;
         int atari = atari_partitions(&d, root, NULL);
         n += atari > 0 ? atari : dos_partitions(&d, root);
     }
