@@ -583,9 +583,19 @@ original code, not a rewritten one.
   takes TT Medium (`iplan2p4`) and dies of signal 11, a NULL read in its
   own code (`cmpl (a0),d0`, a0 a NULL field at offset 100 of one of its
   structures; stripped, no names): not looked into further. The site's "ultimate +
-  SP1" System V image (gcc 3.3.6, X11 applications) boots straight to its
-  login, root's shell runs (SP1's kernel has no LAN driver, so nothing to
-  rebuild); on the monochrome monitor its xdm login comes up too. Its MINIX 1.5 is MINIX-ST and runs on the ST builds (TOS 1.04
+  SP1" System V image (gcc 3.3.6, X11 applications) boots to its login and
+  root's shell runs. Its kernel is made for a NetUSBee (no `la`), so with
+  the card its first boot rebuilds it once ("No driver for LA board 0 at
+  0xFEC0FFF0", mUNIX) and later boots load that kernel; without the card
+  there is nothing to rebuild. SP1's `sp1hw` then finds the card (en0)
+  and its `dhcpc` takes 192.0.2.15 from usernet (gateway 192.0.2.2, DNS
+  192.0.2.3), with no follow needed. Tested on 2026-12-23 in tt_host and
+  sdltt: ping to the gateway, `nslookup`, a file from the host and a page
+  from outside over bash's `/dev/tcp`, and telnet in through the forward.
+  A ping past the gateway gets no answer, since usernet answers only its
+  own. `ifconfig en0` shows UP,BROADCAST,NOTRAILERS without RUNNING; the
+  vanilla image shows the same. On the monochrome monitor its xdm login
+  comes up too. Its MINIX 1.5 is MINIX-ST and runs on the ST builds (TOS 1.04
   ST, 1.62 and 2.06 STE, its AHDI disk on ACSI 0: C:\MINIX.PRG from the
   desktop, `hd3` at its root prompt) but not the TT: it loads its kernel
   at $600, over TOS 3.06's MMU tables at $700 with translation still on,
