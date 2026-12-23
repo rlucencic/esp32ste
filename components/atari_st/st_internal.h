@@ -425,6 +425,7 @@ void tt_scc_line(uint64_t bus_now);
 bool tt_scc_irq(void);
 int tt_scc_ack(void);                       /* the vector, -1: the autovector */
 bool tt_scu_vme_mask(int level);            /* the SCU's VME interrupt mask ($FF8E0D) lets the level through */
+bool tt_scu_sys_mask(int level);            /* its system interrupt mask ($FF8E01) has the level's bit */
 /* tt_vme.c: the VME bus and its LAN card ($FE000000-$FEFFFFFF; false:
  * a bus error) */
 void tt_vme_reset(void);

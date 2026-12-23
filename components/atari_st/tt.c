@@ -16,7 +16,11 @@
  *   $FF8C80-$FF8C87  the SCC (odd bytes): esp32emu's Z8530, level 5,
  *                    vectored; its lines the front end's (st.h)
  *   $FF8E01-$FF8E0F  the SCU (odd bytes; general purpose register 1 reads 1
- *                    after a reset, as the Mega STE's)
+ *                    after a reset, as the Mega STE's; the even bytes answer,
+ *                    reading $FF: System V's kernel writes the system
+ *                    interrupt mask as a word at $FF8E00). The system mask
+ *                    passes VBL (bit 4) and HBL (bit 2) on (st.c), the VME
+ *                    mask the LAN card's IRQ 5 (tt_vme.c)
  *   $FF9200          the configuration switches (TOS 3's _SWI cookie): $BF,
  *                    switch 7 on: a 1.44 MB drive (Hatari's)
  *   $FFFA80-$FFFABF  the TT-MFP (odd bytes): tt_mfp.c, mfp.c's second copy
@@ -502,6 +506,11 @@ bool tt_scu_vme_mask(int level)
     return (tt.scu[(0xFF8E0D - 0xFF8E01) >> 1] >> level) & 1;
 }
 
+bool tt_scu_sys_mask(int level)
+{
+    return (tt.scu[0] >> level) & 1;        /* ($FF8E01) */
+}
+
 /* The interrupt acknowledge: the SCC's vector (status in it as WR9 asks),
  * the autovector if WR9 says no vector
  */
@@ -593,6 +602,10 @@ bool tt_io_read8(uint32_t a, uint8_t *v)
         *v = a == 0xFF8E03 || a == 0xFF8E0F ? 0 : tt.scu[(a - 0xFF8E01) >> 1];
         return true;
     }
+    if (a >= 0xFF8E00 && a <= 0xFF8E0E) {
+        *v = 0xFF;                          /* (the SCU's even bytes) */
+        return true;
+    }
     if (a >= 0xFFFA80 && a <= 0xFFFABF) {
         if (!(a & 1)) {
             st_bus_error(a, false);         /* (the even bytes: as the ST's MFP) */
@@ -650,8 +663,12 @@ bool tt_io_write8(uint32_t a, uint8_t v)
     if (a >= 0xFF8E01 && a <= 0xFF8E0F && (a & 1)) {
         if (a != 0xFF8E03 && a != 0xFF8E0F) {
             tt.scu[(a - 0xFF8E01) >> 1] = v;
+            st_update_irq();                /* (the masks: st.c, tt_vme.c) */
         }
         return true;
+    }
+    if (a >= 0xFF8E00 && a <= 0xFF8E0E) {
+        return true;                        /* (the even bytes: nothing there) */
     }
     if (a >= 0xFFFA80 && a <= 0xFFFABF) {
         if (a & 1) {

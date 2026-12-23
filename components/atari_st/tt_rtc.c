@@ -56,9 +56,23 @@ static struct {
     bool ready;
 } rtc;
 
+/* The host's time: in the host build from ST_TIME on by emulated time, as
+ * the IKBD's clock (acia.c's st_clock_base: runs that must match; the
+ * System V kernel's timing follows the clock), -1 on the boards and in
+ * sdltt: real time
+ */
+static time_t host_time(void)
+{
+    extern time_t st_clock_base;
+    if (st_clock_base >= 0) {
+        return st_clock_base + (time_t)(st_bus_now() / ST_CPU_HZ);
+    }
+    return time(NULL);
+}
+
 static time_t clock_time(void)
 {
-    return time(NULL) + (time_t)rtc.offset;
+    return host_time() + (time_t)rtc.offset;
 }
 
 /* The machine's wall clock (GEMDOS's patched tick, the folder drive's file
@@ -165,7 +179,7 @@ static void take_time(const struct tm *tm)
     t.tm_isdst = -1;
     time_t when = mktime(&t);
     if (when != (time_t)-1) {
-        rtc.offset = (int64_t)(when - time(NULL));
+        rtc.offset = (int64_t)(when - host_time());
         gemdos_clock_set();                 /* (GEMDOS's time words at once) */
     }
 }

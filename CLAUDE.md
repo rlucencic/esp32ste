@@ -313,7 +313,11 @@ original code, not a rewritten one.
   $FF8400 as $0RGB, the ST palette a window on the bank in the STE's bit
   order), every mode drawn at its size (ST Low 320 x 200, ST Medium 640 x
   200, ST High 640 x 400, TT Medium 640 x 480, TT Low 320 x 480 with 8
-  planes, TT High 1280 x 960); the SCU; the configuration switches at $FF9200
+  planes, TT High 1280 x 960); the SCU (its even bytes answer since
+  2026-12-23, $FF on a read: System V writes the system interrupt mask
+  as a word at $FF8E00; that mask passes VBL and HBL on, bits 4 and 2,
+  `st_update_irq()`: TOS writes $14, System V $EA and has no VBL
+  handler); the configuration switches at $FF9200
   (TOS 3's `_SWI`: $BF since 2026-12-17, switch 7 on: a 1.44 MB drive, as
   Hatari's; $FF before, a 720 KB one); the SCC ($FF8C81-$FF8C87, since 2026-12-17
   esp32emu's Z8530: PCLK 8 MHz, RTxC 3.672 MHz, timed by the bus clock,
@@ -509,6 +513,32 @@ original code, not a rewritten one.
   an AUTO probe on the folder drive: Gettime the host's time, Settime
   2031-05-17 13:45:20 read back by Gettime and GEMDOS, the file it wrote
   dated so on the host, 98 periodic interrupts in 100 ms at 1024 Hz.
+  In the host build (`st_clock_base`, `ST_TIME`) the clock runs by
+  emulated time from it, as the IKBD's (2026-12-23: System V's boot
+  depended on the host's clock, and runs didn't repeat); the boards and
+  sdltt keep real time.
+- **Unix on the TT** (2026-12-23, the user's request: atariunix.com's
+  hard disk images): **Atari System V Release 4.0** (UniSoft, 1.1-06, the
+  vanilla runtime + networking image) and **NetBSD 6.1.4** (ATARITT,
+  with X11) boot to their logins from SCSI 0 in tt_host (10 MB ST-RAM,
+  16 or 64 MB TT-RAM, TOS 3.06): System V's root shell runs `uname -a`
+  ("UNIX_System_V ultiasv 4.0 1.1-06 mc68030 m68k"), `df -k`, `date`
+  (2026, no Y2K limit); NetBSD's `uname -a`, `df -h`, `sysctl hw.model`
+  ("Atari TT (m68030 CPU/MMU mc68882 FPU)"). What it took: System V's
+  loader and kernel arbitrate on the SCSI bus and wait for the phase
+  mismatch interrupt (`tt_scsi.c`); its kernel writes the SCU's mask as
+  a word and masks VBL there (`tt.c`, `st.c`); and when it set the clock
+  `gemdos.c`'s clock hook wrote TOS's time words into its kernel's code
+  ("kernel bus/addr error" now and then: `gemdos_clock_set()` publishes
+  at once only while GEMDOS's tick runs, the ST builds too). NetBSD
+  needed esp32emu's Musashi (page descriptors' unused bits, bus errors at
+  the logical address, bit fields' bytes). System V's first boot finds
+  no LAN card (its driver looks for Riebl's at VME $C0FFF0/$C10000, the
+  readme's jumpers; ours answers at $00FFF0, FreeMiNT's and NetBSD's),
+  so mUNIX builds a kernel without it and reboots (`/stand/unix
+  created`), and the next boot comes up without networking. Its loader
+  waits at `Boot: hd(0,0)unix` for Return each time. NetBSD finds the
+  card (le0) and has no cable without `ST_NET`.
 - `tt_scsi.c` (2026-12-17): the NCR 5380 ($FF8781-$FF878F) as the
   initiator and the SCSI DMA controller ($FF8701-$FF8715), esp32emu's
   `components/scsi` disks on images at IDs 0-6 (`st_scsi_insert()` ...,
@@ -538,7 +568,14 @@ original code, not a rewritten one.
   stale bytes over a transfer's end: FreeMiNT, loaded from a SCSI disk
   into TT-RAM, had a relocated `jsr` broken (into zeros in ST-RAM, line
   F). The host's `ST_STOP` takes a range (`lo-hi`): the first PC in it,
-  a jump into data, found that.
+  a jump into data, found that. Since 2026-12-23 (UniSoft's System V,
+  below) the 5380 arbitrates (mode bit 0: won at once, the TT alone on
+  the bus; AIP in the initiator command register, BSY and the ID on the
+  bus; that ID isn't a target at the selection after) and raises the
+  phase mismatch interrupt (DMA mode, REQ, a phase the target command
+  register hasn't got), checked after mode and TCR writes and each REQ;
+  AHDI 6.061 from SCSI 0 unchanged (the clock probe in its C:\AUTO, its
+  files on C: through DMA).
 - `tt_mfp.c`: the TT-MFP ($FFFA81) is `mfp.c` compiled again with its
   functions renamed (mfp.c decodes a register by the address's low six
   bits: the same there); both MFPs at level 6, the ST's acknowledged first;

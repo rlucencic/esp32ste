@@ -166,14 +166,22 @@ void st_update_irq(void)
     bool tt = st.model == ST_MODEL_TT;
     bool mfp_level = mfp_irq() || (tt && ttmfp_irq()) ||   /* (both MFPs at 6) */
                      (ST_FALCON() && falcon_dsp_irq());   /* (the Falcon's DSP at 6 too) */
+    /* The TT's SCU passes VBL and HBL on only while its system interrupt
+     * mask has their levels' bits, 4 and 2 (TOS 3.06 writes $14; UniSoft's
+     * System V kernel $EA, and has no VBL handler: "unexpected kernel trap")
+     */
+    bool vbl = st.vbl_pending && (!tt || tt_scu_sys_mask(4));
+    bool hbl = st.hbl_pending && (!tt || tt_scu_sys_mask(2));
     int level = mfp_level ? ST_IRQ_MFP :
                 ST_030() && (tt_scc_irq() || (tt && tt_vme_irq())) ? ST_IRQ_SCC :   /* (the SCC at 5; the TT's
                                                                     VME card's IRQ 5) */
+                vbl ? ST_IRQ_VBL :
+                hbl ? ST_IRQ_HBL : 0;
 #else
     int level = mfp_irq() ? ST_IRQ_MFP :
-#endif
                 st.vbl_pending ? ST_IRQ_VBL :
                 st.hbl_pending ? ST_IRQ_HBL : 0;
+#endif
     if (level != st.irq_level) {
         bool raised = level > st.irq_level;
         st.irq_level = level;

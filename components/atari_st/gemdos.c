@@ -1175,6 +1175,11 @@ static dispatch_t gemdos_call(uint32_t args, int32_t *ret)
 /* ---- native calls from the cartridge -------------------------------------- */
 
 static time_t clock_sample;
+/* The patched GEMDOS tick ran, and in which frame: GEMDOS is the system
+ * while it runs (every tick) */
+#define CLOCK_TICK_RECENT   50
+static bool clock_ticked;
+static uint32_t clock_tick_frame;
 
 /* The patched GEMDOS tick keeps the scheduler's elapsed milliseconds.
  * Read the time-of-day clock separately, including for file timestamps. */
@@ -1212,9 +1217,16 @@ void gemdos_clock_set(void)
 {
     if (st.clock_sync_pc) {
         /* The BIOS has sent the last byte of Settime. Publish the new
-         * values before GEMDOS returns to the caller. */
+         * values before GEMDOS returns to the caller, if GEMDOS is the
+         * system: its tick ran lately. Another system has its own memory
+         * where TOS keeps the words (2026-12-23: UniSoft's System V sets
+         * the TT's clock as it starts, and its kernel's code there was
+         * overwritten: "kernel bus/addr error" now and then). The next
+         * tick writes them in any case. */
         clock_sample = 0;
-        native_sync_clock();
+        if (clock_ticked && st.frames - clock_tick_frame <= CLOCK_TICK_RECENT) {
+            native_sync_clock();
+        }
     }
 }
 
@@ -1406,6 +1418,8 @@ int m68k_host_illegal(int opcode)
     uint32_t pc = m68k_get_reg(NULL, M68K_REG_PPC) & 0xFFFFFF;
     if (opcode == ST_OP_SYNC_CLOCK && pc == st.clock_sync_pc && pc) {
         native_sync_clock();
+        clock_ticked = true;
+        clock_tick_frame = st.frames;
         return 1;
     }
     if (opcode == ST_OP_SYNC_CLOCK && pc && (pc == st.clock_decode_pc || pc == st.clock_encode_pc)) {

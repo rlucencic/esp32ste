@@ -18,11 +18,20 @@
  * DMA send" or "initiator receive") and the controller (control bit 1) are
  * set going, and raises the interrupts at its end.
  *
+ *   Arbitration (mode bit 0, 2026-12-23): won at once on a free bus, the TT
+ *   alone on it: AIP (the initiator command register's bit 6), BSY and the
+ *   output data register's ID on the bus until the bit is cleared; that ID
+ *   isn't a target at the selection after. TOS selects without it,
+ *   UniSoft's System V loader and kernel arbitrate as ID 6 and waited for
+ *   AIP forever ("get_fs: failed to get VTOC").
  *   Selection: the initiator drives SEL and the target's ID bit on the data
  *   bus and lets BSY go; a target there answers BSY (scsi_select()).
  *   Phases: DATA OUT 000, DATA IN 001, COMMAND 010, STATUS 011, MESSAGE
  *   OUT 110, MESSAGE IN 111; the bus-and-status register's phase match
- *   compares the target command register's three bits with them.
+ *   compares the target command register's three bits with them. In DMA
+ *   mode a REQ with another phase raises the interrupt (phase mismatch,
+ *   2026-12-23: System V's kernel sets DMA mode after a command's last
+ *   byte and waits for it to learn the next phase).
  *
  * Images open "r+b" (else read-only), written through; they stay in across
  * resets as the ACSI ones do.
@@ -58,6 +67,7 @@
 #define ICR_DBUS    0x01
 
 /* The mode register */
+#define MODE_ARB    0x01
 #define MODE_DMA    0x02
 #define MODE_EOP_IRQ 0x08
 
@@ -95,6 +105,8 @@ static struct {
     uint8_t dma_ctrl;
     uint8_t residue[4];
     uint8_t lanes;                      /* the residue's lanes a transfer in has filled */
+    bool arb;                           /* arbitrating (won at once) */
+    uint8_t arb_ids;                    /* the output data register as it began: the initiator's ID */
 } n = { .cur = -1 };
 
 /* ---- the images ---------------------------------------------------------- */
@@ -263,6 +275,17 @@ static void irq_update(void)
     ttmfp_set_gpip(5, !n.dmac_irq);
 }
 
+/* The phase mismatch interrupt: in DMA mode, REQ with a phase the target
+ * command register doesn't have
+ */
+static void check_mismatch(void)
+{
+    if ((n.mode & MODE_DMA) && n.cur >= 0 && n.req && !phase_match() && !n.irq) {
+        n.irq = true;
+        irq_update();
+    }
+}
+
 static void disconnect(void)
 {
     n.cur = -1;
@@ -356,7 +379,7 @@ static void ack_rise(void)
 
 static void select_target(void)
 {
-    uint8_t ids = n.odr & ~(1u << OWN_ID);
+    uint8_t ids = n.odr & ~(1u << OWN_ID) & ~n.arb_ids;
     for (int id = 0; id < OWN_ID; id++) {
         if ((ids & (1u << id)) && scsi_present(&targets[id]) &&
             scsi_select(&targets[id], (n.icr & ICR_ATN) != 0)) {
@@ -395,6 +418,7 @@ static void icr_write(uint8_t v)
         ack_rise();
     } else if (!(v & ICR_ACK) && (old & ICR_ACK) && n.cur >= 0 && !n.req) {
         target_next();
+        check_mismatch();
     }
 }
 
@@ -537,16 +561,16 @@ static uint8_t ncr_read(int r)
         if (n.cur >= 0 && (n.bus == SCSI_PHASE_DATA_IN || n.bus == SCSI_PHASE_STATUS || n.bus == SCSI_PHASE_MSG_IN)) {
             return n.data;
         }
-        return (n.icr & ICR_DBUS) ? n.odr : 0;
+        return (n.icr & ICR_DBUS) || n.arb ? n.odr : 0;
     case 1:
-        return n.icr;
+        return n.icr | (n.arb ? 0x40 : 0); /* (AIP; never LA, 20h: no one else arbitrates) */
     case 2:
         return n.mode;
     case 3:
         return n.tcr;
     case 4: {                               /* current SCSI bus status */
         uint8_t v = (n.icr & ICR_RST) ? 0x80 : 0;
-        if (n.cur >= 0 || (n.icr & ICR_BSY)) {
+        if (n.cur >= 0 || (n.icr & ICR_BSY) || n.arb) {
             v |= 0x40;
         }
         if (n.cur >= 0) {
@@ -598,14 +622,22 @@ static void ncr_write(int r, uint8_t v)
         icr_write(v);
         break;
     case 2:
+        if ((v & MODE_ARB) && !(n.mode & MODE_ARB) && n.cur < 0) {
+            n.arb = true;
+            n.arb_ids = n.odr;
+        } else if (!(v & MODE_ARB)) {
+            n.arb = false;
+        }
         n.mode = v;
         if (!(v & MODE_DMA)) {
             n.end_of_dma = false;           /* (DMA mode off clears the end) */
             n.dma_started = false;
         }
+        check_mismatch();
         break;
     case 3:
         n.tcr = v & 0x0F;
+        check_mismatch();
         break;
     case 4:                                 /* select enable: no reselection here */
         break;
