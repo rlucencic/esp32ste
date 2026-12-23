@@ -538,7 +538,18 @@ original code, not a rewritten one.
   so mUNIX builds a kernel without it and reboots (`/stand/unix
   created`), and the next boot comes up without networking. Its loader
   waits at `Boot: hd(0,0)unix` for Return each time. NetBSD finds the
-  card (le0) and has no cable without `ST_NET`.
+  card (le0) and has no cable without `ST_NET`. The site's "ultimate +
+  SP1" System V image (gcc 3.3.6, X11 applications) boots straight to its
+  login, root's shell runs (SP1's kernel has no LAN driver, so nothing to
+  rebuild). Its MINIX 1.5 is MINIX-ST and runs on the ST builds (TOS 1.04
+  ST, 1.62 and 2.06 STE, its AHDI disk on ACSI 0: C:\MINIX.PRG from the
+  desktop, `hd3` at its root prompt) but not the TT: it loads its kernel
+  at $600, over TOS 3.06's MMU tables at $700 with translation still on,
+  and its first write to the YM2149 goes through garbage tables (a bus
+  error at $B8AC6600; a real TT the same). Started from AUTO it fails on
+  the ST as well (sig 7 in MM): MINIX.PRG's stack is then inside the
+  area it copies the kernel to, and its `jsr` into it puts the return
+  address over MM's code.
 - `tt_scsi.c` (2026-12-17): the NCR 5380 ($FF8781-$FF878F) as the
   initiator and the SCSI DMA controller ($FF8701-$FF8715), esp32emu's
   `components/scsi` disks on images at IDs 0-6 (`st_scsi_insert()` ...,
