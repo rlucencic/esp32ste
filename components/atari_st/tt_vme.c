@@ -9,8 +9,10 @@
  *   $FE00FFF2  its register address port (RAP)
  *   $FE010000-$FE01FFFF  the card's RAM (battery backed: the Ethernet
  *              address in its first bytes, where the initialization block
- *              begins; its last byte the vector the card answers its
- *              interrupt acknowledge with)
+ *              begins, and after Riebl's magic at $EE8A; its last byte the
+ *              vector the card answers its interrupt acknowledge with)
+ *   $FEC0FFF0, $FEC10000  the same again: System V's jumper setting
+ *              (card_addr())
  *
  * The rest of the VME spaces ($FE000000-$FEFFFFFF) gives bus errors: no
  * other card. The LANCE's INTR is VME IRQ 5: the 68030's level 5 while the
@@ -34,6 +36,7 @@
 #define CARD_RAP        0xFE00FFF2u
 #define CARD_RAM        0xFE010000u
 #define RAM_SIZE        0x10000u
+#define RIEBL_MAGIC_AT  0xEE8Au         /* (in the card's RAM) */
 
 /* The card's Ethernet address: Riebl's 00:00:36, 04 for a VME card (the
  * driver checks those four), then the card's own two */
@@ -89,6 +92,13 @@ static void card_ready(void)
     for (int i = 0; i < 6; i++) {
         s_ram[2 + (i ^ 1)] = s_mac[i];
     }
+    /* The battery-backed copy the drivers look for: Riebl's magic at $EE8A
+     * and the address after it at $EE8E, in the 68030's byte order
+     * (System V's la driver: "Ethernet address not set" without it, its
+     * network down; NetBSD's le: "without battery", a default address) */
+    static const uint8_t magic[4] = { 0x09, 0x05, 0x19, 0x90 };
+    memcpy(s_ram + RIEBL_MAGIC_AT, magic, 4);
+    memcpy(s_ram + RIEBL_MAGIC_AT + 4, s_mac, 6);
     am7990_config_t cfg = {
         .time_hz = ST_CPU_HZ, .dma_read = lance_dma_read, .dma_write = lance_dma_write,
         .irq = lance_irq, .wire_send = s_tx ? lance_send : NULL,
@@ -121,6 +131,22 @@ int tt_vme_ack(void)
     return s_ram[RAM_SIZE - 1];
 }
 
+/* The card's jumpers set its base in the A24 space: FreeMiNT's driver and
+ * NetBSD's le look for it at $00FFF0/$010000, UniSoft's System V at
+ * $C0FFF0/$C10000 (atariunix.com's readme: "the Riebl card at VME
+ * 0xC10000"). It answers at both here (a real card at one), so each
+ * finds it with no setting: none of them probes the other's place
+ * (2026-12-23). An address at the second base, as at the first
+ */
+#define ALT_BASE        0x00C00000u
+static uint32_t card_addr(uint32_t a)
+{
+    if (a - (CARD_RDP + ALT_BASE) < (CARD_RAM + RAM_SIZE) - CARD_RDP) {
+        return a - ALT_BASE;
+    }
+    return a;
+}
+
 /* An access to the VME spaces: false for a bus error (no card there) */
 static bool card_word(uint32_t a)
 {
@@ -130,6 +156,7 @@ static bool card_word(uint32_t a)
 bool tt_vme_read16(uint32_t a, uint16_t *v)
 {
     card_ready();
+    a = card_addr(a);
     if (card_word(a)) {
         *v = am7990_read(&s_lance, a == CARD_RAP, st_access_now());
         return true;
@@ -145,6 +172,7 @@ bool tt_vme_read16(uint32_t a, uint16_t *v)
 bool tt_vme_read8(uint32_t a, uint8_t *v)
 {
     card_ready();
+    a = card_addr(a);
     if (card_word(a & ~1u)) {
         uint16_t w = am7990_read(&s_lance, (a & ~1u) == CARD_RAP, st_access_now());
         *v = (a & 1) ? w : w >> 8;
@@ -160,6 +188,7 @@ bool tt_vme_read8(uint32_t a, uint8_t *v)
 bool tt_vme_write16(uint32_t a, uint16_t v)
 {
     card_ready();
+    a = card_addr(a);
     if (card_word(a)) {
         am7990_write(&s_lance, a == CARD_RAP, v, st_access_now());
         return true;
@@ -176,6 +205,7 @@ bool tt_vme_write16(uint32_t a, uint16_t v)
 bool tt_vme_write8(uint32_t a, uint8_t v)
 {
     card_ready();
+    a = card_addr(a);
     if (card_word(a & ~1u)) {
         return true;                        /* (the LANCE's registers are words: a byte goes nowhere) */
     }

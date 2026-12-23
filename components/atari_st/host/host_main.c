@@ -588,7 +588,7 @@ static void slip_start(void)
         if (strncmp(spec, lines[i].name, n) == 0 && (spec[n] == 0 || spec[n] == ':')) {
             s_slip_kind = lines[i].kind;
             s_slip_channel = lines[i].channel;
-            usernet_config_t nc = { .loopback_only = true, .log = net_msg };
+            usernet_config_t nc = { .loopback_only = true, .follow_guest = true, .log = net_msg };
             net_forwards(&nc, spec[n] == ':' ? spec + n + 1 : NULL, "ST_SLIP");
             s_slip = usernet_new(&nc);
             if (!s_slip) {
@@ -607,7 +607,7 @@ static void net_start(void)
     if (!spec) {
         return;
     }
-    usernet_config_t nc = { .loopback_only = true, .log = net_msg };
+    usernet_config_t nc = { .loopback_only = true, .follow_guest = true, .log = net_msg };
     net_forwards(&nc, strchr(spec, ':') ? spec : NULL, "ST_NET");
     s_net = usernet_new(&nc);
     if (!s_net) {

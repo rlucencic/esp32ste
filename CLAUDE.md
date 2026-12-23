@@ -313,7 +313,14 @@ original code, not a rewritten one.
   $FF8400 as $0RGB, the ST palette a window on the bank in the STE's bit
   order), every mode drawn at its size (ST Low 320 x 200, ST Medium 640 x
   200, ST High 640 x 400, TT Medium 640 x 480, TT Low 320 x 480 with 8
-  planes, TT High 1280 x 960); the SCU (its even bytes answer since
+  planes, TT High 1280 x 960; the one-plane modes' colours since
+  2026-12-23 by the TT030 Hardware Reference Manual's 11.8.1, Hatari's
+  too: TT High the monochrome output, white 0s and black 1s whatever the
+  palette, ST High Duochrome, colour 254 the 0s and 255 the 1s, swapped
+  by D1 of colour 0; both had been black and white swapped by colour 0's
+  lowest bit, and NetBSD, which sets colour 0 black on any monitor, came
+  out white on black in TT High, its console and X; TOS's desktops the
+  same pixel for pixel); the SCU (its even bytes answer since
   2026-12-23, $FF on a read: System V writes the system interrupt mask
   as a word at $FF8E00; that mask passes VBL and HBL on, bits 4 and 2,
   `st_update_irq()`: TOS writes $14, System V $EA and has no VBL
@@ -456,6 +463,12 @@ original code, not a rewritten one.
   the initialization block's place, the driver checks Riebl's four
   bytes; its last byte the vector the card answers its acknowledge
   with), the rest of the VME spaces bus errors (`mem.c`'s slow paths).
+  Since 2026-12-23 it answers at System V's jumper setting too,
+  $FEC0FFF0/$FEC10000 (a real card at one; none of the drivers looks at
+  the other's place), and its RAM holds Riebl's battery-backed copy of
+  the address, the magic $09051990 at $EE8A and the address at $EE8E:
+  System V's la driver reads it there, and NetBSD's le now takes
+  00:00:36:04:54:54 from it (00:00:36:04:00:00, its default, before).
   Its interrupt is VME IRQ 5: the 68030's level 5 while the SCU's VME
   mask has bit 5 (TOS 3.06 writes $40, then sets bit 5: $60), acknowledged
   after the SCC. The cable is the front end's (`st_tt_lan_tx()`,
@@ -533,15 +546,46 @@ original code, not a rewritten one.
   at once only while GEMDOS's tick runs, the ST builds too). NetBSD
   needed esp32emu's Musashi (page descriptors' unused bits, bus errors at
   the logical address, bit fields' bytes). System V's first boot finds
-  no LAN card (its driver looks for Riebl's at VME $C0FFF0/$C10000, the
-  readme's jumpers; ours answers at $00FFF0, FreeMiNT's and NetBSD's),
-  so mUNIX builds a kernel without it and reboots (`/stand/unix
-  created`), and the next boot comes up without networking. Its loader
-  waits at `Boot: hd(0,0)unix` for Return each time. NetBSD finds the
-  card (le0) and has no cable without `ST_NET`. The site's "ultimate +
+  no tape drive (TP), so mUNIX builds a kernel without its driver and
+  reboots (`/stand/unix created`); its loader waits at `Boot:
+  hd(0,0)unix` for Return each time. **Its network** (the same day, the
+  user's request): its la driver finds the LAN card at Riebl's other
+  jumper setting, $C0FFF0/$C10000 (`tt_vme.c` answers at both), reads
+  the address from the card's battery-backed RAM (Riebl's magic at
+  $EE8A: "la0: Ethernet address not set" without it) and is set up for
+  Hatari's network, 10.0.2.15 with the gateway 10.0.2.2, which usernet's
+  `follow_guest` now gives it (sdltt and tt_host turn it on): `ping
+  10.0.2.2`, `nslookup` through 10.0.2.3, a web page fetched from the
+  host over `telnet 10.0.2.2 8765`, and telnet in through a forward
+  (`ST_NET=2337:23`, sdltt's `SDLTT_FORWARDS`: root's login, `who` on
+  pts/0). inetd and in.telnetd read NULL (inetd.conf's blank second
+  line, a pty's name) and UniSoft's kernel answers a user read of page 0
+  with 0 only through the 68030's long fault frame: esp32emu's Musashi
+  stacked the short one for every data fault, and both died of SIGSEGV
+  ("<inetd> has FAILED" in SAC's log) until it took a read's fault long
+  and completed a read its handler had finished. **X** (the same day):
+  System V's X server (`/usr/bin/X11/X`, X11R4 with Motif) runs on the
+  TT's monochrome monitor alone, as the image's readme says (Hatari's
+  `--monitor mono`): on the multisync one its kernel refuses the
+  monochrome screen ("error setting monochrome screen: No such file or
+  directory", "no screens found" in `/var/X11/xdm-errors`) and xdm
+  restarted it about once a second, the console losing typed keys
+  meanwhile (the X server opens `/dev/ikbd` at each try and takes them:
+  the ACIA had no overrun, every byte read). With the config's mono
+  monitor (the TTM 194, below) TOS starts in TT High and xdm's login
+  comes up: root's session is mwm alone (Xsession's `exec xterm` after
+  `exec mwm` never runs), its root menu's New Window an xterm that runs
+  `uname -a`, telnet in beside it; in sdltt too (its Monitor row).
+  NetBSD finds the card (le0) and takes 192.0.2.15 by DHCP (ping,
+  ntpdate); its X (XFree86 3.3.6a's XF68_FBDev, no XF86Config) on the
+  monochrome monitor: `startx` gives twm, xclock and the xterms, which
+  run what's typed. On the multisync monitor it boots in ST High and X
+  takes TT Medium (`iplan2p4`) and dies of signal 11, a NULL read in its
+  own code (`cmpl (a0),d0`, a0 a NULL field at offset 100 of one of its
+  structures; stripped, no names): not looked into further. The site's "ultimate +
   SP1" System V image (gcc 3.3.6, X11 applications) boots straight to its
   login, root's shell runs (SP1's kernel has no LAN driver, so nothing to
-  rebuild). Its MINIX 1.5 is MINIX-ST and runs on the ST builds (TOS 1.04
+  rebuild); on the monochrome monitor its xdm login comes up too. Its MINIX 1.5 is MINIX-ST and runs on the ST builds (TOS 1.04
   ST, 1.62 and 2.06 STE, its AHDI disk on ACSI 0: C:\MINIX.PRG from the
   desktop, `hd3` at its root prompt) but not the TT: it loads its kernel
   at $600, over TOS 3.06's MMU tables at $700 with translation still on,
@@ -597,7 +641,15 @@ original code, not a rewritten one.
   `monitor_follows()`; video.c's STE multisync code stays out of the TT's
   way). TOS 3.06's VBL handler watches that line and resets through
   `swv_vec` ($46E) when it disagrees with the mode: with the colour line,
-  TT High lasted a frame and the TT rebooted into ST Low.
+  TT High lasted a frame and the TT rebooted into ST Low. **Or Atari's
+  monochrome monitor** (2026-12-23, the TTM 194: `st_config_t.monitor`
+  mono on the TT; sdltt's Monitor row, the host's `mono` argument): the
+  line always monochrome, so TOS starts in TT High and keeps it, as a
+  real TT with one (Hatari's `--monitor mono`); System V's X server needs
+  it (above). GEM's first start takes a remembered colour mode on it no
+  more (`native_adjust_request_306()`: TOS's VBL handler would reset the
+  machine there); sdltt offers TOS's own choice of modes on it (no
+  `any_resolution`): TT High.
 - `tos_patch.c` for 3.06 (`ST_TT` only): the four ROM chips' CRC check
   skipped (`bra.w` past it, $007D4; the STE's clock patch matches 3.06's
   code too and the copy failed its CRCs), the 80 s spin-up wait as 2.06's
@@ -621,7 +673,9 @@ original code, not a rewritten one.
   saved, and the next start in TT High); the ST builds' objects byte for
   byte as before (st.c, gemdos.c, tos_patch.c).
 - The host's `tt_host` (`make -C components/atari_st/host tt`, objects in
-  `build-tt/`): `ST_MODEL=tt` (the default there), `ST_TTRAM=<MB>` (4),
+  `build-tt/`; its `mono` argument the TT's monochrome monitor since
+  2026-12-23, the multisync one without it): `ST_MODEL=tt` (the default
+  there), `ST_TTRAM=<MB>` (4),
   `ST_NET=1` or `<port>:<the TT's port>[,...]` (the LAN card's cable:
   esp32emu's usernet as sdltt has it, 192.0.2.0/24, its clock the emulated
   one; `ST_NET_LOG=1` prints each frame's kind, addresses and ports),

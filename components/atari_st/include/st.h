@@ -88,7 +88,8 @@ typedef struct {
     const uint8_t *tos;     /* TOS image as dumped (big-endian) */
     uint32_t tos_size;      /* 192 KB (at $FC0000) or 256 KB (at $E00000); the TT's 512 KB */
     uint8_t *rom;           /* tos_size bytes: working copy of the ROM */
-    st_monitor_t monitor;   /* monitor at power-on */
+    st_monitor_t monitor;   /* monitor at power-on; the TT's: colour a multisync
+                             * one (every mode), mono Atari's TTM 194 (TT High) */
 
     /* Offer Low, Medium and High resolution whatever the monitor: the
      * desktop's Set Preferences enables all three (TOS patch), and the

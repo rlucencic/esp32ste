@@ -1356,7 +1356,10 @@ static void native_adjust_request_306(void)
     uint16_t request = st_peek16(m68k_get_reg(NULL, M68K_REG_A0));
     if (st.first_gem_start) {
         st.first_gem_start = false;
-        if (tt_mode(st.start_resolution)) {
+        /* (the monochrome monitor TT High alone: TOS's VBL handler resets
+         * the machine at a colour mode there)
+         */
+        if (tt_mode(st.start_resolution) && (st.boot_monitor != ST_MONITOR_MONO || st.start_resolution == 6)) {
             request = st.start_resolution + 2;
         }
     }

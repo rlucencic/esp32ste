@@ -261,10 +261,18 @@ static uint8_t shifter_read(uint32_t a)
  * and goes to TT High when it says monochrome, back to a colour mode when
  * it says colour in TT High: with a colour monitor's line TT High lasted a
  * frame. (ST High is the colour monitor's too on a TT.)
+ *
+ * Or Atari's monochrome monitor, the TTM 194 (the config's mono, since
+ * 2026-12-23): the line always low, so TOS starts in TT High and keeps
+ * it, as on a real TT with one (Hatari's --monitor mono). System V's X
+ * server asks its kernel for the monochrome screen and the kernel refuses
+ * it on a colour line ("error setting monochrome screen"), whatever the
+ * mode: the multisync monitor's line says colour until TT High is set.
  */
 static void monitor_follows(void)
 {
-    st_set_monitor(tt_mode() == TT_MODE_TT_HIGH ? ST_MONITOR_MONO : ST_MONITOR_COLOR);
+    st_set_monitor(st.boot_monitor == ST_MONITOR_MONO || tt_mode() == TT_MODE_TT_HIGH ? ST_MONITOR_MONO
+                                                                                       : ST_MONITOR_COLOR);
 }
 
 static void shifter_write(uint32_t a, uint8_t v)
@@ -721,6 +729,29 @@ static uint16_t tt_rgb565(uint16_t c)
     return (uint16_t)((((r << 1) | (r >> 3)) << 11) | (((g << 2) | (g >> 2)) << 5) | ((b << 1) | (b >> 3)));
 }
 
+/* A one-plane mode's two colours, $0RGB, the 0s' then the 1s' (the TT030
+ * Hardware Reference Manual, 11.8.1, 2026-12-23): TT High is the
+ * monochrome output, no palette (its table: no colours), 0 white and 1
+ * black; ST High is Duochrome on the TT, colour 254 the 0s and 255 the
+ * 1s, swapped by D1 of colour 0 ("just as in the ST", the ST's invert bit
+ * 0 in its own order). Hatari has both so. Until then both were black and
+ * white, swapped by colour 0's lowest bit (as $0RGB): NetBSD sets the
+ * first 16 colours to its defaults on any monitor, colour 0 black, and its
+ * console and X came out white on black in TT High (its driver gives TT
+ * High no colours).
+ */
+static void mono_colours(int mode, uint16_t rgb[2])
+{
+    if (mode == TT_MODE_TT_HIGH) {
+        rgb[0] = 0x0FFF;
+        rgb[1] = 0x0000;
+        return;
+    }
+    int swap = (tt.palette[0] >> 1) & 1;
+    rgb[swap] = tt.palette[254] & 0x0FFF;
+    rgb[swap ^ 1] = tt.palette[255] & 0x0FFF;
+}
+
 void tt_render_line_rgb565(int y, uint16_t *dst)
 {
     if (ST_FALCON()) {
@@ -741,9 +772,9 @@ void tt_render_line_rgb565(int y, uint16_t *dst)
         return;
     }
     if (planes == 1) {
-        /* Monochrome: colour 0's lowest bit inverts, as on the ST */
-        bool invert = tt.palette[(tt.mode & 15) * 16] & 1;     /* (TT High's and ST High's) */
-        uint16_t ink = invert ? 0x0000 : 0xFFFF, paper = invert ? 0xFFFF : 0x0000;
+        uint16_t rgb[2];
+        mono_colours(tf.mode, rgb);
+        uint16_t paper = tt_rgb565(rgb[0]), ink = tt_rgb565(rgb[1]);
         for (int x = 0; x < w; x += 16) {
             uint16_t word = *(const uint16_t *)(st.ram + addr + x / 8);
             for (int b = 0; b < 16; b++) {
@@ -787,17 +818,15 @@ void tt_render_rgb565(uint16_t *dst, int stride)
 
 /* The colours the mode shows, as $0RGB (4 bits a gun): TT Low's 256, the
  * bank's 16 (ST Low, TT Medium) or 4 (ST Medium), ST High's and TT High's
- * two (paper, then ink: colour 0's lowest bit swaps them); how many. Plain
- * copies, for the front end's status on its own task
+ * two (paper, then ink: mono_colours()); how many. Plain copies, for the
+ * front end's status on its own task
  */
 int st_tt_palette(uint16_t rgb[256])
 {
     int w, h, planes;
     mode_geometry(&w, &h, &planes);
     if (planes == 1) {
-        bool invert = tt.palette[(tt.mode & 15) * 16] & 1;
-        rgb[0] = invert ? 0x0FFF : 0x0000;
-        rgb[1] = invert ? 0x0000 : 0x0FFF;
+        mono_colours(tt_mode(), rgb);
         return 2;
     }
     const uint16_t *pal = planes == 8 ? tt.palette : &tt.palette[(tt.mode & 15) * 16];
