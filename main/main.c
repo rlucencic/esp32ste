@@ -231,8 +231,12 @@ static void run_frame(void)
 }
 
 /* The setup screen's models, the core's */
-static const st_model_t models[SETTINGS_MODELS] = { ST_MODEL_ST, ST_MODEL_STE, ST_MODEL_MEGA_STE };
-static const char *const model_names[] = { "ST", "STE", "Mega STE", "" };
+static const st_model_t models[SETTINGS_MODELS] = { ST_MODEL_ST, ST_MODEL_STE, ST_MODEL_MEGA_STE, ST_MODEL_MEGA_ST };
+/* The Model row's buttons, by age (the settings' values stay as they were) */
+static const uint8_t model_order[SETTINGS_MODELS] = {
+    SETTINGS_MODEL_ST, SETTINGS_MODEL_MEGA_ST, SETTINGS_MODEL_STE, SETTINGS_MODEL_MEGA_STE,
+};
+static const char *const model_names[] = { "ST", "Mega ST", "STE", "Mega STE", "" };
 
 /* (Re)start the ST with the current settings (model, TOS, RAM); the
  * emulation is paused or not started yet
@@ -410,6 +414,7 @@ static void hid_mouse(int dx, int dy, uint8_t buttons)
 enum { CHOICE_MODEL, CHOICE_TOS, CHOICE_RAM };
 
 static const char *const st_tos_names[] = { "TOS 1.00", "TOS 1.02", "TOS 1.04", "" };
+static const char *const mega_st_tos_names[] = { "TOS 1.02", "TOS 1.04", "" };
 static const char *const ste_tos_names[] = { "TOS 1.62", "TOS 2.06", "" };
 static const char *const mega_ste_tos_names[] = { "TOS 2.05", "TOS 2.06", "" };
 static const char *const st_ram_names[] = { "512 KB", "1 MB", "" };
@@ -418,24 +423,30 @@ static const char *const mega_ste_ram_names[] = { "1 MB", "2 MB", "4 MB", "" };
 
 static int model_get(void)
 {
-    return settings.model;
+    for (int i = 0; i < SETTINGS_MODELS; i++) {
+        if (model_order[i] == settings.model) {
+            return i;
+        }
+    }
+    return 0;
 }
 
 /* A model whose TOS images don't include the chosen one: its own */
 static void model_set(int i)
 {
     if (i >= 0 && i < SETTINGS_MODELS) {
-        settings.model = i;
+        int model = model_order[i];
+        settings.model = model;
         int n;
-        const uint8_t *t = settings_model_tos(i, &n);
+        const uint8_t *t = settings_model_tos(model, &n);
         bool has = false;
         for (int k = 0; k < n; k++) {
             has |= t[k] == settings.tos;
         }
         if (!has) {
-            settings.tos = settings_model_default_tos(i);
+            settings.tos = settings_model_default_tos(model);
         }
-        settings.ram_kb = settings_model_ram_kb(i, settings.ram_kb);   /* (one it came with) */
+        settings.ram_kb = settings_model_ram_kb(model, settings.ram_kb);   /* (one it came with) */
         settings_save();
     }
 }
@@ -532,12 +543,13 @@ static const emu_choice_t choices[] = {
 /* The System and Memory rows follow the model */
 static const char *const *choice_names(int i)
 {
-    bool st = settings.model == SETTINGS_MODEL_ST, mega = settings.model == SETTINGS_MODEL_MEGA_STE;
+    bool st = settings.model == SETTINGS_MODEL_ST, mega_st = settings.model == SETTINGS_MODEL_MEGA_ST;
+    bool mega = settings.model == SETTINGS_MODEL_MEGA_STE;
     switch (i) {
     case CHOICE_TOS:
-        return st ? st_tos_names : mega ? mega_ste_tos_names : ste_tos_names;
+        return st ? st_tos_names : mega_st ? mega_st_tos_names : mega ? mega_ste_tos_names : ste_tos_names;
     case CHOICE_RAM:
-        return st ? st_ram_names : mega ? mega_ste_ram_names : ste_ram_names;
+        return st ? st_ram_names : mega || mega_st ? mega_ste_ram_names : ste_ram_names;
     default:
         return NULL;
     }
@@ -714,9 +726,11 @@ static void status_rows(emu_json_t *j)
     float mhz = ST_MHZ(st_cpu_speed());
     st_model_t model = s_cfg.model;
     snprintf(text, sizeof(text), "Atari %s: a 68000 at %.0f MHz%s, %s RAM, %s",
-             model == ST_MODEL_ST ? "ST" : model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE",
+             model == ST_MODEL_ST ? "ST" : model == ST_MODEL_MEGA_ST ? "Mega ST" :
+             model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE",
              mhz, mhz > 8.5f ? " (8 MHz bus)" : "", ram,
-             model == ST_MODEL_ST ? "YM2149" : "blitter, YM2149, DMA sound");
+             model == ST_MODEL_ST ? "YM2149" : model == ST_MODEL_MEGA_ST ? "blitter, YM2149, clock" :
+             model == ST_MODEL_MEGA_STE ? "blitter, YM2149, DMA sound, clock" : "blitter, YM2149, DMA sound");
     emu_json_row(j, "System", text);
 
     /* TOS's header: os_date $MMDDYYYY at $18, os_conf (country << 1 | PAL) at $1C */
@@ -775,6 +789,7 @@ static void status_rows(emu_json_t *j)
     emu_json_row(j, "Screen", text);
 
     /* The colours in use as swatches: 4 bits a gun, its lowest bit on top */
+    bool st_colours = s_cfg.model == ST_MODEL_ST || s_cfg.model == ST_MODEL_MEGA_ST;   /* (3 bits a gun) */
     uint16_t colours[16];
     int count = mode == 0 ? 16 : 4;
     if (mode == 2) {
@@ -785,11 +800,11 @@ static void status_rows(emu_json_t *j)
         n = snprintf(text, sizeof(text), "%s: ", white_paper ? "Black on white" : "White on black (inverted)");
     } else {
         memcpy(colours, v.palette, sizeof(colours));
-        n = snprintf(text, sizeof(text), "%d of %s colours: ", count, s_cfg.model == ST_MODEL_ST ? "512" : "4096");
+        n = snprintf(text, sizeof(text), "%d of %s colours: ", count, st_colours ? "512" : "4096");
     }
     for (int i = 0; i < count && n < sizeof(text); i++) {
         unsigned c = colours[i];
-        if (s_cfg.model == ST_MODEL_ST && mode != 2) {
+        if (st_colours && mode != 2) {
             c = (c & 0x777) | ((c & 0x444) << 1);  /* (an ST's 3 bits: 7 the full level, as video.c shows it) */
         }
         unsigned r = (c >> 8) & 15, g = (c >> 4) & 15, b = c & 15;
@@ -961,7 +976,7 @@ static void console_info(char *buf, size_t len)
  *   m <dx> <dy> <btn>  move the mouse, btn bit 0 left, bit 1 right
  *   j <hex>            joystick in port 1, held until the next j: bit 0 up, 1 down,
  *                      2 left, 3 right, 7 fire
- *   R <model> <tos> <ram KB>  restart as model 0 ST, 1 STE, 2 Mega STE with
+ *   R <model> <tos> <ram KB>  restart as model 0 ST, 1 STE, 2 Mega STE, 3 Mega ST with
  *                      TOS 0 1.62, 1 2.06, 2 1.00, 3 1.02, 4 1.04, 5 2.05 and
  *                      that much RAM (what the model has); R <tos> <ram KB>: an
  *                      STE with TOS 0 1.62 or 1 2.06, as before the models

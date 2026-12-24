@@ -345,7 +345,7 @@ static void pal_write(uint32_t a, int index, uint16_t colour)
  */
 static uint16_t colour_mask(void)
 {
-    return st.model == ST_MODEL_ST ? 0x0777 : 0x0FFF;
+    return ST_ST_CHIPS() ? 0x0777 : 0x0FFF;
 }
 
 void video_palette_write16(uint32_t a, uint16_t v)
@@ -622,7 +622,7 @@ uint8_t video_read(uint32_t a)
         uint16_t c = vid.palette[(a - 0xFF8240) >> 1];
         return (a & 1) ? (c & 0xFF) : (c >> 8);
     }
-    if (st.model == ST_MODEL_ST && (a == 0xFF820D || a == 0xFF820F || a >= 0xFF8262)) {
+    if (ST_ST_CHIPS() && (a == 0xFF820D || a == 0xFF820F || a >= 0xFF8262)) {
         return 0xFF;    /* (an ST: nothing there, no bus error: Hatari's ST) */
     }
     switch (a) {
@@ -652,7 +652,7 @@ void video_write(uint32_t a, uint8_t v)
                                 colour_mask());
         return;
     }
-    if (st.model == ST_MODEL_ST &&
+    if (ST_ST_CHIPS() &&
         (a == 0xFF820D || a == 0xFF820F || a == 0xFF8205 || a == 0xFF8207 || a == 0xFF8209 || a >= 0xFF8262)) {
         return;     /* (an ST: no video base low byte, line offset or fine scroll; the counter read only) */
     }
@@ -785,7 +785,7 @@ void st_get_video_status(st_video_status_t *status)
  */
 static uint16_t ste_to_rgb565(uint16_t c)
 {
-    if (st.model == ST_MODEL_ST) {
+    if (ST_ST_CHIPS()) {
         c = (c & 0x777) | ((c & 0x444) << 1);
     }
     unsigned r = ((c >> 7) & 0x0E) | ((c >> 11) & 1);

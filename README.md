@@ -1,7 +1,7 @@
 <h1 align="center">esp32ste</h1>
 
 <p align="center">
-  <b>An Atari ST, STE or Mega STE on a 7-inch ESP32-S3 touch-screen board or an M5Stack Tab5.</b><br>
+  <b>An Atari ST, Mega ST, STE or Mega STE on a 7-inch ESP32-S3 touch-screen board or an M5Stack Tab5.</b><br>
   68000 at 8 MHz (the Mega STE's 16 MHz on the Tab5), TOS 1.00 to 2.06, up to 4 MB, floppies, hard disk, ACSI hard disk images, Bluetooth keyboard and mouse, the touch screen as a touchpad.
 </p>
 
@@ -62,12 +62,15 @@ all are built on the shared runtime
 ## Features
 
 **The machine**
-- Three models, chosen on the setup screen with the TOS and memory each came with:
+- Four models, chosen on the setup screen with the TOS and memory each came with:
   - **ST**: TOS 1.00, 1.02 or 1.04, 512 KB or 1 MB; no blitter, DMA sound
     or STE video registers, 3-bit colours
+  - **Mega ST**: TOS 1.02 or 1.04, 1, 2 or 4 MB; the ST with the blitter and
+    a battery clock, which TOS reads at boot and sets with the time
   - **STE**: TOS 1.62 or 2.06, 512 KB, 1 MB or 4 MB
   - **Mega STE**: TOS 2.05 or 2.06, 1, 2 or 4 MB; its 68000 at **16 MHz**
-    (8 MHz when a program asks for it through its control register)
+    (8 MHz when a program asks for it through its control register); the
+    battery clock too
 - 68000 ([Musashi](https://github.com/kstenerud/Musashi) core) at **8 MHz**. The Mega STE's
   16 MHz runs the CPU faster while the rest of the machine keeps the STE's
   timing. The MaTouch has no time to spare for it and stays at 8 MHz
@@ -324,7 +327,10 @@ and the lessons learned along the way.
 - A `.STX` (Pasti) image takes written sectors (kept in a hidden file
   beside it) but can't be formatted.
 - No FPU or MIDI; of the Mega STE's own hardware only its control
-  registers (no second serial port, clock chip, VME bus or cache timing).
+  registers and its clock (no second serial port, VME bus or cache timing).
+- The Megas' clock is the machine's one clock (the keyboard's too): it
+  follows the board's time, and a time set on the Mega stays set as long
+  as the emulator runs.
 - On the MaTouch, about 50% of real speed on the high-resolution desktop
   and less in colour, so games and demos run slow there; it stays at
   8 MHz. The Tab5 keeps 100% at 8 and 16 MHz.

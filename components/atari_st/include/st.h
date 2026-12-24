@@ -31,17 +31,22 @@ typedef enum {
  *            Mega STE by its general purpose register 1) and the cache and
  *            CPU speed register $FF8E21 (bit 1 16 MHz, bit 0 the cache, only
  *            at 16 MHz): 16 MHz with the cache from power-on (TOS 2.05 and
- *            2.06 never write it), 8 MHz once a program clears bit 1. Not
- *            there: the SCC, the RTC, VME, an FPU (bus errors; TOS falls
- *            back to the IKBD's clock), the cache's own timing (16 MHz as
- *            ST_CPU_SPEED_8MHZ x 2: the CPU's cycles halved, the bus's not),
- *            the SCU's interrupt masks
+ *            2.06 never write it), 8 MHz once a program clears bit 1; the
+ *            RP5C15 clock (below). Not there: the SCC, VME, an FPU (bus
+ *            errors), the cache's own timing (16 MHz as ST_CPU_SPEED_8MHZ x
+ *            2: the CPU's cycles halved, the bus's not), the SCU's
+ *            interrupt masks
+ *  Mega ST:  the ST's, with the blitter and the RP5C15 clock at
+ *            $FFFC21-$FFFC3F (2026-12-24; the Mega STE's too: mega_rtc.c,
+ *            a view of the IKBD's clock, which TOS 1.02 and later read and
+ *            set through it)
  * The STE is 0: a zeroed config is the machine it always was
  */
 typedef enum {
     ST_MODEL_STE,
     ST_MODEL_ST,
     ST_MODEL_MEGA_STE,
+    ST_MODEL_MEGA_ST,
 #ifdef ST_TT
     /* The TT030 (sdltt only: an ST_TT build, Musashi's M68K_68030): a
      * 68030 at 32 MHz, TOS 3.06 at $E00000 (512 KB), TT-RAM at $01000000,

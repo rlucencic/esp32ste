@@ -684,9 +684,10 @@ int main(int argc, char **argv)
          */
         .start_hz = !getenv("ST_PAL") ? ST_START_AS_TOS :
                     atoi(getenv("ST_PAL")) ? ST_START_50HZ : ST_START_60HZ,
-        /* ST_MODEL=st|ste|megaste: the machine (the STE unset) */
+        /* ST_MODEL=st|ste|megast|megaste: the machine (the STE unset) */
         .model = !getenv("ST_MODEL") ? ST_MODEL_STE :
                  strcmp(getenv("ST_MODEL"), "st") == 0 ? ST_MODEL_ST :
+                 strcmp(getenv("ST_MODEL"), "megast") == 0 ? ST_MODEL_MEGA_ST :
                  strcmp(getenv("ST_MODEL"), "megaste") == 0 ? ST_MODEL_MEGA_STE : ST_MODEL_STE,
     };
 #ifdef ST_TT

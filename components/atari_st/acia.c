@@ -347,7 +347,10 @@ void st_get_ikbd_status(st_ikbd_status_t *status)
     status->clock = ikbd_clock_now();
 }
 
-static void clock_set(int year, int month, int day, int hour, int minute, int second)
+/* Set the clock (year as the IKBD's two digits: 80-99 the 1900s, 0-79 the
+ * 2000s); the Megas' RP5C15 (mega_rtc.c) sets it so too
+ */
+void ikbd_clock_set(int year, int month, int day, int hour, int minute, int second)
 {
     struct tm tm = {
         .tm_year = (year < 80 ? year + 100 : year), .tm_mon = month - 1, .tm_mday = day,
@@ -402,7 +405,7 @@ static void run_command(const uint8_t *c)
         break;
     case 0x1A: ikbd.joy_mode = JOY_OFF; break;
     case 0x1B:
-        clock_set(from_bcd(c[1]), from_bcd(c[2]), from_bcd(c[3]),
+        ikbd_clock_set(from_bcd(c[1]), from_bcd(c[2]), from_bcd(c[3]),
                   from_bcd(c[4]), from_bcd(c[5]), from_bcd(c[6]));
         break;
     case 0x1C: {

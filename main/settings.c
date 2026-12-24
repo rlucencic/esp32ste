@@ -10,10 +10,12 @@ static const char *TAG = "settings";
 settings_t settings;
 
 /* What each model came with: the ST TOS 1.00 (1985), 1.02 (1987) and 1.04
- * (1989); the STE 1.62 (1990: 1.06 with its bugs fixed) and 2.06 (1991);
- * the Mega STE 2.05 (1990, its own) and 2.06
+ * (1989); the Mega ST 1.02 (its own: Mega TOS) and 1.04; the STE 1.62
+ * (1990: 1.06 with its bugs fixed) and 2.06 (1991); the Mega STE 2.05
+ * (1990, its own) and 2.06
  */
 static const uint8_t st_tos[] = { TOS_100, TOS_102, TOS_104 };
+static const uint8_t mega_st_tos[] = { TOS_102, TOS_104 };
 static const uint8_t ste_tos[] = { TOS_162, TOS_206 };
 static const uint8_t mega_ste_tos[] = { TOS_205, TOS_206 };
 
@@ -23,6 +25,9 @@ const uint8_t *settings_model_tos(int model, int *n)
     case SETTINGS_MODEL_ST:
         *n = sizeof(st_tos);
         return st_tos;
+    case SETTINGS_MODEL_MEGA_ST:
+        *n = sizeof(mega_st_tos);
+        return mega_st_tos;
     case SETTINGS_MODEL_MEGA_STE:
         *n = sizeof(mega_ste_tos);
         return mega_ste_tos;
@@ -36,6 +41,7 @@ int settings_model_default_tos(int model)
 {
     switch (model) {
     case SETTINGS_MODEL_ST:
+    case SETTINGS_MODEL_MEGA_ST:
         return TOS_104;
     case SETTINGS_MODEL_MEGA_STE:
         return TOS_206;
@@ -49,8 +55,8 @@ int settings_model_default_tos(int model)
 }
 
 /* The memory each came with (the user's call, 2026-12-16: only those): the
- * 520 and 1040 ST (4 MB only in the Mega ST 4, with a blitter and a clock
- * the ST model hasn't), the 520, 1040 and 4160 STE, the Mega STE 1, 2 and 4
+ * 520 and 1040 ST, the Mega ST 1, 2 and 4, the 520, 1040 and 4160 STE, the
+ * Mega STE 1, 2 and 4
  */
 static const uint16_t st_ram[] = { 512, 1024 };
 static const uint16_t ste_ram[] = { 512, 1024, 4096 };
@@ -62,6 +68,7 @@ const uint16_t *settings_model_ram(int model, int *n)
     case SETTINGS_MODEL_ST:
         *n = sizeof(st_ram) / sizeof(st_ram[0]);
         return st_ram;
+    case SETTINGS_MODEL_MEGA_ST:            /* (the same sizes: the Mega 1, 2 and 4) */
     case SETTINGS_MODEL_MEGA_STE:
         *n = sizeof(mega_ste_ram) / sizeof(mega_ste_ram[0]);
         return mega_ste_ram;

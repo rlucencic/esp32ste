@@ -15,6 +15,7 @@ idf_component_register(SRCS "st.c"
                             "audio.c"
                             "blitter.c"
                             "buspos.c"
+                            "mega_rtc.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "."
                        REQUIRES musashi

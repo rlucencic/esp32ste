@@ -14,10 +14,11 @@
 #endif
 
 /* The machine (2026-12-16, the user's: the setup screen's Model row; the
- * CPU row went, the model sets the speed: the ST and the STE 8 MHz, the
- * Mega STE 16 MHz)
+ * CPU row went, the model sets the speed: the ST, the Mega ST and the STE
+ * 8 MHz, the Mega STE 16 MHz). The Mega ST since 2026-12-24, last so the
+ * NVS key's values stay (the row shows it after the ST: main.c)
  */
-enum { SETTINGS_MODEL_ST, SETTINGS_MODEL_STE, SETTINGS_MODEL_MEGA_STE, SETTINGS_MODELS };
+enum { SETTINGS_MODEL_ST, SETTINGS_MODEL_STE, SETTINGS_MODEL_MEGA_STE, SETTINGS_MODEL_MEGA_ST, SETTINGS_MODELS };
 
 /* The TOS images, each in a flash partition of its name (settings_tos_
  * partition()). 0 and 1 the values the NVS key had before the models

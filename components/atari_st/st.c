@@ -418,7 +418,10 @@ bool st_init(const st_config_t *config)
     st.boot_monitor = config->monitor;
     st.any_resolution = config->any_resolution;
     st.model = config->model;
-    st.blitter = !config->no_blitter && st.model != ST_MODEL_ST;     /* (an ST has none) */
+    st.blitter = !config->no_blitter && st.model != ST_MODEL_ST;     /* (an ST has none; a Mega ST has) */
+    if (ST_MEGA()) {
+        mega_rtc_init();
+    }
 #ifdef ST_TT
     st.tt_ram = config->tt_ram;
     st.tt_ram_size = config->tt_ram != NULL ? config->tt_ram_size : 0;
@@ -490,7 +493,8 @@ bool st_init(const st_config_t *config)
     m68k_set_reset_instr_callback(reset_instruction);
 
 #ifdef ST_TT
-    const char *model_name = st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE";
+    const char *model_name = st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_ST ? "Mega ST" :
+            st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE";
     if (st.model == ST_MODEL_TT) {
         model_name = "TT030";
         ST_LOGI("TT030: 68030 at 32 MHz with a %s, %lu KB TT-RAM", st.fpu == ST_FPU_68881 ? "68881" : "68882",
@@ -513,7 +517,8 @@ bool st_init(const st_config_t *config)
             st.any_resolution ? ", any resolution" : "");
 #else
     ST_LOGI("%s, TOS %x.%02x at $%06lx, %lu KB RAM, %s monitor%s",
-            st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE", tos[2], tos[3],
+            st.model == ST_MODEL_ST ? "ST" : st.model == ST_MODEL_MEGA_ST ? "Mega ST" :
+            st.model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE", tos[2], tos[3],
             (unsigned long)base, (unsigned long)(st.ram_size / 1024),
             st.boot_monitor == ST_MONITOR_MONO ? "mono" : "color",
             st.any_resolution ? ", any resolution" : "");
@@ -619,6 +624,7 @@ void st_reset(void)
     gemdos_reset();
     st_io_reset();
     st_megaste_reset();
+    mega_rtc_reset();
     m68k_set_irq(0);
     m68k_pulse_reset();
 }
@@ -926,6 +932,9 @@ void st_run_frame(void)
     }
     audio_frame_end();
     st.frames++;
+    if (ST_MEGA()) {
+        mega_rtc_frame();
+    }
     if (st.reset_pending) {
         st.reset_pending = false;           /* (TOS 1.0x into or out of high resolution: gemdos.c) */
         st_reset();

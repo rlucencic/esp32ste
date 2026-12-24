@@ -1,8 +1,9 @@
 # esp32ste: Atari STE emulator on the Makerfabs MaTouch ESP32-S3 7" and the M5Stack Tab5
 
-An Atari ST, STE or Mega STE (since 2026-12-16 the setup screen's Model
+An Atari ST, Mega ST, STE or Mega STE (since 2026-12-16 the setup screen's Model
 row, the System and Memory rows following it: the ST TOS 1.00, 1.02 or
-1.04 and 512 KB or 1 MB, the STE TOS 1.62 or 2.06 and 512 KB, 1 or 4 MB,
+1.04 and 512 KB or 1 MB, the Mega ST (since 2026-12-24) TOS 1.02 or 1.04
+and 1, 2 or 4 MB, the STE TOS 1.62 or 2.06 and 512 KB, 1 or 4 MB,
 the Mega STE TOS 2.05 or 2.06 and 1, 2 or 4 MB; the 68000 at 8 MHz, the
 Mega STE's 16 MHz on the Tab5; "Models" below) on two boards: the Makerfabs MaTouch ESP32-S3 7" (1024x600, target
 esp32s3, the default) and the M5Stack Tab5 (ESP32-P4, 1280x720, target
@@ -91,7 +92,7 @@ the LCD's recovery: "LCD output was out of step" in the log); the ST's own
 (in `main/main.c`): `k <hex>`
 tap a key, `m dx dy btn` mouse, `j <hex>` the joystick in port 1 (held until the next
 `j`: 1 up, 2 down, 4 left, 8 right, 80 fire), `R <model> <tos> <ram KB>`
-restart as that model (0 ST, 1 STE, 2 Mega STE) with that TOS (0 1.62, 1
+restart as that model (0 ST, 1 STE, 2 Mega STE, 3 Mega ST) with that TOS (0 1.62, 1
 2.06, 2 1.00, 3 1.02, 4 1.04, 5 2.05) and RAM, one the model has (`R <tos
 0|1> <ram KB>`: an STE, as before the models; the `C` command went with the
 CPU row),
@@ -218,14 +219,39 @@ have it):
   answering. TOS 2.05 and 2.06 find it by $FF8E09 (`_MCH` $00010010 in the
   host's RAM dumps, the STE's $00010000) and never write $FF8E21: it starts
   at 16 MHz with the cache (the user's call; Hatari starts it at 8 MHz).
-  Not there: the SCC (TOS probes $FF8C83 and goes on), the RTC (TOS takes
-  the IKBD's clock, the clock patches as on the STE), VME, an FPU, the
-  cache's timing, the SCU's interrupt masks.
-- Every model: the Mega ST's RTC ($FFFC20-$FFFC3F) takes writes without a
-  bus error (reads $FF), as Hatari's ST and STE: Mega ST TOS 1.02 writes
-  there to look for it and bombed (two bombs, 1,838 bus errors). On the
-  STE TOS 2.06 has one bus error less; 1.62's and 2.06's pictures at frame
-  3000 the same, old build against new (the host).
+  The RP5C15 clock (below, since 2026-12-24). Not there: the SCC (TOS
+  probes $FF8C83 and goes on), VME, an FPU, the cache's timing, the SCU's
+  interrupt masks.
+- **Mega ST** (2026-12-24): the ST's chips (`ST_ST_CHIPS()`: the ST's
+  video, palette, no DMA sound or joypad ports) with the blitter (TOS
+  1.02's and 1.04's Options menu: Blitter, ticked) and the RP5C15; TOS
+  1.02 (its own) or 1.04, 1, 2 or 4 MB (the Mega 1, 2 and 4); last in
+  `st_model_t` before the 68030 machines (`ST_030()` counts from the TT).
+- **The Megas' clock** (`mega_rtc.c`, 2026-12-24): a Ricoh RP5C15 at
+  $FFFC21-$FFFC3F (odd bytes, register n at $FFFC21 + 2n, 4 bits).
+  TOS 1.02, 1.04 and 2.0x find it by writing $A and 5 into bank 1's alarm
+  minutes ($FFFC25/$FFFC27) and reading them back (a bus error handler
+  around it), read the 13 digits twice until they agree (years from
+  1980), and set it by the 24-hour bit and the leap year counter in bank
+  1, then the digits from the seconds up, the clock running. It's a view
+  of the IKBD's clock, as the TT's MC146818 is the TT's: reads give
+  `ikbd_clock_now()`, each digit written sets it at once
+  (`ikbd_clock_set()`, which refreshes GEMDOS), made from the digits
+  written so far, held until a read, a mode write or a frame without
+  writes (so a field half written can't carry: Feb 31st while the month
+  comes next). Setting it a frame later lost a Tsettime: GEMDOS stores its
+  time, calls Settime, and the clock's later refresh put the old time
+  back; `clock_test` caught it (TOS 1.04 and 2.05, C's GEMDOS time). Its
+  reads as Hatari's: bank 0's digits with 0 above them, the mode
+  register and bank 1 with 1s. Not there: the alarm, CLKOUT, the adjust, a
+  stopped timer. Checked: `clock_test` (`CLOCK_MODEL=megast` TOS 1.04,
+  `megaste` 2.05 and 2.06: every value right, as the STE's 1.62 and 2.06
+  and the ST's 1.04), a trace of TOS 1.04's accesses (the test, then
+  1980-01-01, a Tuesday: weekday 2), the ST's, STE's and Mega STE's
+  pictures at frame 1500 byte for byte as before (TOS 1.00, 1.04, 1.62,
+  2.05, 2.06). On the ST and the STE the area takes writes without a bus
+  error and reads $FF, as Hatari's: Mega ST TOS 1.02 on an ST writes there
+  to look for the clock and bombed on the bus error (2026-12-16).
 - **TOS** (TOSEC's US images: the user's Drive, Development/Emulators/
   ATARI_ST_STE_TT, "Atari ST - Operating Systems - [IMG]"): 1.00, 1.02, 1.04
   192 KB at $FC0000 (1.00's header starts $601E: `tos_rom_map()` takes any
@@ -1726,7 +1752,8 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
 
 ### Persistent state
 
-- NVS `atari`: `model` (0 ST, 1 STE, 2 Mega STE; none: an STE), `tos` (0
+- NVS `atari`: `model` (0 ST, 1 STE, 2 Mega STE, 3 Mega ST: the Model row
+  shows it second, `model_order[]`; none: an STE), `tos` (0
   1.62, 1 2.06, 2 1.00, 3 1.02, 4 1.04, 5 2.05: one the model has, else the
   model's own: 1.04, 1.62, 2.06), `ram_kb` (one the model has, else the
   nearest), `rez` (last desktop resolution), (`cpu`, the CPU row's until
@@ -2064,7 +2091,7 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
 
 - **Host build** of the STE core: `make -C components/atari_st/host`, then
   `build/st_host <tos.img> [frames] [out.ppm] [ram_kb] [mono]`. Runs far
-  faster than real time. Environment options: `ST_MODEL=st|ste|megaste`
+  faster than real time. Environment options: `ST_MODEL=st|ste|megast|megaste`
   (the STE unset), `ST_ANYRES`, `ST_REZ=0|1|2`,
   `ST_PAL=1|0` (TOS starts at 50 or 60 Hz; unset: as the image),
   `ST_HD=<folder>` (C:), `ST_FLOPPY_A/B=<image>`, `ST_NEWDISK=<path>`,
@@ -2102,7 +2129,10 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   up, 1 down, 2 left, 3 right, 7 fire). `make -C components/atari_st/host
   test`: the blitter's fast loops against the generic one; `make ...
   clock-test [TOS_IMAGES="a.img b.img"] [AHDI=...]`: the wall clock through
-  each TOS image (see Clock).
+  each TOS image (see Clock; `CLOCK_MODEL=st|megast|megaste` the machine,
+  192 KB images too; it links with ld's `--wrap`, Linux's: on the Mac the
+  core built with `-Dtime=__wrap_time -Dclock_gettime=__wrap_clock_gettime`
+  does the same).
 - **The 68000's timing** (`tools/cpuprobe.py make out.st`, 2026-11-29):
   boot TOS 1.62 from it (A:), ~40 s; it writes A:\CPURES.BIN (on a board:
   eject, download the image), `cpuprobe.py show <image> [ref.bin]` gives
@@ -2667,10 +2697,11 @@ by hand and Fdatime's dates kept on both drives.
 
 ## Open items
 
-- The models (2026-12-16): the Mega STE's SCC, RTC, VME bus, FPU socket,
+- The models (2026-12-16): the Mega STE's SCC, VME bus, FPU socket,
   cache timing and SCU interrupt masks; the ST's own video timing (an
-  STE's here) and a Mega ST (a blitter and the RTC); TOS 1.00's and 1.02's
-  clock not patched (their tick handler and year conversion differ);
+  STE's here); TOS 1.00's and 1.02's clock not patched (their tick
+  handler and year conversion differ: 1.02 also sets the IKBD's clock at
+  boot, on the ST and the Mega ST alike, so it stays where it was then);
   sdlste's TT and Falcon (its TODO.md).
 
 - A Pasti image's titles at real speed only (a TOS-loaded
@@ -2693,7 +2724,7 @@ by hand and Fdatime's dates kept on both drives.
   counter's accesses still take an
   instruction's first data access (`st_access_cycle_in_line()`), right
   for the `move.b Dn,(An)` and `move.b (An),...` forms demos use.
-- No FPU, no MIDI, no Mega STE features.
+- No FPU, no MIDI; of the Mega STE's own only the SCU, $FF8E21 and the clock.
 - ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
   "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's
   2 GB" above); the host build takes up to 2^32 sectors.

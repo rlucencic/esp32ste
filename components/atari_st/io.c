@@ -3,7 +3,8 @@
  * TOS relies on to detect what hardware is present (Mega STE cache/VME,
  * RTC, ...). The ST and the Mega STE (st.h's st_model_t) as Hatari's
  * machine types have them: the ST without the STE's blitter, DMA sound and
- * joypad ports, the Mega STE with its SCU and cache/speed register.
+ * joypad ports, the Mega STE with its SCU and cache/speed register; the
+ * Mega ST an ST with the blitter; both Megas the RP5C15 clock (mega_rtc.c).
  */
 #include <string.h>
 #include "st_internal.h"
@@ -173,7 +174,7 @@ uint8_t st_io_read8(uint32_t a)
     if (in_range(a, 0xFF8800, 0xFF88FF)) {
         return psg_read(a);
     }
-    if (in_range(a, 0xFF8900, 0xFF893F) && st.model != ST_MODEL_ST) {
+    if (in_range(a, 0xFF8900, 0xFF893F) && !ST_ST_CHIPS()) {
         return audio_read(a);
     }
     if (st.blitter && in_range(a, 0xFF8A00, 0xFF8A3F)) {
@@ -190,7 +191,7 @@ uint8_t st_io_read8(uint32_t a)
     if (in_range(a, 0xFF9000, 0xFF9001)) {
         return 0xFF;
     }
-    if (in_range(a, 0xFF9200, 0xFF923F) && st.model != ST_MODEL_ST) {
+    if (in_range(a, 0xFF9200, 0xFF923F) && !ST_ST_CHIPS()) {
         /* joypads (buttons, directions), paddles (odd bytes): nothing
          * pressed; the rest (the light pen's too) a bus error, as Hatari's
          */
@@ -205,6 +206,9 @@ uint8_t st_io_read8(uint32_t a)
     }
     if (in_range(a, 0xFFFC00, 0xFFFC07)) {
         return acia_read(a);
+    }
+    if (ST_MEGA() && in_range(a, 0xFFFC20, 0xFFFC3F)) {
+        return mega_rtc_read(a);
     }
     if (in_range(a, 0xFFFC08, 0xFFFDFF)) {
         return 0xFF;                        /* (no bus error: as Hatari's STE) */
@@ -292,7 +296,7 @@ void st_io_write8(uint32_t a, uint8_t v)
         psg_write(a, v);
         return;
     }
-    if (in_range(a, 0xFF8900, 0xFF893F) && st.model != ST_MODEL_ST) {
+    if (in_range(a, 0xFF8900, 0xFF893F) && !ST_ST_CHIPS()) {
         audio_write(a, v);
         return;
     }
@@ -303,7 +307,7 @@ void st_io_write8(uint32_t a, uint8_t v)
     if (st.model == ST_MODEL_MEGA_STE && in_range(a, 0xFF8E00, 0xFF8E3F) && megaste_write(a, v)) {
         return;
     }
-    if (in_range(a, 0xFF9200, 0xFF923F) && st.model != ST_MODEL_ST) {
+    if (in_range(a, 0xFF9200, 0xFF923F) && !ST_ST_CHIPS()) {
         return;
     }
     if (in_range(a, 0xFFFA00, 0xFFFA3F)) {
@@ -315,11 +319,14 @@ void st_io_write8(uint32_t a, uint8_t v)
         return;
     }
     if (in_range(a, 0xFFFC20, 0xFFFC3F)) {
-        /* A Mega ST's RTC, on none of ours: its writes go nowhere (they read
-         * $FF), as on Hatari's ST and STE. Mega ST TOS 1.02 writes there to
-         * look for it and bombed on the bus error (2026-12-16); TOS 2.06
-         * finds no clock either way
+        /* The Megas' RP5C15; on the ST and the STE nothing (its writes go
+         * nowhere and it reads $FF, as on Hatari's ST and STE: Mega ST TOS
+         * 1.02 writes there to look for it and bombed on a bus error,
+         * 2026-12-16)
          */
+        if (ST_MEGA()) {
+            mega_rtc_write(a, v);
+        }
         return;
     }
     st_bus_error(a, true);

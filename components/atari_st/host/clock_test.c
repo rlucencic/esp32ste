@@ -5,6 +5,10 @@
  *
  *   clock_test <tos.img> <ahdi.img> [folder]
  *
+ * (CLOCK_MODEL=st|megast|megaste the machine, an STE unset; a Mega's TOS
+ * reads and sets its RP5C15, mega_rtc.c, which is the same clock; 192 KB
+ * images too, at $FC0000: TOS 1.04)
+ *
  * An AHDI-booted copy of <ahdi.img> is C:, a folder (a fresh one under
  * /tmp unless given) D:. The board's time is unset until frame 1300, then
  * synced; the emulation runs at half the wall clock's pace (the board
@@ -345,11 +349,13 @@ int main(int argc, char **argv)
     tzset();
     static uint8_t tos[262144], rom[262144];
     FILE *f = fopen(argv[1], "rb");
-    if (f == NULL || fread(tos, 1, sizeof(tos), f) != sizeof(tos)) {
-        fprintf(stderr, "%s: not a 256 KB TOS image\n", argv[1]);
+    size_t tos_size = f != NULL ? fread(tos, 1, sizeof(tos), f) : 0;
+    if (tos_size != 262144 && tos_size != 196608) {
+        fprintf(stderr, "%s: not a 192 or 256 KB TOS image\n", argv[1]);
         return 2;
     }
     fclose(f);
+    const char *model = getenv("CLOCK_MODEL");
 
     /* A copy of the AHDI disk, and an empty folder */
     char disk[] = "/tmp/clock_test_XXXXXX";
@@ -372,9 +378,12 @@ int main(int argc, char **argv)
     close(fd);
 
     st_config_t cfg = {
-        .tos = tos, .tos_size = sizeof(tos), .rom = rom,
+        .tos = tos, .tos_size = (uint32_t)tos_size, .rom = rom,
         .ram = calloc(1, 1048576), .ram_size = 1048576,
         .hd_path = folder,
+        .model = !model ? ST_MODEL_STE : strcmp(model, "st") == 0 ? ST_MODEL_ST :
+                 strcmp(model, "megast") == 0 ? ST_MODEL_MEGA_ST :
+                 strcmp(model, "megaste") == 0 ? ST_MODEL_MEGA_STE : ST_MODEL_STE,
     };
     if (!st_acsi_insert(0, disk) || !st_init(&cfg)) {
         fprintf(stderr, "the ST didn't start\n");

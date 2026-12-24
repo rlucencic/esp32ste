@@ -196,6 +196,19 @@ void st_io_reset(void);
 void st_megaste_reset(void);        /* the SCU and $FF8E21 as at power-on */
 void st_io_wait(uint32_t address);  /* the wait states of an access there */
 bool st_io_byte_read_faults(uint32_t address);  /* a byte read there a bus error (a word's not) */
+
+/* The models' chips (st.h's st_model_t): an ST's (the ST and the Mega ST:
+ * no STE video, DMA sound or joypad ports), and the Megas' clock
+ */
+#define ST_ST_CHIPS()   (st.model == ST_MODEL_ST || st.model == ST_MODEL_MEGA_ST)
+#define ST_MEGA()       (st.model == ST_MODEL_MEGA_ST || st.model == ST_MODEL_MEGA_STE)
+
+/* mega_rtc.c: the Mega ST's and Mega STE's RP5C15, $FFFC21-$FFFC3F */
+void mega_rtc_init(void);           /* power-on: 24 hours, running */
+void mega_rtc_reset(void);
+void mega_rtc_frame(void);          /* each frame's end: written digits settle */
+uint8_t mega_rtc_read(uint32_t address);
+void mega_rtc_write(uint32_t address, uint8_t value);
 void st_count_accesses(bool on);    /* mem.c: every 68000 access through blitter_cpu_access() */
 
 /* mfp.c */
@@ -351,6 +364,7 @@ void blitter_line_end(void);
 /* acia.c */
 void acia_reset(void);
 time_t ikbd_clock_now(void);
+void ikbd_clock_set(int year, int month, int day, int hour, int minute, int second);
 uint8_t acia_read(uint32_t address);
 void acia_write(uint32_t address, uint8_t value);
 void acia_advance(int cpu_cycles);
