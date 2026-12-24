@@ -219,8 +219,39 @@ have it):
   answering. TOS 2.05 and 2.06 find it by $FF8E09 (`_MCH` $00010010 in the
   host's RAM dumps, the STE's $00010000) and never write $FF8E21: it starts
   at 16 MHz with the cache (the user's call; Hatari starts it at 8 MHz).
-  The RP5C15 clock (below, since 2026-12-24) and the SCC (below). Not
-  there: VME, an FPU, the cache's timing.
+  The RP5C15 clock (below, since 2026-12-24), the SCC and the VME bus
+  with Riebl's LAN card (below). Not there: an FPU, the cache's timing.
+- **The Mega STE's VME bus and LAN card** (`vme.c`, 2026-12-24; the TT's
+  `tt_vme.c` made the machines', the card in VME A24 addresses): the
+  Mega STE sees A24 at $A00000-$DEFFFF of its 24-bit space as it is (A16
+  at $DF0000-$DFFFFF; Hatari's notes), so of the card's two jumper
+  settings only $C0FFF0/$C10000 is in reach, where FreeMiNT's
+  RIEBLSTE.XIF looks (its `lancemem.h`: `MEGA_STE`, RCP_RDP $C0FFF0,
+  RCP_MEMBOT $C10000, vector $50; read as a hardware reference only).
+  Fitted when `st_config_t`'s `vme_lan` says so: its 64 KB of RAM and the
+  LANCE (with its frame buffer) are allocated with it (`card_ready()`),
+  so the boards, which have no network for it and little internal RAM,
+  leave it out (the MaTouch's internal RAM 14 bytes more than before);
+  sdlste fits it, on usernet as sdltt's TT (its CLAUDE.md); the host's
+  `ST_NET` (its cable; the ST build has usernet now) or `ST_VMELAN`. Its
+  IRQ 5 through the SCU's VME mask bit 5, the SCC's bit too, acknowledged
+  after the SCC (`vme_ack()`: the card's last RAM byte). The rest of the
+  window gives bus errors as before. `st_lan_tx()`, `st_lan_receive()`,
+  `st_lan_status()` (st.h, every build; they were `st_tt_lan_*`; the
+  status's `fitted`). Checked: FreeMiNT 1.18.0's MINT000.PRG, INET4.XDD
+  and RIEBLSTE.XIF on a 720 KB floppy (TOS 2.06, 4 MB) print "AM7990:
+  driver v1.2 (rle0) for RIEBL VME (MSTE) (00:00:36:04:54:54)", and
+  without the card "not installed, board not found" (in the host and in
+  sdlste: MiNT shows nothing after it either way, no init or GEM line in
+  its MINT.CNF); the scratch `lan_test.c` (the CPU idling at IPL 3, a
+  handler at vector $50): INIT's IDON through the SCU's mask, STRT, an ARP
+  request for 192.0.2.2 sent into usernet (TINT), its reply in the
+  receive ring (RINT, 64 bytes with the CRC), three interrupts; the TT the
+  same at $FE00FFF0 (TOS 3.06) after the move. Every model's pictures and
+  end states at frame 1500 as before (the Mega STE with the card too), the
+  TT's and the Falcon's; the SCC, SCU, clock, unit and smoke tests pass.
+  No 68000 FreeMiNT with network tools found for a ping (atari.joska.no's
+  VanillaMiNT is 68030 and up).
 - **The Mega STE's SCU masks** (`io.c`, `st_update_irq()`, 2026-12-24,
   Hatari's SCU and the TT030 Hardware Reference Manual): the system mask
   ($FF8E01) passes the software interrupt (bit 1: $FF8E05 bit 0, level 1,
@@ -347,7 +378,7 @@ original code, not a rewritten one.
   as programs size the chip; an AUTO probe's FSAVE -(a7)/FRESTORE (a7)+
   saw that and FMUL still multiplied. TOS 3.06's `_FPU` cookie is
   $00020000, "a 68881 or 68882", whichever: its probe runs one FPU
-  instruction, $E00460), a VME card: Riebl's LAN card (below, `tt_vme.c`), no blitter (the TT has none: TOS 3.06 probes
+  instruction, $E00460), a VME card: Riebl's LAN card (below, `vme.c`), no blitter (the TT has none: TOS 3.06 probes
   $FF8A00 and gets its bus error). At reset TT-RAM's `ramtop` ($5A4) and
   `ramvalid` ($5A8 = $1357BD13) as after a warm reset, as ST-RAM's
   `memvalid`: TOS takes the size without probing. **Memory sizes**
@@ -523,7 +554,8 @@ original code, not a rewritten one.
   TT does (mode 5 had put everything in ST-RAM; GEMBench's "Ran from
   ALT-RAM" needs it).
 - **The VME bus and a LAN card** (2026-12-17, sdltt's TODO item 7,
-  `tt_vme.c`, the TT only): Riebl's VME LAN card, an AMD Am7990 LANCE
+  `tt_vme.c`, the TT only; `vme.c` since 2026-12-24, the Mega STE's too:
+  above): Riebl's VME LAN card, an AMD Am7990 LANCE
   (esp32emu's `am7990`, moved there from esp32sun) with 64 KB of RAM of
   its own, all the LANCE sees; its map as FreeMiNT's LANCE driver has it
   for the TT (RIEBLTT.XIF, read as a hardware reference only): the
@@ -619,7 +651,7 @@ original code, not a rewritten one.
   reboots (`/stand/unix created`); its loader waits at `Boot:
   hd(0,0)unix` for Return each time. **Its network** (the same day, the
   user's request): its la driver finds the LAN card at Riebl's other
-  jumper setting, $C0FFF0/$C10000 (`tt_vme.c` answers at both), reads
+  jumper setting, $C0FFF0/$C10000 (`vme.c` answers at both), reads
   the address from the card's battery-backed RAM (Riebl's magic at
   $EE8A: "la0: Ethernet address not set" without it) and is set up for
   Hatari's network, 10.0.2.15 with the gateway 10.0.2.2, which usernet's
@@ -2788,8 +2820,9 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
 
 ## Open items
 
-- The models (2026-12-16): the Mega STE's VME bus, FPU socket and cache
-  timing; the TT's SCU VME mask for the MFPs and the SCC (Hatari gates
+- The models (2026-12-16): the Mega STE's FPU socket and cache timing;
+  a ping from the Mega STE's FreeMiNT (a 68000 build with MiNT-Net's
+  tools to find); the TT's SCU VME mask for the MFPs and the SCC (Hatari gates
   them, as the Mega STE's now; the TT passes them whatever the mask, and
   TOS 3.06, System V and NetBSD run so); the ST builds' MFP USART (Modem 1: the
   TT builds' alone, the ST's objects kept as they were); the Falcon's

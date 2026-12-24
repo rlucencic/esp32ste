@@ -328,7 +328,8 @@ and the lessons learned along the way.
 - A `.STX` (Pasti) image takes written sectors (kept in a hidden file
   beside it) but can't be formatted.
 - No FPU or MIDI; of the Mega STE's own hardware only its control
-  registers, its clock and its serial chip (no VME bus or cache timing).
+  registers, its clock and its serial chip (no cache timing). Its VME
+  network card is sdlste's only (the boards have no network for it).
   The serial chip's ports aren't connected to anything on the boards.
 - The Megas' clock is the machine's one clock (the keyboard's too): it
   follows the board's time, and a time set on the Mega stays set as long

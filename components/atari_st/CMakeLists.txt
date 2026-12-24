@@ -17,10 +17,11 @@ idf_component_register(SRCS "st.c"
                             "buspos.c"
                             "mega_rtc.c"
                             "scc.c"
+                            "vme.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "."
                        REQUIRES musashi
-                       PRIV_REQUIRES diskspace esp_partition z8530)
+                       PRIV_REQUIRES diskspace esp_partition z8530 am7990)
 
 # Runs together with the CPU core in the emulation loop
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2)

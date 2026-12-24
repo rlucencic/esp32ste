@@ -13,9 +13,7 @@
 #include "m68k.h"
 #include "emudbg.h"
 #include "st_internal.h"
-#ifdef ST_TT
 #include "usernet.h"
-#endif
 
 /* Disassemble `count` instructions at `pc` */
 static void disassemble(uint32_t pc, int count)
@@ -523,8 +521,10 @@ static void mfp_in(uint32_t frame)
     }
 }
 
-/* ST_NET=1 or <port>:<the TT's port>[,...]: the VME LAN card on esp32emu's
- * usernet as sdltt has it (192.0.2.0/24, the gateway .2, DNS .3; the ports
+#endif
+
+/* ST_NET=1 or <port>:<the TT's port>[,...]: the VME LAN card (the TT's, the
+ * Mega STE's) on esp32emu's usernet as sdltt has it (192.0.2.0/24, the gateway .2, DNS .3; the ports
  * forwarded from 127.0.0.1), its clock the emulated one (20 ms a frame);
  * ST_NET_LOG=1 prints each frame's kind
  */
@@ -579,6 +579,7 @@ static void net_forwards(usernet_config_t *nc, const char *p, const char *what)
     }
 }
 
+#ifdef ST_TT
 static void slip_start(void)
 {
     static const struct { const char *name; int kind, channel; } lines[] = {
@@ -604,10 +605,13 @@ static void slip_start(void)
     }
     fprintf(stderr, "ST_SLIP: %s: not modem1, serial1, modem2 or serial2[:<port>:<the TT's port>,...]\n", spec);
 }
+#endif
 
 static void net_start(void)
 {
+#ifdef ST_TT
     slip_start();
+#endif
     const char *spec = getenv("ST_NET");
     if (!spec) {
         return;
@@ -620,12 +624,13 @@ static void net_start(void)
         return;
     }
     s_net_log = getenv("ST_NET_LOG") != NULL;
-    st_tt_lan_tx(net_send);
+    st_lan_tx(net_send);
 }
 
 /* Each frame: the sockets and timers, then the frames the card has room for */
 static void net_frame(uint32_t frame)
 {
+#ifdef ST_TT
     if (s_slip) {                           /* (the line's bytes as its receiver takes them) */
         int b;
         usernet_poll(s_slip, frame * 20u);
@@ -638,20 +643,20 @@ static void net_frame(uint32_t frame)
             st_tt_modem1_carrier(true);     /* (each frame: a reset puts the MFP's lines back) */
         }
     }
+#endif
     if (!s_net) {
         return;
     }
     usernet_poll(s_net, frame * 20u);
     const uint8_t *f;
     int n;
-    while ((n = usernet_peek(s_net, &f)) > 0 && st_tt_lan_receive(f, n) != ST_LAN_BUSY) {
+    while ((n = usernet_peek(s_net, &f)) > 0 && st_lan_receive(f, n) != ST_LAN_BUSY) {
         if (s_net_log) {
             net_show("in", f, n);
         }
         usernet_pop(s_net);
     }
 }
-#endif
 
 int main(int argc, char **argv)
 {
@@ -694,6 +699,8 @@ int main(int argc, char **argv)
                  strcmp(getenv("ST_MODEL"), "st") == 0 ? ST_MODEL_ST :
                  strcmp(getenv("ST_MODEL"), "megast") == 0 ? ST_MODEL_MEGA_ST :
                  strcmp(getenv("ST_MODEL"), "megaste") == 0 ? ST_MODEL_MEGA_STE : ST_MODEL_STE,
+        /* The Mega STE's VME LAN card: with ST_NET (its cable) or ST_VMELAN */
+        .vme_lan = getenv("ST_NET") != NULL || getenv("ST_VMELAN") != NULL,
     };
 #ifdef ST_TT
     /* tt_host (an ST_TT build): ST_MODEL=tt the TT030 (the default here),
@@ -760,7 +767,6 @@ int main(int argc, char **argv)
      * <frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and CTS
      */
     st_tt_mfp_tx(mfp_out);
-    net_start();
     extern bool st_tt_no_cache;
     st_tt_no_cache = getenv("ST_TT_NOCACHE") != NULL;
     for (int d = 0; d < ST_SCSI_DEVICES; d++) {
@@ -781,6 +787,7 @@ int main(int argc, char **argv)
         }
     }
 #endif
+    net_start();
     if (!st_init(&cfg)) {
         return 1;
     }
@@ -912,9 +919,9 @@ int main(int argc, char **argv)
         }
         run_script(i);
         scc_in((uint32_t)i);
+        net_frame((uint32_t)i);
 #ifdef ST_TT
         mfp_in((uint32_t)i);
-        net_frame((uint32_t)i);
         if (getenv("ST_MODEM1_CARRIER")) {
             st_tt_modem1_carrier(atoi(getenv("ST_MODEM1_CARRIER")) != 0);
         }

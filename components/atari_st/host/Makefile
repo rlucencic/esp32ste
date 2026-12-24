@@ -4,9 +4,11 @@ MUSASHI   := ../../../../esp32emu/components/musashi
 EMUDBG    := ../../../../esp32emu/components/emudbg
 DISKSPACE := ../../../../esp32emu/components/diskspace
 Z8530     := ../../../../esp32emu/components/z8530
+AM7990    := ../../../../esp32emu/components/am7990
+USERNET   := ../../../../esp32emu/components/usernet
 ST        := ..
 BUILD     := build
-CFLAGS    := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_PREFETCH -DM68K_BUS_SLOTS -DM68K_DIVIDE_TIMING -DM68K_FAULT_ADDRESS -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include -I$(Z8530)/include
+CFLAGS    := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_PREFETCH -DM68K_BUS_SLOTS -DM68K_DIVIDE_TIMING -DM68K_FAULT_ADDRESS -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include -I$(Z8530)/include -I$(AM7990)/include -I$(USERNET)/include
 TOS       ?= $(ROOT)/roms/tos162.img
 FRAMES    ?= 600
 RAM_KB    ?= 1024
@@ -20,15 +22,14 @@ ST_OBJS   := $(patsubst $(ST)/%.c,$(BUILD)/st/%.o,$(ST_SRCS))
 M68K_OBJS := $(patsubst $(MUSASHI)/%.c,$(BUILD)/m68k/%.o,$(M68K_SRCS)) \
              $(BUILD)/emudbg.o $(BUILD)/emudbg_posix.o
 DS_OBJS   := $(BUILD)/diskspace_fat.o
-CHIP_OBJS := $(BUILD)/z8530.o           # (the Mega STE's SCC: scc.c)
+CHIP_OBJS := $(BUILD)/z8530.o $(BUILD)/am7990.o     # (the Mega STE's SCC, scc.c; its VME LAN card, vme.c)
+HOST_OBJS := $(BUILD)/usernet.o         # (host_main.c's ST_NET: the LAN card's cable)
 
 # The TT030 (ST_TT, a 68030: sdltt's build): build-tt/tt_host <tos306.img> ...,
 # its own objects (no 68000 bus slots, prefetch or fault address there)
 TT_BUILD  := build-tt
 SCSI      := ../../../../esp32emu/components/scsi
 DSP56K    := ../../../../esp32emu/components/dsp56k
-AM7990    := ../../../../esp32emu/components/am7990
-USERNET   := ../../../../esp32emu/components/usernet
 TT_CFLAGS := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_68030 -DM68K_FETCH_CALLBACKS -DST_TT -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include -I$(SCSI)/include -I$(Z8530)/include -I$(DSP56K)/include -I$(AM7990)/include -I$(USERNET)/include
 DSP56K_SRCS := $(DSP56K)/dsp56k.c $(DSP56K)/dsp56k_rom.c $(DSP56K)/dsp56k_dis.c $(DSP56K)/dsp56k_jit.c
 TT_OBJS   := $(patsubst $(ST)/%.c,$(TT_BUILD)/st/%.o,$(ST_SRCS)) \
@@ -86,14 +87,22 @@ run: $(BUILD)/st_host
 	./$(BUILD)/st_host $(TOS) $(FRAMES) $(BUILD)/screen.ppm $(RAM_KB) $(MONITOR)
 	sips -s format png $(BUILD)/screen.ppm --out $(BUILD)/screen.png >/dev/null
 
-$(BUILD)/st_host: host_main.c $(ST_OBJS) $(M68K_OBJS) $(DS_OBJS) $(CHIP_OBJS)
+$(BUILD)/st_host: host_main.c $(ST_OBJS) $(M68K_OBJS) $(DS_OBJS) $(CHIP_OBJS) $(HOST_OBJS)
 	$(CC) $(CFLAGS) $^ -lm -lpthread -o $@
 
-$(BUILD)/st/%.o: $(ST)/%.c $(wildcard $(ST)/*.h $(ST)/include/*.h) $(Z8530)/include/z8530.h
+$(BUILD)/st/%.o: $(ST)/%.c $(wildcard $(ST)/*.h $(ST)/include/*.h) $(Z8530)/include/z8530.h $(AM7990)/include/am7990.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/z8530.o: $(Z8530)/z8530.c $(Z8530)/include/z8530.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/am7990.o: $(AM7990)/am7990.c $(AM7990)/include/am7990.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/usernet.o: $(USERNET)/usernet.c $(USERNET)/include/usernet.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 

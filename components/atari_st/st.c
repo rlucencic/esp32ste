@@ -169,7 +169,7 @@ void st_update_irq(void)
      */
     bool megaste = st.model == ST_MODEL_MEGA_STE;
     uint8_t sys = megaste ? st.scu[0] : 0xFF, vme = megaste ? st.scu[6] : 0xFF;
-    bool megaste_scc = megaste && (vme & 0x20) && scc_irq();
+    bool megaste_scc = megaste && (((vme & 0x20) && scc_irq()) || (st.vme_lan && vme_irq()));
     bool soft = st.scu_soft && (sys & 0x02);
 #ifdef ST_TT
     bool tt = st.model == ST_MODEL_TT;
@@ -182,14 +182,14 @@ void st_update_irq(void)
     bool vbl = st.vbl_pending && (!tt || tt_scu_sys_mask(4)) && (sys & 0x10);
     bool hbl = st.hbl_pending && (!tt || tt_scu_sys_mask(2)) && (sys & 0x04);
     int level = mfp_level ? ST_IRQ_MFP :
-                (ST_030() && (scc_irq() || (tt && tt_vme_irq()))) || megaste_scc ? ST_IRQ_SCC :
+                (ST_030() && (scc_irq() || (tt && vme_irq()))) || megaste_scc ? ST_IRQ_SCC :
                                                                 /* (the SCC at 5; the TT's VME card's IRQ 5) */
                 vbl ? ST_IRQ_VBL :
                 hbl ? ST_IRQ_HBL :
                 soft ? ST_IRQ_SOFT : 0;
 #else
     int level = mfp_irq() && (vme & 0x40) ? ST_IRQ_MFP :
-                megaste_scc ? ST_IRQ_SCC :                  /* (the Mega STE's SCC at 5) */
+                megaste_scc ? ST_IRQ_SCC :                  /* (the Mega STE's SCC and VME card at 5) */
                 st.vbl_pending && (sys & 0x10) ? ST_IRQ_VBL :
                 st.hbl_pending && (sys & 0x04) ? ST_IRQ_HBL :
                 soft ? ST_IRQ_SOFT : 0;
@@ -336,11 +336,8 @@ static int int_ack(int level)
         st_cpu_wait(vpa_ack_wait());        /* (the SCU's: autovectored, the request held) */
         break;
     case ST_IRQ_SCC: {
-#ifdef ST_TT
-        int v = scc_irq() || st.model != ST_MODEL_TT ? scc_ack() : tt_vme_ack();  /* (the SCC first) */
-#else
-        int v = scc_ack();
-#endif
+        /* (the SCC first, then the VME card: the TT's, the Mega STE's) */
+        int v = !scc_irq() && vme_irq() ? vme_ack() : scc_ack();
         vector = v >= 0 ? v : (int)M68K_INT_ACK_AUTOVECTOR;
         break;
     }
@@ -457,6 +454,7 @@ bool st_init(const st_config_t *config)
     st.desktop_resolution = -1;
     st.cpu_speed = st.cpu_speed_want = ST_CPU_SPEED_8MHZ;
     st.cpu_speed_max = config->max_cpu_speed;
+    st.vme_lan = config->vme_lan;
 #ifdef ST_TT
     if (st.model == ST_MODEL_TT) {
         st.cpu_speed = st.cpu_speed_want = 4 * ST_CPU_SPEED_8MHZ;   /* (32 MHz) */
@@ -938,10 +936,13 @@ void st_run_frame(void)
         if (ST_SCC()) {
             scc_line(st.line_bus);
         }
+        if (st.model == ST_MODEL_MEGA_STE && st.vme_lan) {
+            vme_line(st.line_bus);
+        }
 #ifdef ST_TT
         if (st.model == ST_MODEL_TT) {
             tt_scc_dma_line(st.line_bus);
-            tt_vme_line(st.line_bus);
+            vme_line(st.line_bus);
         }
         if (ST_FALCON()) {
             falcon_snd_advance(st.line_bus);    /* (the sound matrix's slots, the DSP) */

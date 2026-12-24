@@ -102,6 +102,7 @@ typedef struct {
     uint8_t megaste_ctrl;           /* the Mega STE's $FF8E21: bit 1 16 MHz, bit 0 the cache */
     uint8_t scu[8];                 /* the Mega STE's SCU, $FF8E01-$FF8E0F (odd bytes) */
     bool scu_soft;                  /* its software interrupt requested ($FF8E05 bit 0) */
+    bool vme_lan;                   /* the Mega STE has the VME LAN card (vme.c) */
     int start_resolution;
     uint32_t rez_report_pc;         /* native calls in the patched AES routine */
     uint32_t rez_adjust_pc;
@@ -456,17 +457,21 @@ void tt_scc_dma_reset(void);
 void tt_scc_dma_line(uint64_t bus_now);
 bool tt_scu_vme_mask(int level);            /* the SCU's VME interrupt mask ($FF8E0D) lets the level through */
 bool tt_scu_sys_mask(int level);            /* its system interrupt mask ($FF8E01) has the level's bit */
-/* tt_vme.c: the VME bus and its LAN card ($FE000000-$FEFFFFFF; false:
- * a bus error) */
-void tt_vme_reset(void);
-void tt_vme_line(uint64_t bus_now);
-bool tt_vme_irq(void);
-int tt_vme_ack(void);
-bool tt_vme_read8(uint32_t a, uint8_t *v);
-bool tt_vme_read16(uint32_t a, uint16_t *v);
-bool tt_vme_write8(uint32_t a, uint8_t v);
-bool tt_vme_write16(uint32_t a, uint16_t v);
 #endif
+
+/* vme.c: the VME bus and its LAN card, by VME A24 address (the TT's
+ * $FE000000-$FEFFFFFF less $FE000000, the Mega STE's $A00000-$DFFFFF as
+ * they are; false: a bus error), the TT's and the Mega STE's (vme_lan) */
+#define MEGASTE_VME_START   0xA00000u
+#define MEGASTE_VME_END     0xE00000u
+void vme_reset(void);
+void vme_line(uint64_t bus_now);
+bool vme_irq(void);                         /* the card's IRQ 5, through the SCU's VME mask */
+int vme_ack(void);
+bool vme_read8(uint32_t a, uint8_t *v);
+bool vme_read16(uint32_t a, uint16_t *v);
+bool vme_write8(uint32_t a, uint8_t v);
+bool vme_write16(uint32_t a, uint16_t v);
 
 #ifdef ST_TT
 /* The 68030 machines (the TT and the Falcon): their own frames and

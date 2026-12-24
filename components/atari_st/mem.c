@@ -109,7 +109,7 @@ static uint8_t slow_read8(uint32_t a)
     if (a > 0xFFFFFF) {
         uint8_t vb;
         if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
-            if (!tt_vme_read8(a, &vb)) {
+            if (!vme_read8(a - 0xFE000000u, &vb)) {
                 st_bus_error(a, false);
                 return 0xFF;
             }
@@ -170,6 +170,12 @@ static uint8_t slow_read8(uint32_t a)
         return falcon_ide_read8(a);         /* (the Falcon's IDE port: falcon_ide.c) */
     }
 #endif
+    if (st.vme_lan && st.model == ST_MODEL_MEGA_STE && a - MEGASTE_VME_START < MEGASTE_VME_END - MEGASTE_VME_START) {
+        uint8_t vb;                         /* (the Mega STE's VME window, A24 as it is: vme.c) */
+        if (vme_read8(a, &vb)) {
+            return vb;
+        }
+    }
     st_bus_error(a, false);
     return 0xFF;
 }
@@ -183,7 +189,7 @@ static uint16_t slow_read16(uint32_t a)
     if (a > 0xFFFFFF) {
         uint16_t vw;
         if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
-            if (!tt_vme_read16(a, &vw)) {
+            if (!vme_read16(a - 0xFE000000u, &vw)) {
                 st_bus_error(a, false);
                 return 0xFFFF;
             }
@@ -240,6 +246,12 @@ static uint16_t slow_read16(uint32_t a)
         return falcon_ide_read16(a);
     }
 #endif
+    if (st.vme_lan && st.model == ST_MODEL_MEGA_STE && a - MEGASTE_VME_START < MEGASTE_VME_END - MEGASTE_VME_START) {
+        uint16_t vw;
+        if (vme_read16(a, &vw)) {
+            return vw;
+        }
+    }
     st_bus_error(a, false);
     return 0xFFFF;
 }
@@ -252,7 +264,7 @@ static void slow_write8(uint32_t a, uint8_t v)
 #ifdef ST_TT
     if (a > 0xFFFFFF) {
         if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
-            if (!tt_vme_write8(a, v)) {
+            if (!vme_write8(a - 0xFE000000u, v)) {
                 st_bus_error(a, true);
             }
             return;
@@ -306,6 +318,10 @@ static void slow_write8(uint32_t a, uint8_t v)
         return;
     }
 #endif
+    if (st.vme_lan && st.model == ST_MODEL_MEGA_STE && a - MEGASTE_VME_START < MEGASTE_VME_END - MEGASTE_VME_START &&
+        vme_write8(a, v)) {
+        return;
+    }
     st_bus_error(a, true);
 }
 
@@ -317,7 +333,7 @@ static void slow_write16(uint32_t a, uint16_t v)
 #ifdef ST_TT
     if (a > 0xFFFFFF) {
         if (a - 0xFE000000u < 0x01000000u && st.model == ST_MODEL_TT) {
-            if (!tt_vme_write16(a, v)) {
+            if (!vme_write16(a - 0xFE000000u, v)) {
                 st_bus_error(a, true);
             }
             return;
@@ -377,6 +393,10 @@ static void slow_write16(uint32_t a, uint16_t v)
         return;
     }
 #endif
+    if (st.vme_lan && st.model == ST_MODEL_MEGA_STE && a - MEGASTE_VME_START < MEGASTE_VME_END - MEGASTE_VME_START &&
+        vme_write16(a, v)) {
+        return;
+    }
     st_bus_error(a, true);
 }
 

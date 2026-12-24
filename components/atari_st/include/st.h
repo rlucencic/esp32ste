@@ -143,6 +143,12 @@ typedef struct {
      */
     unsigned max_cpu_speed;
 
+    /* The Mega STE's VME LAN card (Riebl's, vme.c: 64 KB of the host's
+     * memory for its RAM; the TT has one always): its cable st_lan_tx()
+     * and st_lan_receive()
+     */
+    bool vme_lan;
+
 #ifdef ST_TT
     /* The TT's TT-RAM (fast RAM at $01000000), tt_ram_size bytes (a
      * multiple of 1 MB), or none (NULL, 0)
@@ -543,22 +549,25 @@ void st_tt_modem1_carrier(bool on);
 void st_tt_midi_tx(void (*tx)(uint8_t byte));
 bool st_tt_midi_receive(uint8_t byte);
 
-/* The TT's VME LAN card (Riebl's, an Am7990 LANCE: tt_vme.c): the cable.
- * st_tt_lan_tx() gives each frame the machine sends (destination first, no
- * CRC; none set: no transceiver, so no carrier); st_tt_lan_receive() offers
- * one from the cable: taken, dropped (as a real cable loses it: the
- * receiver off, the address filter's), or busy (no buffer of the
- * machine's free yet: offer it again later)
+#endif
+
+/* The VME LAN card (Riebl's, an Am7990 LANCE: vme.c; the TT's, and the Mega
+ * STE's with st_config_t's vme_lan): the cable. st_lan_tx() gives each
+ * frame the machine sends (destination first, no CRC; none set: no
+ * transceiver, so no carrier); st_lan_receive() offers one from the
+ * cable: taken, dropped (as a real cable loses it: the receiver off, the
+ * address filter's, no card), or busy (no buffer of the machine's free
+ * yet: offer it again later)
  */
 enum { ST_LAN_TAKEN, ST_LAN_DROPPED, ST_LAN_BUSY };
-void st_tt_lan_tx(void (*tx)(const uint8_t *frame, int len));
-int st_tt_lan_receive(const uint8_t *frame, int len);
+void st_lan_tx(void (*tx)(const uint8_t *frame, int len));
+int st_lan_receive(const uint8_t *frame, int len);
 typedef struct {
-    uint8_t mac[6];                         /* the card's Ethernet address */
+    bool fitted;                            /* the machine has the card */
+    uint8_t mac[6];                         /* its Ethernet address */
     bool running;                           /* its LANCE's receiver or transmitter on */
-} st_tt_lan_status_t;
-void st_tt_lan_status(st_tt_lan_status_t *s);
-#endif
+} st_lan_status_t;
+void st_lan_status(st_lan_status_t *s);
 
 #ifdef ST_TT
 /* The TT's colours as its mode shows them ($0RGB, 4 bits a gun: TT Low's

@@ -137,7 +137,7 @@ void st_io_reset(void)
         tt_scsi_reset();
         tt_rtc_reset();
         tt_scc_dma_reset();
-        tt_vme_reset();
+        vme_reset();
     }
     if (ST_FALCON()) {
         falcon_reset();
@@ -149,6 +149,9 @@ void st_io_reset(void)
 #endif
     if (ST_SCC()) {
         scc_reset();
+    }
+    if (st.model == ST_MODEL_MEGA_STE && st.vme_lan) {
+        vme_reset();
     }
     audio_reset();
     blitter_reset();
