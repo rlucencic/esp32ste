@@ -45,6 +45,7 @@ void st_megaste_reset(void)
 {
     memset(st.scu, 0, sizeof(st.scu));
     st.scu_soft = false;
+    st_megaste_cache_flush();
     st.scu[(0xFF8E09 - 0xFF8E01) >> 1] = 0x01;
     st.megaste_ctrl = 0;
     if (st.model == ST_MODEL_MEGA_STE) {
@@ -73,6 +74,9 @@ static void megaste_ctrl_write(uint8_t v)
 {
     if (!(v & 0x02)) {
         v &= ~0x01;
+    }
+    if (!(v & 0x01)) {
+        st_megaste_cache_flush();           /* (off: its lines gone, mem.c) */
     }
     st.megaste_ctrl = v;
     st_want_cpu_speed(v & 0x02 ? 2 * ST_CPU_SPEED_8MHZ : ST_CPU_SPEED_8MHZ);
@@ -182,7 +186,7 @@ void st_io_wait(uint32_t a)
     } else if (in_range(a, 0xFF8800, 0xFF88FF)) {
         st_cpu_wait(1);
     } else if (in_range(a, 0xFFFA00, 0xFFFA3F) || in_range(a, 0xFF8604, 0xFF8605)) {
-        st_cpu_wait(4);
+        st_cpu_wait(st.megaste16 ? 2 : 4);  /* (the 16 MHz Mega STE: 4 of its own cycles, Hatari's) */
     }
 }
 

@@ -120,6 +120,9 @@ static void finish(void)
 static void turn(bool hog)
 {
     uint32_t n = hog || s_left < TURN_ACCESSES ? s_left : TURN_ACCESSES;
+    if (st.megaste16) {
+        st_megaste_cache_flush();           /* (the blitter has the bus: the Mega STE's cache flushed) */
+    }
     for (uint32_t c = n; c; ) {         /* (a huge blit's cycles past an int) */
         uint32_t part = c < 0x100000 ? c : 0x100000;
 #ifdef ST_TT

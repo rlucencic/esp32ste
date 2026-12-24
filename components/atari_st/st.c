@@ -75,6 +75,9 @@ static struct {
 void st_bus_error(uint32_t address, bool write)
 {
     st.bus_errors++;
+    if (st.megaste16) {
+        st_megaste_cache_flush();           /* (the Mega STE's cache: a bus error flushes it) */
+    }
 #ifdef ST_TT
     uint32_t pc = m68k_get_reg(NULL, M68K_REG_PPC);     /* (a 68030's 32 bits) */
     uint32_t key = (address & ~1u) | write;
@@ -647,6 +650,7 @@ void st_reset(void)
 void st_set_cpu_speed(unsigned speed)
 {
     st.cpu_speed = st.cpu_speed_want = speed < ST_CPU_SPEED_8MHZ / 4 ? ST_CPU_SPEED_8MHZ / 4 : speed;
+    st_megaste16_update();
 }
 
 /* A speed the machine sets itself (the Mega STE's $FF8E21), from the next
@@ -916,6 +920,7 @@ void st_run_frame(void)
             st.cpu_speed = st.cpu_speed_want;
             st.cpu_line_cycles = (int)(((uint64_t)st.line_cycles * st.cpu_speed + ST_CPU_SPEED_8MHZ / 2) /
                                        ST_CPU_SPEED_8MHZ);
+            st_megaste16_update();          /* (the Mega STE's bus and cache timing: mem.c) */
         }
         st.hbl_pending = !st.hbl_acked_next;
         st.hbl_acked_next = false;

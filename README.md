@@ -74,7 +74,9 @@ all are built on the shared runtime
     for TOS and programs, with nothing connected on the boards)
 - 68000 ([Musashi](https://github.com/kstenerud/Musashi) core) at **8 MHz**. The Mega STE's
   16 MHz runs the CPU faster while the rest of the machine keeps the STE's
-  timing. The MaTouch has no time to spare for it and stays at 8 MHz
+  timing: with its 16 KB cache, code and data it holds run at 16 MHz,
+  while writes and what it misses wait for the 8 MHz bus, as on a real
+  one. The MaTouch has no time to spare for it and stays at 8 MHz
 - Real-time speed at 8 MHz: 100% on the Tab5, about 80–85% on the MaTouch
 - Low, medium and high resolution on one screen, like a multisync monitor;
   Set Preferences offers all three, and the last one is remembered
@@ -328,7 +330,7 @@ and the lessons learned along the way.
 - A `.STX` (Pasti) image takes written sectors (kept in a hidden file
   beside it) but can't be formatted.
 - No FPU or MIDI; of the Mega STE's own hardware only its control
-  registers, its clock and its serial chip (no cache timing). Its VME
+  registers, its clock, its serial chip and its 16 MHz bus and cache. Its VME
   network card is sdlste's only (the boards have no network for it).
   The serial chip's ports aren't connected to anything on the boards.
 - The Megas' clock is the machine's one clock (the keyboard's too): it

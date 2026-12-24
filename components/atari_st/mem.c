@@ -5,21 +5,27 @@
  *   $000008-$0007FF  RAM, supervisor only
  *   $000800-RAM end  RAM
  *   RAM end-$3FFFFF  no memory: reads $FF, writes ignored
- *   $400000-$DFFFFF  bus error
+ *   $400000-$DFFFFF  bus error (the Mega STE's VME window at $A00000-$DFFFFF:
+ *                    vme.c's LAN card)
  *   $E00000-$E3FFFF  TOS 2.x/1.62 (256 KB), or $FC0000-$FEFFFF for 192 KB TOS
  *   $FA0000-$FBFFFF  cartridge: the GEMDOS drive hook when enabled, else $FF
  *   $FF8000-$FFFFFF  I/O, supervisor only
  *
  * The TT (ST_TT builds: a 68030's 32-bit addresses): TT-RAM from
  * $01000000, the 24-bit space above again at $FF000000-$FFFFFFFF, bus
- * errors between (VME's $FE000000: tt_vme.c's LAN card); words and longs at odd
+ * errors between (VME's $FE000000: vme.c's LAN card); words and longs at odd
  * addresses, which the 68030 allows, a byte at a time
  */
-#ifdef ST_TT
 #include <string.h>
-#endif
 #include "m68k.h"
 #include "st_internal.h"
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "m68kcpu.h"                        /* (the 16 MHz Mega STE's accesses: Musashi's PC and cycles) */
+#pragma GCC diagnostic pop
 
 #define LOW_MEM_END     0x800
 #define RAM_SPACE_END   0x400000
@@ -100,6 +106,126 @@ static inline int64_t tt_address(uint32_t a, uint8_t **mem, bool write)
 #define ADDR_NEXT(a)    ((a) & 0xFFFFFF)
 #endif
 
+/* ---- The Mega STE at 16 MHz: the bus and the cache (2026-12-24) ----
+ *
+ * Its 68000 runs at 16 MHz, everything else at 8: an access that goes on
+ * the bus takes the bus's 4 cycles, 8 of the CPU's where Musashi's table
+ * counts 4 (Hatari's mem_access_delay_*_megaste_16()). The cache ($FF8E21
+ * bit 0) answers reads of RAM (below 4 MB) and of the ROM ($E00000-
+ * $EFFFFF) at the CPU's speed: 16 KB, direct mapped by word (8192 lines:
+ * address bits 13-1; the tag bits 23-14); a miss fills its line, writes go
+ * through to the bus (a word's replaces its line, a byte's leaves it). It
+ * is flushed when it's turned off, at a reset, when the DMA or the blitter
+ * takes the bus, at a bus error. Only its timing is kept: what it holds is
+ * always RAM's (written through, flushed when anything else writes). The
+ * I/O registers keep their own waits (st_io_wait()). An access on the bus
+ * waits for the CPU's slot (the bus's 4-cycle grid, 8 of the CPU's:
+ * Hatari's cycle_slot) when it's the first there since time moved on (an
+ * instruction's first: its place is known as it starts, Musashi taking
+ * its time at its end; a later access in it follows the one before). A
+ * branch's fetch after the jump is two on the 68000 (both prefetch words),
+ * one in Musashi: the other one's bus time added. The 16 MHz Mega STE has
+ * its fast paths off (st_count_accesses()): its accesses to RAM and the
+ * ROM come to the slow paths below, timed in their RAM and ROM branches,
+ * which the other models reach only in a shared blit (their fast paths
+ * and their slow paths' other branches as they were: a test of
+ * st.megaste16 at the head of the slow paths cost the STE's TOS desktop
+ * 2-3% of its time). So the low memory ($8-$7FF: vectors, system
+ * variables, TOS's) and the cartridge port go untimed (as cache hits),
+ * the I/O registers keep their own waits (st_io_wait()). The tags in
+ * PSRAM, each with a generation (a flush a count, not a 16 KB clear: GEM
+ * blits for every line of text)
+ */
+#define MSTE_LINES      8192
+extern int m68ki_initial_cycles;            /* (m68kcpu.c's, not in its header) */
+static uint16_t *s_mste_tags;               /* the generation (bits 15-10), the tag (9-0) */
+static uint16_t s_mste_gen = 1;
+static int s_mste_mark;                     /* Musashi's cycles left after our last bus access */
+static uint32_t s_mste_fetch;               /* the last instruction word read */
+
+void st_megaste_cache_flush(void)
+{
+    if (++s_mste_gen == 64) {
+        s_mste_gen = 1;
+        if (s_mste_tags) {
+            memset(s_mste_tags, 0, MSTE_LINES * sizeof(uint16_t));
+        }
+    }
+}
+
+/* The Mega STE runs at 16 MHz (st.c, as its speed changes) */
+void st_megaste16_update(void)
+{
+    bool on = st.model == ST_MODEL_MEGA_STE && st.cpu_speed == 2 * ST_CPU_SPEED_8MHZ;
+    if (on && s_mste_tags == NULL) {
+        s_mste_tags = ST_PSRAM_CALLOC(MSTE_LINES * sizeof(uint16_t));
+        if (s_mste_tags == NULL) {
+            ST_LOGW("Mega STE: no room for its cache's tags (every access on the bus)");
+        }
+    }
+    if (on != st.megaste16) {
+        st.megaste16 = on;
+        st_count_accesses(st.counting);     /* (its fast paths off) */
+    }
+}
+
+/* An access on the bus: its 4 bus cycles (2 more than the table's), to
+ * the CPU's slot first if it's the first since time moved on; `bus` 2 or
+ * 4 (a jump's refill) */
+static inline void mste_bus(int bus)
+{
+    if (!st.cpu_running) {
+        st_cpu_wait(bus);
+        return;
+    }
+    int cpu = bus * 2;                      /* (16 MHz: two of the CPU's a bus cycle) */
+    if (GET_CYCLES() != s_mste_mark) {
+        cpu += (8 - ((st.cycle_in_line + m68ki_initial_cycles - GET_CYCLES()) & 7)) & 7;
+    }
+    USE_CYCLES(cpu);
+    s_mste_mark = GET_CYCLES();
+}
+
+/* A read of a word from RAM or the ROM (a, cached: the cache may have it),
+ * a fetch of the PC's word a jump away from the last one is two */
+static inline void mste_read(uint32_t a, bool cacheable, bool word)
+{
+    int bus = 2;
+    if (word && a == ((REG_PC - 2) & 0xFFFFFF)) {
+        bus = a != s_mste_fetch + 2 ? 4 : 2;
+        s_mste_fetch = a;
+    }
+    if (cacheable && (st.megaste_ctrl & 1) && s_mste_tags) {
+        uint16_t *line = &s_mste_tags[(a >> 1) & (MSTE_LINES - 1)];
+        uint16_t tag = (uint16_t)(s_mste_gen << 10 | ((a >> 14) & 0x3FF));
+        if (*line == tag) {
+            return;                         /* a hit: at the CPU's speed */
+        }
+        *line = tag;                        /* a miss fills its line */
+    }
+    mste_bus(bus);
+}
+
+static inline void mste_write(uint32_t a, bool word)
+{
+    if (word && (st.megaste_ctrl & 1) && s_mste_tags && a < 0x400000) {
+        s_mste_tags[(a >> 1) & (MSTE_LINES - 1)] = (uint16_t)(s_mste_gen << 10 | ((a >> 14) & 0x3FF));
+    }
+    mste_bus(2);
+}
+
+/* A byte access of the 16 MHz Mega STE to RAM or the ROM (out of line:
+ * the byte paths are inlined into the access functions, in the boards'
+ * internal RAM; the word paths take mste_read() and mste_write() inline) */
+static __attribute__((noinline)) void mste_time(uint32_t a, bool cacheable, bool write, bool word)
+{
+    if (write) {
+        mste_write(a, word);
+    } else {
+        mste_read(a, cacheable, word);
+    }
+}
+
 static uint8_t slow_read8(uint32_t a)
 {
     if (st.counting) {
@@ -133,12 +259,18 @@ static uint8_t slow_read8(uint32_t a)
         return a < 8 ? st.rom[a ^ 1] : st.ram[a ^ 1];
     }
     if (a < st.ram_size) {
+        if (st.megaste16) {
+            mste_time(a, a < 0x400000, false, false);
+        }
         return st.ram[a ^ 1];
     }
     if (a < RAM_SPACE_END) {
         return 0xFF;
     }
     if (in_rom(a)) {
+        if (st.megaste16) {
+            mste_time(a, a - 0xE00000 < 0x100000, false, false);
+        }
         return st.rom[(a - st.rom_base) ^ 1];
     }
     if (in_cart(a)) {
@@ -213,12 +345,18 @@ static uint16_t slow_read16(uint32_t a)
         return a < 8 ? rd16(st.rom, a) : rd16(st.ram, a);
     }
     if (a < st.ram_size) {
+        if (st.megaste16) {
+            mste_read(a, a < 0x400000, true);    /* (inline: this path out of line) */
+        }
         return rd16(st.ram, a);
     }
     if (a < RAM_SPACE_END) {
         return 0xFFFF;
     }
     if (in_rom(a)) {
+        if (st.megaste16) {
+            mste_read(a, a - 0xE00000 < 0x100000, true);
+        }
         return rd16(st.rom, a - st.rom_base);
     }
     if (in_cart(a)) {
@@ -290,6 +428,9 @@ static void slow_write8(uint32_t a, uint8_t v)
         return;
     }
     if (a < st.ram_size) {
+        if (st.megaste16) {
+            mste_time(a, true, true, false);
+        }
         st.ram[a ^ 1] = v;
         video_wrote(a);
         return;
@@ -359,6 +500,9 @@ static void slow_write16(uint32_t a, uint16_t v)
         return;
     }
     if (a < st.ram_size) {
+        if (st.megaste16) {
+            mste_write(a, true);
+        }
         wr16(st.ram, a, v);
         video_wrote(a);
         return;
@@ -402,16 +546,18 @@ static void slow_write16(uint32_t a, uint16_t v)
 
 /* The 68000's bus accesses counted (a shared blit: the blitter takes the
  * bus back after 64 of them, blitter.c): the fast paths below take none, so
- * each comes through the slow ones above. Off, the fast paths take all RAM
- * above the protected low memory, and the ROM's reads
+ * each comes through the slow ones above (the 16 MHz Mega STE's always).
+ * Off, the fast paths take all RAM above the protected low memory, and the
+ * ROM's reads
  */
 void st_count_accesses(bool on)
 {
     st.counting = on;
-    st.fast_span = on ? 0 : st.ram_size - LOW_MEM_END;
-    st.fast_span32 = on ? 0 : st.ram_size - LOW_MEM_END - 2;
-    st.rom_span = on ? 0 : st.rom_size;
-    st.rom_span32 = on || st.rom_size < 2 ? 0 : st.rom_size - 2;
+    bool slow = on || st.megaste16;
+    st.fast_span = slow ? 0 : st.ram_size - LOW_MEM_END;
+    st.fast_span32 = slow ? 0 : st.ram_size - LOW_MEM_END - 2;
+    st.rom_span = slow ? 0 : st.rom_size;
+    st.rom_span32 = slow || st.rom_size < 2 ? 0 : st.rom_size - 2;
 }
 
 /* ---- Musashi callbacks: fast paths for plain RAM and the ROM ----

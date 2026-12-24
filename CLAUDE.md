@@ -220,7 +220,59 @@ have it):
   host's RAM dumps, the STE's $00010000) and never write $FF8E21: it starts
   at 16 MHz with the cache (the user's call; Hatari starts it at 8 MHz).
   The RP5C15 clock (below, since 2026-12-24), the SCC and the VME bus
-  with Riebl's LAN card (below). Not there: an FPU, the cache's timing.
+  with Riebl's LAN card (below), the 16 MHz bus and cache (below). Not
+  there: an FPU.
+- **The Mega STE at 16 MHz: its bus and cache** (`mem.c`, 2026-12-24,
+  Hatari's `m68000.c` megaste_16 functions; before, 16 MHz ran every
+  access at the CPU's speed, as if the cache held everything and writes
+  took no bus time): an access that goes on the 8 MHz bus takes its 4
+  cycles, 8 of the CPU's where Musashi's table counts 4; the 16 KB cache
+  ($FF8E21 bit 0) answers reads of RAM below 4 MB and of the ROM
+  ($E00000-$EFFFFF) at the CPU's speed: direct mapped by word (8192
+  lines, address bits 13-1, the tag 23-14), a miss fills its line, writes
+  through (a word's replaces its line); flushed when turned off, at a
+  reset, at the DMA's sectors (`fdc_dma_to/from_ram()`) and the blitter's
+  turns, at a bus error. Tags alone (what it holds is RAM's), in PSRAM,
+  with a generation each (a flush a count: GEM blits for every line of
+  text). A bus access waits for the CPU's slot (the bus's 4-cycle grid)
+  when it's the first since Musashi's cycle count moved (an instruction's
+  first: its place known as it starts); a jump's refill two fetches (one
+  in Musashi). The MFP's and the DMA chip's waits 4 of the CPU's cycles at
+  16 MHz (Hatari's; 4 bus cycles before). The 16 MHz Mega STE has its
+  fast paths off (`st_count_accesses()`): its RAM and ROM accesses come to
+  the slow paths, timed in their RAM and ROM branches, which the other
+  models reach only in a shared blit, so their paths are as they were (a
+  test of `st.megaste16` at the slow paths' head cost the STE's TOS
+  desktop 2-3%: moved). Low memory ($8-$7FF) and the cartridge port go
+  untimed (as cache hits). The word paths take the timing inline (out of
+  line already), the byte paths call it (inlined into the access
+  functions in internal RAM: the MaTouch's 6 of them ~100 bytes more, the
+  word ones the same). Checked with `tools/cpuprobe.py` (`MSTE=` writes
+  $FF8E21 first; `show` gives the ticks too) on TOS 2.06 against Hatari
+  2.6.1-devel built from source (`--machine megaste --memsize 2048
+  --fastfdc false`, the probe's breakpoint saving the results): at 8 MHz
+  every row the same as Hatari's, as before; at 16 MHz without the cache
+  (MSTE=2) all within 3% but lea and move with an index (100 against 132
+  and 116: the slot waits inside an instruction aren't seen), trap + rte
+  (86 against 100: its vector in low memory) and the ACIA (162 against
+  157); with the cache (MSTE=3) writes the bus's (98 as Hatari's, 74 before
+  the slot) and reads the CPU's, but the instructions with an odd 2-cycle
+  step (exg, dbra, bra, lsl.l #1, an index: 49-66 against 37-49), since
+  Musashi rounds every instruction to 4 cycles (M68K_BUS_SLOTS: Hatari's
+  cached ones take their own time; an esp32emu change), the YM's movep.l
+  (66 against 58) and the ACIA (157 against 81: Hatari's E-clock wait in
+  the 16 MHz CPU's cycles). The old model gave 50 ticks for every one of
+  these rows, cache or not. The cost: the 16 MHz Mega STE's accesses go
+  the slow way, a lean host build (no per-instruction hook, setjmp
+  without the signal mask) 1.25 -> 2.08 s for 6000 frames of TOS 2.06's
+  desktop (all cache hits from the ROM: the worst case), the probe +31%
+  (cache) and +44% (none); the STE's and every other model's time the
+  same. Not measured on the Tab5 (GEMBench at 16 MHz had core 1 up to 93%
+  before). Every other model's pictures and end states at frame 1500 as
+  before, the Mega STE's pictures the same (its end state a few ticks
+  later: the waits); the SCC, SCU (its software interrupt case opened
+  HBL with it: TOS's HBL handler raised the mask, which the faster cached
+  routine met; HBL off now), LAN, clock, unit and smoke tests pass.
 - **The Mega STE's VME bus and LAN card** (`vme.c`, 2026-12-24; the TT's
   `tt_vme.c` made the machines', the card in VME A24 addresses): the
   Mega STE sees A24 at $A00000-$DEFFFF of its 24-bit space as it is (A16
@@ -2820,7 +2872,12 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
 
 ## Open items
 
-- The models (2026-12-16): the Mega STE's FPU socket and cache timing;
+- The models (2026-12-16): the Mega STE's FPU socket; at 16 MHz its
+  cached instructions to their own time (Musashi's M68K_BUS_SLOTS rounds
+  each to 4 cycles: a runtime grid, an esp32emu change), the ACIA's
+  E-clock wait in the CPU's cycles (Hatari's, cached), the slot waits
+  inside an instruction, its low memory's accesses, and its cost on the
+  Tab5 (the lean host build 67% more for the 16 MHz Mega STE);
   a ping from the Mega STE's FreeMiNT (a 68000 build with MiNT-Net's
   tools to find); the TT's SCU VME mask for the MFPs and the SCC (Hatari gates
   them, as the Mega STE's now; the TT passes them whatever the mask, and

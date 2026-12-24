@@ -34,6 +34,11 @@ void st_count_accesses(bool on)
     (void)on;
 }
 
+/* (the 16 MHz Mega STE's cache, flushed at the blitter's turns: not here) */
+void st_megaste_cache_flush(void)
+{
+}
+
 unsigned int m68k_get_reg(void *context, m68k_register_t reg)
 {
     return 0;

@@ -16,6 +16,12 @@ gives the clock the program saw (less the interrupts' share) and the
 DBRA-only test the loop's own cost; the rest is in cycles an instruction.
 When done the probe writes $600DF00D at $780FC, then the results to
 A:\\CPURES.BIN, and loops (fdcprobe.py's Hatari breakpoint fits it).
+
+MSTE=<value> (make): the program writes it to the Mega STE's $FF8E21
+first (3: 16 MHz and the cache, 2: 16 MHz alone, 0: 8 MHz): its bus and
+cache as a program sees them. The cycles are then in the clock the NOP
+test saw (the cache's, or the bus's): compare the ticks too (`show`'s
+last columns).
 """
 import os
 import struct
@@ -216,6 +222,8 @@ def program():
     a = Asm()
     w = a.w
     w(0x42A7, 0x3F3C, 0x0020, 0x4E41, 0x5C8F)   # Super(0)
+    if os.environ.get('MSTE') is not None:
+        w(0x11FC, int(os.environ['MSTE'], 0) & 0xFF, 0x8E21)    # move.b #MSTE,$ff8e21.w
     w(0x4BF9); a.l(RES)                     # lea RES,a5
     w(0x41F9); a.l(BUF)                     # lea BUF,a0
     w(0x45F9); a.l(0xE00000)                # lea $e00000,a2
@@ -320,13 +328,16 @@ def cycles(ticks):
 
 
 def show(path, ref=None):
-    mine, f = cycles(results(path))
-    theirs, rf = cycles(results(ref)) if ref else (None, None)
-    print('%-36s %6s %8s %7s %8s' % ('', '68000', 'cycles', 'ref', 'ref/this' if ref else ''))
+    ticks = results(path)
+    mine, f = cycles(ticks)
+    rticks = results(ref) if ref else None
+    theirs, rf = cycles(rticks) if ref else (None, None)
+    print('%-36s %6s %8s %7s %8s %7s %7s' % ('', '68000', 'cycles', 'ref', 'ref/this' if ref else '',
+                                            'ticks', 'ref' if ref else ''))
     for i, (what, _, _, c, _) in enumerate(TESTS):
         line = '%-36s %6s %8.1f' % (what, IRQ[what][1] if what in IRQ else c, mine[i])
-        if ref:
-            line += ' %7.1f %8.2f' % (theirs[i], theirs[i] / mine[i])
+        line += ' %7.1f %8.2f' % (theirs[i], theirs[i] / mine[i]) if ref else ' ' * 17
+        line += ' %7d' % ticks[i] + (' %7d' % rticks[i] if ref else '')
         print(line)
     print('%-36s %6s %8.3f %7s' % ('clock seen (MHz)', '', f, '%.3f' % rf if ref else ''))
 

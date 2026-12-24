@@ -103,6 +103,7 @@ typedef struct {
     uint8_t scu[8];                 /* the Mega STE's SCU, $FF8E01-$FF8E0F (odd bytes) */
     bool scu_soft;                  /* its software interrupt requested ($FF8E05 bit 0) */
     bool vme_lan;                   /* the Mega STE has the VME LAN card (vme.c) */
+    bool megaste16;                 /* the Mega STE at 16 MHz: its accesses timed by the bus and its cache (mem.c) */
     int start_resolution;
     uint32_t rez_report_pc;         /* native calls in the patched AES routine */
     uint32_t rez_adjust_pc;
@@ -230,6 +231,8 @@ int scc_ack(void);                          /* the vector, -1: the autovector */
 uint8_t scc_read(uint32_t address);
 void scc_write(uint32_t address, uint8_t value);
 void st_count_accesses(bool on);    /* mem.c: every 68000 access through blitter_cpu_access() */
+void st_megaste16_update(void);     /* mem.c: the Mega STE's speed changed (its bus and cache timing) */
+void st_megaste_cache_flush(void);  /* its cache flushed (off, a reset, the DMA's or blitter's turn, a bus error) */
 
 /* mfp.c */
 void mfp_reset(void);

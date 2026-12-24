@@ -445,6 +445,9 @@ bool fdc_dma_to_ram(const uint8_t *src, int len)
     if (fdc.sector_count == 0) {
         return false;
     }
+    if (st.megaste16) {
+        st_megaste_cache_flush();           /* (the DMA has the bus: the Mega STE's cache flushed) */
+    }
     if (st_ram_range(fdc.dma_address, len)) {
         st_ram_write(fdc.dma_address, src, len);
     }
@@ -457,6 +460,9 @@ bool fdc_dma_from_ram(uint8_t *dst, int len)
 {
     if (fdc.sector_count == 0) {
         return false;
+    }
+    if (st.megaste16) {
+        st_megaste_cache_flush();
     }
     if (st_ram_range(fdc.dma_address, len)) {
         st_ram_read(fdc.dma_address, dst, len);
