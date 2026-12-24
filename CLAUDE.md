@@ -260,8 +260,8 @@ have it):
   AES routine, 1.00's in longer encodings with its own bytes; the
   desktop's MOVE.W #DISABLED in 1.00-1.04; 2.05's branches as 2.06's),
   2.05's 90 s hard disk wait (`move.l #18000,d7`; no ROM CRC check there),
-  the clock patches found by their code in any version (1.04, 1.62, 2.05,
-  2.06; 1.00 and 1.02 keep their own clock). 1.0x have no ACSI boot scan
+  the clock patches found by their code in any version (1.00 to 2.06 and
+  3.06 since 2026-12-24: the Clock section). 1.0x have no ACSI boot scan
   wait to take away.
 - **TOS 1.00 and 1.02 between high and colour resolutions** (the user's,
   on the board: 1.02 from high to low, the menu's titles cut off by its
@@ -1694,7 +1694,11 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   onward: the folder's drive is the letter after the partitions counted in
   the images (`acsi_boot_partitions()`: AHDI's and ICD's GEM/BGM entries and
   XGM chains, else a DOS MBR's FAT partitions) and isn't the boot drive
-  (`st_hd_drive()`).
+  (`st_hd_drive()`). The running program's basepage comes through the OS
+  header's p_run ($28), which TOS 1.00's header hasn't (code there): its
+  pointer is at $602C, $873C in the Spanish TOS (`current_basepage()`,
+  2026-12-24). From $28 the folder had another DTA, drive and owner on
+  1.00: Fsfirst found nothing, and a file's date read back failed.
 - **ACSI** (`acsi.c`): with the DMA chip's HDC select, command bytes go to
   the device in the first byte's top bits; a device with an image answers
   each with GPIP 5, then moves the data through the DMA and gives its status
@@ -1702,7 +1706,21 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   (TEST UNIT READY, REQUEST SENSE in both formats, READ, WRITE, SEEK,
   INQUIRY, MODE SENSE/SELECT, ...) and ICD's `$1F` + SCSI command (READ
   CAPACITY, READ/WRITE(10)). Images open `r+b` (else read-only), written
-  through and synced after each command; ~4 MB/s.
+  through and synced after each command; ~4 MB/s. A1 low starts a command
+  except on its second byte (as Hatari, whose notes say real hardware
+  does so; 2026-12-24): TOS 1.00's hard disk boot writes each byte with
+  the next one's mode in one long word (`move.l d0,$FF8604`, the data
+  word first), so its second byte goes out with the first's A1; taken as
+  a new command, the read was a byte short, never ran, and 1.00 never
+  booted from a disk (its status byte the last one, the sector's sum 0).
+  It boots now, and AHDI 6.061 from the user's `ahdi.img` crashes there
+  (3 bombs, then the halt after TOS's Pterm0): for TOS 1.00 it adds 128
+  GEMDOS pool blocks ($42 bytes, $2100) after its own memory, over its
+  boot loader, still running at $D1AC (`ST_WATCH`: its `rts` overwritten).
+  The loader has all free memory from Malloc on 1.00 ($A100) as on 1.02
+  ($CA00), TOS's and AHDI's own code: taken as AHDI's on 1.00, not ours.
+  The ST's, STE's, Mega STE's and TT's pictures at frame 1500 with and
+  without the disk as before, but for 1.00's with it.
 - **Floppies** (`floppy.c`): `.ST` read and written through to the file
   (write-protected if read-only); `.MSA` unpacked once into a hidden copy
   `.<name>.st` next to it and used from there, the ST's writes into the
@@ -2695,14 +2713,41 @@ the SD folder as C:): German TOS 1.62 and French TOS 2.06 in the TOS
 partitions, every value right against the board's synced time, 2066 set
 by hand and Fdatime's dates kept on both drives.
 
+TOS 1.00 and 1.02 (2026-12-24): their GEMDOS tick handler is 1.04's,
+compiled longer (a `clr.w d0` before each word read, the 2 s count's
+`blt.w` farther from the epilogue, `cmp.l #$c000` for `cmp.w`), and their
+XBIOS decoding calls its BCD routine from nearer: `patch_clock()` takes
+the blt.w's distance and finds the time and date words by their reads
+and the midnight `clr.w`, `find_year_decode()` takes any distance with
+both calls to one routine (the addresses as before in 1.04, 1.62, 2.05,
+2.06 and both 3.06 images; 1.00's and 1.02's those their disassembly
+gives).
+Unpatched, 1.02 told the IKBD the time at boot (the folder drive's
+start sets TOS's clock with Tsettime, then Tsetdate: 1.02's send Settime,
+the first with the ROM's date, 1987-04-22), and from then the IKBD
+clock was a guest-set one: it never followed the board's time.
+1.00's Tsetdate and Tsettime store GEMDOS's words alone (1.02's call
+Settime too): with the tick writing them from the IKBD clock a time set
+by hand went in a second, so on TOS 1.00 (`gemdos.c`,
+`words_set_clock()`) words the tick didn't write, a valid date and time,
+set the IKBD clock (the tick's own since a reset kept, so TOS's boot
+values don't count). `clock_test` (192 KB images, `CLOCK_MODEL`): 1.00
+and 1.02 on the ST and 1.02 on the Mega ST pass, as 1.04, 1.62, 2.05 and
+2.06 still do; 1.00 without the disk (its AHDI crashes there: ACSI
+above), its folder on C:. Two of 1.0x's GEMDOS ways the test now
+expects: their Fdatime turns the caller's DOSTIME into Intel order in
+place (`ror.w #8` on both words, set or get: the D: file had C:'s
+swapped date, 2059-09-07 for 1999-12-31) and their Fclose dates a written
+file anew (C:'s file has the close time, Fdatime's lost); each Fdatime
+gets the buffer afresh, and a time set by hand is read back a GEMDOS
+tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
+1.00 9 of its clock's and every file's.
+
 ## Open items
 
 - The models (2026-12-16): the Mega STE's SCC, VME bus, FPU socket,
   cache timing and SCU interrupt masks; the ST's own video timing (an
-  STE's here); TOS 1.00's and 1.02's clock not patched (their tick
-  handler and year conversion differ: 1.02 also sets the IKBD's clock at
-  boot, on the ST and the Mega ST alike, so it stays where it was then);
-  sdlste's TT and Falcon (its TODO.md).
+  STE's here); sdlste's TT and Falcon (its TODO.md).
 
 - A Pasti image's titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles

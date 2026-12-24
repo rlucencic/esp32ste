@@ -337,6 +337,9 @@ and the lessons learned along the way.
 - The Mega STE's 16 MHz (Tab5) changes a program's timing as on a real
   one: games and demos that count on an 8 MHz 68000 can misbehave.
 - The ST model has the STE's video timing (its borders open as an STE's).
+- TOS 1.00 can't start Atari's AHDI 6.061 from a hard disk image: the
+  driver puts memory it adds for TOS 1.00 over its own boot loader and
+  crashes. Use TOS 1.02 or later with that driver.
 
 ## Roadmap
 

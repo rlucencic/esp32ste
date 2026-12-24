@@ -1,13 +1,13 @@
 /*
  * The wall clock through TOS (tos_patch.c's GEMDOS tick and XBIOS year,
- * acia.c's IKBD clock, gemdos.c's folder drive), for any TOS 1.62 or 2.06
+ * acia.c's IKBD clock, gemdos.c's folder drive), for any TOS 1.00 to 2.06
  * image, whatever its language:
  *
  *   clock_test <tos.img> <ahdi.img> [folder]
  *
  * (CLOCK_MODEL=st|megast|megaste the machine, an STE unset; a Mega's TOS
  * reads and sets its RP5C15, mega_rtc.c, which is the same clock; 192 KB
- * images too, at $FC0000: TOS 1.04)
+ * images too, at $FC0000: TOS 1.00, 1.02, 1.04)
  *
  * An AHDI-booted copy of <ahdi.img> is C:, a folder (a fresh one under
  * /tmp unless given) D:. The board's time is unset until frame 1300, then
@@ -25,6 +25,14 @@
  *
  * Every value must be the IKBD clock's (within 4 s: a probe takes frames,
  * DOS times have 2 s steps), E's files Fdatime's. Exit 0 when all are.
+ *
+ * TOS 1.00 and 1.02 as they are: their Fdatime turns the caller's DOSTIME
+ * into Intel order (each call gets it afresh here), and their Fclose dates
+ * a written file anew, Fdatime's date lost (E's file on C: has the IKBD
+ * clock's). TOS 1.00 has no C: (AHDI 6.061 booted from the disk there
+ * crashes: its extra GEMDOS pool, put after its own memory, overwrites its
+ * boot loader), and its Tsetdate and Tsettime set GEMDOS's words alone (the
+ * tick hands them to the IKBD clock: C waits a tick before reading it).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,6 +80,8 @@ bool st_host_disk_free(const char *path, uint64_t *total, uint64_t *free_bytes)
 {
     return false;
 }
+
+static unsigned s_tos;                  /* the TOS version */
 
 /* ---- the guest routine, 68000 words ---- */
 
@@ -149,6 +159,9 @@ static void file(uint32_t path, uint32_t r)
     gemdos(0x40, 10);                   /* Fwrite */
     store_l(r + 8);
     if (s_dated) {
+        w(0x23FC);                      /* move.l #DOSTIME,R+$30: afresh */
+        l((uint32_t)DATED_TIME << 16 | DATED_DATE);
+        l(R + 0x30);
         push_w(1);                      /* set */
         w(0x3F07);
         pea(R + 0x30);                  /* DOSTIME: time, date */
@@ -176,6 +189,12 @@ static void make_routine(int set_date, int set_time)
         gemdos(0x2B, 2);                /* Tsetdate */
         push_w(set_time);
         gemdos(0x2D, 2);                /* Tsettime */
+        w(0x2038);                      /* move.l _hz_200.w,d0 */
+        w(0x04BA);
+        w(0x5A80);                      /* addq.l #5,d0: 25 ms, a GEMDOS tick */
+        w(0xB0B8);                      /* cmp.l _hz_200.w,d0 */
+        w(0x04BA);
+        w(0x62FA);                      /* bhi.s back */
     }
     gemdos(0x2A, 0);                    /* Tgetdate */
     store_w(R);
@@ -205,6 +224,9 @@ static void make_routine(int set_date, int set_time)
     for (unsigned i = 0; i < sizeof(c); i++) {
         st_poke8(R + 0x80 + i, c[i]);
         st_poke8(R + 0x90 + i, d[i]);
+    }
+    if (s_tos == 0x0100) {
+        st_poke8(R + 0x90, 'C');        /* (no disk: the folder is C:) */
     }
 }
 
@@ -332,9 +354,14 @@ static bool probe(const char *name, unsigned frame, int date, int time, int cloc
     check("GEMDOS Tgetdate/time", from_dos(st_peek16(R), st_peek16(R + 2)), ikbd.clock, false, 0);
     check("XBIOS Gettime", from_dos(x >> 16, x), ikbd.clock, false, 0);
     time_t files = s_dated ? from_dos(DATED_DATE, DATED_TIME) : ikbd.clock;
-    check("file on C: (AHDI)", from_dos(st_peek16(R + 0x16), st_peek16(R + 0x14)), files, true,
-          (int16_t)(st_peek16(R + 0x10) & 0x8000 ? st_peek16(R + 0x10) : st_peek16(R + 0x12)));
-    check("file on D: (folder)", from_dos(st_peek16(R + 0x26), st_peek16(R + 0x24)), files, true,
+    if (s_tos == 0x0100) {
+        printf("    %-22s none on TOS 1.00\n", "file on C: (AHDI)");
+    } else {
+        check("file on C: (AHDI)", from_dos(st_peek16(R + 0x16), st_peek16(R + 0x14)),
+              s_tos < 0x0104 ? ikbd.clock : files, true,
+              (int16_t)(st_peek16(R + 0x10) & 0x8000 ? st_peek16(R + 0x10) : st_peek16(R + 0x12)));
+    }
+    check(s_tos == 0x0100 ? "file on C: (folder)" : "file on D: (folder)", from_dos(st_peek16(R + 0x26), st_peek16(R + 0x24)), files, true,
           (int16_t)(st_peek16(R + 0x20) & 0x8000 ? st_peek16(R + 0x20) : st_peek16(R + 0x22)));
     return true;
 }
@@ -385,7 +412,8 @@ int main(int argc, char **argv)
                  strcmp(model, "megast") == 0 ? ST_MODEL_MEGA_ST :
                  strcmp(model, "megaste") == 0 ? ST_MODEL_MEGA_STE : ST_MODEL_STE,
     };
-    if (!st_acsi_insert(0, disk) || !st_init(&cfg)) {
+    s_tos = tos[2] << 8 | tos[3];
+    if ((s_tos != 0x0100 && !st_acsi_insert(0, disk)) || !st_init(&cfg)) {
         fprintf(stderr, "the ST didn't start\n");
         return 2;
     }

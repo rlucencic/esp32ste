@@ -408,29 +408,62 @@ void tos_patch_start_hz(st_start_hz_t hz)
     }
 }
 
+/* An absolute word read into D0, `move.w addr,d0`, at pc or after a
+ * `clr.w d0` (TOS 1.00's and 1.02's compiler clears it first): its address,
+ * 0 when not there
+ */
+static uint32_t word_read_at(uint32_t pc)
+{
+    if (st_peek16(pc) == 0x4240) {
+        pc += 2;
+    }
+    return st_peek16(pc) == 0x3039 ? st_peek32(pc + 2) : 0;
+}
+
 /* Locate GEMDOS's tick handler by its code. The RAM addresses and the
- * handler's ROM offset can differ between language versions. */
+ * handler's ROM offset differ between language versions, its length
+ * between 1.00/1.02 and later (the blt.w's distance to the epilogue). */
 static void patch_clock(void)
 {
     static const uint16_t prefix[] = {
         0x4e56, 0x0000, 0x48e7, 0x0300, 0x302e, 0x0008, 0x48c0, 0xd1b9,
     };
     static const uint16_t tail[] = { 0x4a9f, 0x4cdf, 0x0080, 0x4e5e, 0x4e75 };
-    enum { CLOCK_TICK = 0x14, CLOCK_EXIT = 0x136 };
-    uint32_t found = 0, clock_time = 0, clock_date = 0;
-    for (uint32_t off = 0; off + CLOCK_EXIT + sizeof(tail) <= st.rom_size; off += 2) {
+    enum { CLOCK_TICK = 0x14, CLOCK_BLT = 0x26, CLOCK_MAX = 0x200 };
+    uint32_t found = 0, exit = 0, clock_time = 0, clock_date = 0;
+    for (uint32_t off = 0; off + CLOCK_MAX + sizeof(tail) <= st.rom_size; off += 2) {
         uint32_t pc = st.rom_base + off;
         if (memcmp(st.rom + off, prefix, sizeof(prefix)) != 0 ||
             st_peek32(pc + CLOCK_TICK) != 0x302e0008 || st_peek16(pc + 0x18) != 0xd179 ||
-            st_peek32(pc + 0x1e) != 0x0c7907d0 || st_peek32(pc + 0x26) != 0x6d00010e ||
-            st_peek16(pc + 0x32) != 0x5279 || st_peek16(pc + 0x94) != 0x3039 ||
-            memcmp(st.rom + off + CLOCK_EXIT, tail, sizeof(tail)) != 0) {
+            st_peek32(pc + 0x1e) != 0x0c7907d0 || st_peek16(pc + CLOCK_BLT) != 0x6d00 ||
+            st_peek16(pc + 0x32) != 0x5279) {
             continue;
         }
-        uint32_t t = st_peek32(pc + 0x34), d = st_peek32(pc + 0x96);
+        /* the 2 s count's blt.w to the epilogue */
+        int16_t disp = (int16_t)st_peek16(pc + CLOCK_BLT + 2);
+        uint32_t end = pc + CLOCK_BLT + 2 + disp;
+        if (disp <= 0 || end - pc > CLOCK_MAX ||
+            memcmp(st.rom + (end - st.rom_base), tail, sizeof(tail)) != 0) {
+            continue;
+        }
+        /* the time word counted up, read back; at midnight cleared, the
+         * date word read and counted up */
+        uint32_t t = st_peek32(pc + 0x34), d = 0;
+        if (word_read_at(pc + 0x38) != t) {
+            continue;
+        }
+        for (uint32_t q = pc + 0x3c; q < end; q += 2) {
+            if (st_peek16(q) == 0x4279 && st_peek32(q + 2) == t) {
+                uint32_t r = q + 6 + (st_peek16(q + 6) == 0x4240 ? 2 : 0);
+                d = word_read_at(r);
+                if (st_peek16(r + 0x10) != 0x5279 || st_peek32(r + 0x12) != d) {
+                    d = 0;
+                }
+                break;
+            }
+        }
         if (t < 0x800 || d < 0x800 || t == d || ((t | d) & 1) ||
-            !st_ram_range(t, 2) || !st_ram_range(d, 2) ||
-            st_peek32(pc + 0x3a) != t || st_peek32(pc + 0xa6) != d) {
+            !st_ram_range(t, 2) || !st_ram_range(d, 2)) {
             continue;
         }
         if (found) {
@@ -438,6 +471,7 @@ static void patch_clock(void)
             return;
         }
         found = pc + CLOCK_TICK;
+        exit = end;
         clock_time = t;
         clock_date = d;
     }
@@ -448,7 +482,7 @@ static void patch_clock(void)
 
     /* Keep the tick handler's scheduler update. Replace its separate
      * time-of-day increment with a native call and branch to the epilogue. */
-    uint16_t patch[] = { ST_OP_SYNC_CLOCK, 0x6000, CLOCK_EXIT - (CLOCK_TICK + 4) };
+    uint16_t patch[] = { ST_OP_SYNC_CLOCK, 0x6000, (uint16_t)(exit - (found + 4)) };
     memcpy(st.rom + (found - st.rom_base), patch, sizeof(patch));
     st.clock_sync_pc = found;
     st.clock_time = clock_time;
@@ -470,17 +504,38 @@ static uint32_t unique_words(const uint16_t *pattern, size_t bytes)
     return address;
 }
 
+/* XBIOS's decoding of the IKBD's time packet: `bsr.w bcd; subi.b #$50,d0;
+ * move.b d0,d2; asl.l #4,d2; bsr.w bcd; add.b d0,d2`, both calls to the
+ * same routine (its distance differs: 1.00 and 1.02 nearer); the address,
+ * 0 unless just one place has it
+ */
+static uint32_t find_year_decode(void)
+{
+    uint32_t address = 0;
+    for (uint32_t off = 0; off + 18 <= st.rom_size; off += 2) {
+        uint32_t pc = st.rom_base + off;
+        if (st_peek16(pc) != 0x6100 || st_peek32(pc + 4) != 0x04000050 ||
+            st_peek32(pc + 8) != 0x1400e982 || st_peek16(pc + 12) != 0x6100 ||
+            st_peek16(pc + 16) != 0xd400 ||
+            pc + 2 + (int16_t)st_peek16(pc + 2) != pc + 14 + (int16_t)st_peek16(pc + 14)) {
+            continue;
+        }
+        if (address) {
+            return 0;
+        }
+        address = pc;
+    }
+    return address;
+}
+
 /* Keep the IKBD protocol as-is. Fix the stock BIOS's year conversion on
  * both sides so XBIOS and GEMDOS agree across the year 2000 boundary. */
 static void patch_clock_year(void)
 {
-    static const uint16_t decode[] = {
-        0x6100, 0x00ea, 0x0400, 0x0050, 0x1400, 0xe982, 0x6100, 0x00de, 0xd400,
-    };
     static const uint16_t encode[] = {
         0x1002, 0x0200, 0x007f, 0x6122, 0x0610, 0x0080, 0x123c, 0x001b,
     };
-    uint32_t rd = unique_words(decode, sizeof(decode));
+    uint32_t rd = find_year_decode();
     uint32_t wr = unique_words(encode, sizeof(encode));
     if (!rd || !wr) {
         ST_LOGW("TOS clock patch skipped: XBIOS year conversion differs");

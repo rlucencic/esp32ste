@@ -250,10 +250,21 @@ const char *st_hd_last_file(char *path, size_t len)
 
 /* ---- ST side helpers ------------------------------------------------------ */
 
+/* The running program's basepage, through the OS header's p_run. TOS
+ * 1.00's header has none (its $28 is code): its pointer is at $602C, $873C
+ * in the Spanish TOS (Atari's, for 1.00 alone); read from $28 the folder
+ * drive had another DTA, drive and owner there (2026-12-24: Fsfirst on it
+ * found nothing)
+ */
 static uint32_t current_basepage(void)
 {
     uint32_t os = st_peek32(SV_SYSBASE);
-    uint32_t run = st_peek32(os + 0x28);
+    uint32_t run;
+    if (st_peek16(os + 2) < 0x0102) {
+        run = (st_peek16(os + 0x1C) >> 1) == 4 ? 0x873C : 0x602C;
+    } else {
+        run = st_peek32(os + 0x28);
+    }
     return st_peek32(run);
 }
 
@@ -1181,10 +1192,38 @@ static time_t clock_sample;
 static bool clock_ticked;
 static uint32_t clock_tick_frame;
 
+/* The time and date words as the tick last wrote them (since a reset, or
+ * since the clock was set: while clock_sample isn't 0) */
+static uint16_t clock_words_time, clock_words_date;
+
+/* TOS 1.00's Tsetdate and Tsettime only store GEMDOS's words (1.02 on
+ * send the IKBD the time as well): words the tick didn't write, a valid
+ * date and time as those calls take, are the guest setting the clock
+ */
+static bool words_set_clock(void)
+{
+    if (st.tos_version >= 0x0102 || clock_sample == 0) {
+        return false;
+    }
+    uint16_t t = st_peek16(st.clock_time), d = st_peek16(st.clock_date);
+    if (t == clock_words_time && d == clock_words_date) {
+        return false;
+    }
+    int month = (d >> 5) & 15, day = d & 31, hour = t >> 11, minute = (t >> 5) & 63, second = (t & 31) * 2;
+    if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) {
+        return false;
+    }
+    ikbd_clock_set((80 + (d >> 9)) % 100, month, day, hour, minute, second);
+    return true;
+}
+
 /* The patched GEMDOS tick keeps the scheduler's elapsed milliseconds.
  * Read the time-of-day clock separately, including for file timestamps. */
 static void native_sync_clock(void)
 {
+    if (words_set_clock()) {
+        clock_sample = 0;               /* (ikbd_clock_set() may have written them already) */
+    }
     time_t now = ikbd_clock_now();
     if (now != clock_sample) {
         clock_sample = now;
@@ -1192,6 +1231,8 @@ static void native_sync_clock(void)
         dos_datetime(now, &t, &d);
         st_poke16(st.clock_time, t);
         st_poke16(st.clock_date, d);
+        clock_words_time = t;
+        clock_words_date = d;
     }
 }
 

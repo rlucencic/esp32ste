@@ -500,6 +500,14 @@ static uint32_t transfer_bytes(void)
 void acsi_command_byte(uint8_t byte, bool first)
 {
     fdc_set_hdc_irq(false);
+    /* A1 low starts a command, but not on its second byte: TOS 1.00's hard
+     * disk boot writes each byte with the next one's mode in one long word,
+     * the data first, so its second byte goes out with A1 still low (as
+     * Hatari: real hardware does so, its notes say). Taken as a new
+     * command, the read came out a byte short and never ran (2026-12-24) */
+    if (first && cmd.device >= 0 && !cmd.busy && cmd.count == 1) {
+        first = false;
+    }
     if (first) {
         int device = byte >> 5;
         cmd.device = -1;
