@@ -130,9 +130,13 @@ static inline int64_t tt_address(uint32_t a, uint8_t **mem, bool write)
  * which the other models reach only in a shared blit (their fast paths
  * and their slow paths' other branches as they were: a test of
  * st.megaste16 at the head of the slow paths cost the STE's TOS desktop
- * 2-3% of its time). So the low memory ($8-$7FF: vectors, system
- * variables, TOS's) and the cartridge port go untimed (as cache hits),
- * the I/O registers keep their own waits (st_io_wait()). The tags in
+ * 2-3% of its time). The low memory ($8-$7FF: vectors, system
+ * variables) is timed in its own branches, the cartridge port goes
+ * untimed (as cache hits), the I/O registers keep their own waits
+ * (st_io_wait()). The ROM is on the bus as RAM is: GEMBench's real Mega
+ * STE takes its 8 MHz time for the ROM test at 16 MHz without the cache
+ * (Hatari's ROM runs at the CPU's speed: its cached display tests then
+ * 30-50% faster than the real machine's). The tags in
  * PSRAM, each with a generation (a flush a count, not a 16 KB clear: GEM
  * blits for every line of text)
  */
@@ -256,6 +260,9 @@ static uint8_t slow_read8(uint32_t a)
         if (!st_supervisor()) {
             st_bus_error(a, false);
         }
+        if (st.megaste16) {
+            mste_time(a, true, false, false);
+        }
         return a < 8 ? st.rom[a ^ 1] : st.ram[a ^ 1];
     }
     if (a < st.ram_size) {
@@ -342,6 +349,9 @@ static uint16_t slow_read16(uint32_t a)
         if (!st_supervisor()) {
             st_bus_error(a, false);
         }
+        if (st.megaste16) {
+            mste_read(a, true, true);
+        }
         return a < 8 ? rd16(st.rom, a) : rd16(st.ram, a);
     }
     if (a < st.ram_size) {
@@ -423,6 +433,9 @@ static void slow_write8(uint32_t a, uint8_t v)
         if (a < 8 || !st_supervisor()) {
             st_bus_error(a, true);
         }
+        if (st.megaste16) {
+            mste_time(a, true, true, false);
+        }
         st.ram[a ^ 1] = v;
         video_wrote(a);
         return;
@@ -494,6 +507,9 @@ static void slow_write16(uint32_t a, uint16_t v)
     if (a < LOW_MEM_END) {
         if (a < 8 || !st_supervisor()) {
             st_bus_error(a, true);
+        }
+        if (st.megaste16) {
+            mste_write(a, true);
         }
         wr16(st.ram, a, v);
         video_wrote(a);

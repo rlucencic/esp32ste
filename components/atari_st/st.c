@@ -168,7 +168,7 @@ void st_update_irq(void)
     /* The Mega STE's SCU passes a request on while its masks have the
      * level's bit (io.c): the system mask ($FF8E01) 1 the software
      * interrupt, 2 HBL, 4 VBL; the VME mask ($FF8E0D) 5 the SCC, 6 the
-     * MFP. Every other model's masks all open
+     * MFP. The TT's own below; every other model's masks all open
      */
     bool megaste = st.model == ST_MODEL_MEGA_STE;
     uint8_t sys = megaste ? st.scu[0] : 0xFF, vme = megaste ? st.scu[6] : 0xFF;
@@ -176,7 +176,16 @@ void st_update_irq(void)
     bool soft = st.scu_soft && (sys & 0x02);
 #ifdef ST_TT
     bool tt = st.model == ST_MODEL_TT;
-    bool mfp_level = (mfp_irq() && (vme & 0x40)) || (tt && ttmfp_irq()) ||   /* (both MFPs at 6) */
+    if (tt) {
+        /* The TT's SCU (tt.c) as the Mega STE's: its VME mask passes level
+         * 6, both MFPs, by bit 6 and level 5, the SCC, by bit 5 (they're
+         * wired through the VME bus's lines: Hatari's scu_vme.c, the TT030
+         * Hardware Reference Manual); TOS 3.06 writes $40, then $60. The
+         * LAN card's IRQ 5 by bit 5 too (vme.c). The Falcon has no SCU
+         */
+        vme = (tt_scu_vme_mask(6) ? 0x40 : 0) | (tt_scu_vme_mask(5) ? 0x20 : 0);
+    }
+    bool mfp_level = ((mfp_irq() || (tt && ttmfp_irq())) && (vme & 0x40)) ||   /* (both MFPs at 6) */
                      (ST_FALCON() && falcon_dsp_irq());   /* (the Falcon's DSP at 6 too) */
     /* The TT's SCU passes VBL and HBL on only while its system interrupt
      * mask has their levels' bits, 4 and 2 (TOS 3.06 writes $14; UniSoft's
@@ -185,7 +194,7 @@ void st_update_irq(void)
     bool vbl = st.vbl_pending && (!tt || tt_scu_sys_mask(4)) && (sys & 0x10);
     bool hbl = st.hbl_pending && (!tt || tt_scu_sys_mask(2)) && (sys & 0x04);
     int level = mfp_level ? ST_IRQ_MFP :
-                (ST_030() && (scc_irq() || (tt && vme_irq()))) || megaste_scc ? ST_IRQ_SCC :
+                (ST_030() && ((scc_irq() && (vme & 0x20)) || (tt && vme_irq()))) || megaste_scc ? ST_IRQ_SCC :
                                                                 /* (the SCC at 5; the TT's VME card's IRQ 5) */
                 vbl ? ST_IRQ_VBL :
                 hbl ? ST_IRQ_HBL :
@@ -232,6 +241,24 @@ int st_e_wait(int fixed)
 {
     int now = st.e_phase + st_bus_cycle_in_line();
     return fixed + (10 - now % 10) % 10;
+}
+
+/* The 16 MHz Mega STE: its 68000 makes E from its own clock (CLK / 10),
+ * so a VPA access waits `fixed` of its own cycles, then to that E's next
+ * edge, as Hatari counts it there (its E clock wait in the CPU's cycles:
+ * the ACIA's 81 ticks in tools/cpuprobe.py with the cache, 157 when this
+ * was the bus's E); its cycles spent at once
+ */
+void st_e_wait_own(int fixed)
+{
+    extern int m68ki_remaining_cycles;
+    int now = 2 * st.e_phase + st_cpu_cycle_in_line();
+    int cpu = fixed + (10 - now % 10) % 10;
+    if (st.cpu_running) {
+        m68ki_remaining_cycles -= cpu;
+    } else {
+        st.cycle_in_line += cpu;
+    }
 }
 
 /* The ST's 68000 pads each internal gap of 2 cycles to a bus slot (4).
@@ -287,9 +314,13 @@ static void slot_gaps(uint8_t *cycles)
  * exception's next access on the bus's 4-cycle grid (Hatari's 56, 60 or
  * 64 an interrupt)
  */
-static int vpa_ack_wait(void)
+static void vpa_ack(void)
 {
-    return (st_e_wait(10) + 3) & ~3;
+    if (st.megaste16) {
+        st_e_wait_own(10);                  /* (its own E: its next access takes the bus's slot) */
+    } else {
+        st_cpu_wait((st_e_wait(10) + 3) & ~3);
+    }
 }
 
 static int int_ack(int level)
@@ -318,7 +349,7 @@ static int int_ack(int level)
         break;
     case ST_IRQ_VBL:
         st.vbl_pending = false;
-        st_cpu_wait(vpa_ack_wait());
+        vpa_ack();
         break;
     case ST_IRQ_HBL:
         st.hbl_pending = false;
@@ -333,10 +364,10 @@ static int int_ack(int level)
         if (st_bus_cycle_in_line() + HBL_ACK >= st.line_cycles) {
             st.hbl_acked_next = true;
         }
-        st_cpu_wait(vpa_ack_wait());
+        vpa_ack();
         break;
     case ST_IRQ_SOFT:
-        st_cpu_wait(vpa_ack_wait());        /* (the SCU's: autovectored, the request held) */
+        vpa_ack();                          /* (the SCU's: autovectored, the request held) */
         break;
     case ST_IRQ_SCC: {
         /* (the SCC first, then the VME card: the TT's, the Mega STE's) */

@@ -37,6 +37,11 @@ int st_bus_cycle_in_line(void)
     return to_bus(st.cycle_in_line + (st.cpu_running ? cycles_run() : 0));
 }
 
+int st_cpu_cycle_in_line(void)
+{
+    return st.cycle_in_line + (st.cpu_running ? cycles_run() : 0);
+}
+
 /* The instruction writes memory that a 68000 reads first and Musashi
  * doesn't: CLR, Scc, MOVE from SR (their time in the table has the read;
  * the I/O's wait states for it and its side effects not)

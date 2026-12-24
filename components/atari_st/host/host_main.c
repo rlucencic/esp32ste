@@ -445,26 +445,22 @@ static void drain_audio(void)
     }
 }
 
-#ifdef ST_TT
-/* ST_SLIP=<line>[:<port>:<the TT's port>,...]: a serial line (modem1,
- * serial1, modem2, serial2) on esp32emu's usernet as a SLIP link (STinG,
- * MiNT-Net's slattach), the same network as ST_NET's (the guest at
- * 192.0.2.15, the gateway .2, DNS .3)
+/* ST_SLIP=<line>[:<port>:<the machine's port>,...]: a serial line (modem1,
+ * serial1: the TT's, modem2, serial2) on esp32emu's usernet as a SLIP link
+ * (STinG, MiNT-Net's slattach), the same network as ST_NET's (the guest
+ * at 192.0.2.15, the gateway .2, DNS .3)
  */
 enum { SLIP_NONE, SLIP_MFP, SLIP_SCC };
 static usernet_t *s_slip;
 static int s_slip_kind, s_slip_channel;
-#endif
 
 /* The SCC's (the Mega STE's, the TT's, the Falcon's) */
 static void scc_out(int channel, uint8_t byte)
 {
-#ifdef ST_TT
     if (s_slip && s_slip_kind == SLIP_SCC && channel == s_slip_channel) {
         usernet_slip_from_guest(s_slip, byte);
         return;
     }
-#endif
     printf("SCC %c out: $%02x '%c'\n", channel ? 'B' : 'A', byte, byte >= 32 && byte < 127 ? byte : '.');
 }
 
@@ -488,7 +484,6 @@ static void scc_in(uint32_t frame)
     }
 }
 
-#ifdef ST_TT
 static void mfp_out(int line, uint8_t byte)
 {
     extern uint64_t st_bus_now(void);       /* (the core's: when the last bit went) */
@@ -515,13 +510,11 @@ static void mfp_in(uint32_t frame)
         text = end + 1;
     }
     if (line >= 0 && frame >= at && text) {
-        while (*text && st_tt_mfp_receive(line, (uint8_t)*text)) {
+        while (*text && st_mfp_receive(line, (uint8_t)*text)) {
             text++;
         }
     }
 }
-
-#endif
 
 /* ST_NET=1 or <port>:<the TT's port>[,...]: the VME LAN card (the TT's, the
  * Mega STE's) on esp32emu's usernet as sdltt has it (192.0.2.0/24, the gateway .2, DNS .3; the ports
@@ -579,7 +572,6 @@ static void net_forwards(usernet_config_t *nc, const char *p, const char *what)
     }
 }
 
-#ifdef ST_TT
 static void slip_start(void)
 {
     static const struct { const char *name; int kind, channel; } lines[] = {
@@ -603,15 +595,12 @@ static void slip_start(void)
             return;
         }
     }
-    fprintf(stderr, "ST_SLIP: %s: not modem1, serial1, modem2 or serial2[:<port>:<the TT's port>,...]\n", spec);
+    fprintf(stderr, "ST_SLIP: %s: not modem1, serial1, modem2 or serial2[:<port>:<the machine's port>,...]\n", spec);
 }
-#endif
 
 static void net_start(void)
 {
-#ifdef ST_TT
     slip_start();
-#endif
     const char *spec = getenv("ST_NET");
     if (!spec) {
         return;
@@ -630,20 +619,18 @@ static void net_start(void)
 /* Each frame: the sockets and timers, then the frames the card has room for */
 static void net_frame(uint32_t frame)
 {
-#ifdef ST_TT
     if (s_slip) {                           /* (the line's bytes as its receiver takes them) */
         int b;
         usernet_poll(s_slip, frame * 20u);
         while ((b = usernet_slip_peek(s_slip)) >= 0 &&
-               (s_slip_kind == SLIP_MFP ? st_tt_mfp_receive(s_slip_channel, (uint8_t)b)
+               (s_slip_kind == SLIP_MFP ? st_mfp_receive(s_slip_channel, (uint8_t)b)
                                         : st_scc_receive(s_slip_channel, (uint8_t)b))) {
             usernet_slip_pop(s_slip);
         }
         if (s_slip_kind == SLIP_MFP && s_slip_channel == 0) {
-            st_tt_modem1_carrier(true);     /* (each frame: a reset puts the MFP's lines back) */
+            st_modem1_carrier(true);     /* (each frame: a reset puts the MFP's lines back) */
         }
     }
-#endif
     if (!s_net) {
         return;
     }
@@ -745,6 +732,11 @@ int main(int argc, char **argv)
      * 0 A, 1 B>:<frame>:<text> typed into one at that frame
      */
     st_scc_tx(scc_out);
+    /* The MFPs' lines likewise: ST_MFP_IN=<line 0 Modem 1, 1 the TT's
+     * Serial 1>:<frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and
+     * CTS (every model's since 2026-12-24)
+     */
+    st_mfp_tx(mfp_out);
 #ifdef ST_TT
     /* ST_NEWHD=<path>:<MB>: a new bootable AHDI disk from roms/ahdi.img (or
      * ST_AHDI=<template>); ST_SCSI0..6=<image>: the TT's SCSI disks
@@ -763,10 +755,6 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    /* The MFPs' lines likewise: ST_MFP_IN=<line 0 Modem 1, 1 Serial 1>:
-     * <frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and CTS
-     */
-    st_tt_mfp_tx(mfp_out);
     extern bool st_tt_no_cache;
     st_tt_no_cache = getenv("ST_TT_NOCACHE") != NULL;
     for (int d = 0; d < ST_SCSI_DEVICES; d++) {
@@ -920,12 +908,10 @@ int main(int argc, char **argv)
         run_script(i);
         scc_in((uint32_t)i);
         net_frame((uint32_t)i);
-#ifdef ST_TT
         mfp_in((uint32_t)i);
         if (getenv("ST_MODEM1_CARRIER")) {
-            st_tt_modem1_carrier(atoi(getenv("ST_MODEM1_CARRIER")) != 0);
+            st_modem1_carrier(atoi(getenv("ST_MODEM1_CARRIER")) != 0);
         }
-#endif
         vec_frame_now = i;
         st_run_frame();
         drain_audio();

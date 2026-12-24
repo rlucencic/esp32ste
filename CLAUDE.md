@@ -243,8 +243,14 @@ have it):
   the slow paths, timed in their RAM and ROM branches, which the other
   models reach only in a shared blit, so their paths are as they were (a
   test of `st.megaste16` at the slow paths' head cost the STE's TOS
-  desktop 2-3%: moved). Low memory ($8-$7FF) and the cartridge port go
-  untimed (as cache hits). The word paths take the timing inline (out of
+  desktop 2-3%: moved). Low memory ($8-$7FF) is timed as the rest of RAM
+  (since the same day's second change, in its slow paths' low-memory
+  branches: the STE's time the same), the cartridge port untimed. **E at
+  16 MHz** (the same change): the 68000 makes E from its own clock (CLK /
+  10, 1.6 MHz here), so the ACIAs' wait and HBL's and VBL's acknowledge
+  wait 6 or 10 of its own cycles and then its own E's edge
+  (`st_e_wait_own()`, Hatari's E clock wait in the CPU's cycles), where
+  they had waited the bus's E in bus cycles. The word paths take the timing inline (out of
   line already), the byte paths call it (inlined into the access
   functions in internal RAM: the MaTouch's 6 of them ~100 bytes more, the
   word ones the same). Checked with `tools/cpuprobe.py` (`MSTE=` writes
@@ -253,18 +259,17 @@ have it):
   --fastfdc false`, the probe's breakpoint saving the results): at 8 MHz
   every row the same as Hatari's, as before; at 16 MHz without the cache
   (MSTE=2) all within 3% but lea and move with an index (100 against 132
-  and 116: the slot waits inside an instruction aren't seen), trap + rte
-  (86 against 100: its vector in low memory) and the ACIA (162 against
-  157); with the cache (MSTE=3) writes the bus's (98 as Hatari's, 74 before
+  and 116: the slot waits inside an instruction aren't seen) and trap +
+  rte (93 against 100; 86 before low memory's timing), the ACIA 157 as
+  Hatari's (162 with the bus's E); with the cache (MSTE=3) writes the bus's (98 as Hatari's, 74 before
   the slot) and reads the CPU's, but the instructions with an odd 2-cycle
   step (exg, dbra, bra, lsl.l #1, an index: 49-66 against 37-49), since
   Musashi rounds every instruction to 4 cycles (M68K_BUS_SLOTS: Hatari's
   cached ones take their own time; an esp32emu change), the YM's movep.l
-  (66 against 58) and the ACIA (157 against 81: Hatari's E-clock wait in
-  the 16 MHz CPU's cycles). The old model gave 50 ticks for every one of
+  (66 against 58); the ACIA 83 against 81 (157 with the bus's E). The old model gave 50 ticks for every one of
   these rows, cache or not. The cost: the 16 MHz Mega STE's accesses go
   the slow way, a lean host build (no per-instruction hook, setjmp
-  without the signal mask) 1.25 -> 2.08 s for 6000 frames of TOS 2.06's
+  without the signal mask) 1.25 -> 2.0 s for 6000 frames of TOS 2.06's
   desktop (all cache hits from the ROM: the worst case), the probe +31%
   (cache) and +44% (none); the STE's and every other model's time the
   same. Not measured on the Tab5 (GEMBench at 16 MHz had core 1 up to 93%
@@ -273,6 +278,41 @@ have it):
   later: the waits); the SCC, SCU (its software interrupt case opened
   HBL with it: TOS's HBL handler raised the mask, which the faster cached
   routine met; HBL off now), LAN, clock, unit and smoke tests pass.
+  **Against real Mega STEs** (the same day): GEMBench 6.31 ships sets
+  measured on one (SETS\MSTEB8.GB6, MSTEB16, MSTEB16C: TOS 2.06, medium,
+  the blitter; 8 MHz, 16 MHz, 16 MHz with the cache). Run here as the STE's
+  (Testing, "GEMBench": `ST_MODEL=megaste`, 1 MB, an AUTO program writing
+  $FF8E21 for 8 MHz and 16 MHz alone), each test's seconds against the
+  set's:
+
+  | | 8 MHz | 16 MHz | 16 MHz, cache |
+  |---|---|---|---|
+  | GEM Dialog Box | 13.205 / 13.150 | 12.635 / 12.795 | 11.220 / 11.115 |
+  | VDI Text | 14.710 / 14.625 | 13.760 / 14.055 | 12.985 / 12.850 |
+  | VDI Text Effects | 21.845 / 21.555 | 20.265 / 20.395 | 18.360 / 18.080 |
+  | VDI Small Text | 22.795 / 22.615 | 21.250 / 21.625 | 20.870 / 20.615 |
+  | VDI Graphics | 28.640 / 27.880 | 26.225 / 25.590 | 16.840 / 16.605 |
+  | GEM Window | 10.000 / 10.000 | 9.180 / 9.180 | 8.020 / 8.160 |
+  | Integer Division | 31.470 / 31.470 | 16.580 / 16.590 | 15.710 / 15.565 |
+  | RAM Access | 36.330 / 36.330 | 36.300 / 36.325 | 26.115 / 25.870 |
+  | ROM Access | 74.595 / 74.590 | 74.535 / 74.575 | 37.640 / 37.495 |
+  | Blitting | 3.590 / 3.610 | 3.405 / 3.525 | 3.250 / 3.340 |
+  | VDI Scroll | 9.640 / 9.580 | 9.065 / 9.280 | 8.950 / 8.995 |
+  | Justified Text | 11.680 / 11.625 | 10.920 / 11.170 | 10.540 / 10.345 |
+  | VDI Enquire | 20.615 / 20.720 | 20.170 / 20.460 | 12.860 / 12.820 |
+
+  Every test within 3.5%, most within 1-2% (`docs/images/gembench-megaste-16mhz.png`:
+  147% of the STE). The real machine's uncached ROM test at 16 MHz takes
+  its 8 MHz time (74.575 against 74.590): its ROM is on the 8 MHz bus as
+  RAM is. Hatari reads the ROM at the CPU's speed at 16 MHz, cached or not
+  (its ROM bank FAST16, "tested on real STF, no bus wait from ROM"):
+  tried here, the cached display tests ran 30-50% faster than the real
+  ones (VDI Small Text 13.800 against 20.615), so the ROM stays on the
+  bus. The ROM's fast path on for it (ROM accesses untimed, no lines
+  filled: the desktop's cost 1.24 -> 1.33 s instead of 2.0) gave Hatari's
+  way's results within 1.4%: as far off the real ones. Musashi's
+  rounding (above) leaves the cached CPU tests 0-1% slow: not worth an
+  esp32emu change and a test an instruction for every ST.
 - **The Mega STE's VME bus and LAN card** (`vme.c`, 2026-12-24; the TT's
   `tt_vme.c` made the machines', the card in VME A24 addresses): the
   Mega STE sees A24 at $A00000-$DEFFFF of its 24-bit space as it is (A16
@@ -302,8 +342,19 @@ have it):
   same at $FE00FFF0 (TOS 3.06) after the move. Every model's pictures and
   end states at frame 1500 as before (the Mega STE with the card too), the
   TT's and the Falcon's; the SCC, SCU, clock, unit and smoke tests pass.
-  No 68000 FreeMiNT with network tools found for a ping (atari.joska.no's
-  VanillaMiNT is 68030 and up).
+  **A ping** (the same day): atari.joska.no's bootable FreeMiNT 1.19
+  snapshot for the ST and STE (`snapshots/freemint/bootable/
+  freemint-latest-st_ste.zip`, built 2026-12-24: MINT000.PRG, inet4.xdd,
+  `megaste/rieblste.xix`, renamed `.xif` to load, and MiNT-Net's
+  ifconfig, route and ping in its sys-root; VanillaMiNT is 68030 and up)
+  copied with mtools onto a 128 MB AHDI 6.061 disk (`ST_NEWHD`; the
+  partition at `@@8192`), its mint.cnf's GEM line out and `exec
+  u:/bin/bash /root/net.sh` in, the script's output into a file read back
+  with mtools: the Mega STE (TOS 2.06, 4 MB, 16 MHz with the cache) from
+  ACSI 0 with `ST_NET=1`, `ifconfig rle0 addr 192.0.2.15 netmask
+  255.255.255.0 up` (flags UP, BROADCAST, RUNNING, hwaddr
+  00:00:36:04:54:54), `route add default rle0 gw 192.0.2.2`, `ping -c 3
+  192.0.2.2`: 3 sent, 3 received, 20-25 ms.
 - **The Mega STE's SCU masks** (`io.c`, `st_update_irq()`, 2026-12-24,
   Hatari's SCU and the TT030 Hardware Reference Manual): the system mask
   ($FF8E01) passes the software interrupt (bit 1: $FF8E05 bit 0, level 1,
@@ -345,14 +396,34 @@ have it):
   every model, with and without a hard disk image, byte for byte as
   before; sdlemu's smoke tests pass. The z8530 component is in internal
   RAM on the boards (its linker fragment, for esp32sun's console): 3.4 KB
-  on the MaTouch, 3.9 KB on the Tab5. The Falcon's TOS 4.04 sent nothing
-  through Bconout(7) and stalled in Bconout(6) in the harness, before the
-  move too (an open item).
+  on the MaTouch, 3.9 KB on the Tab5. The Falcon's TOS 4.04 sends nothing
+  through Bconout(7): TOS 4's own bug (the Falcon's "Its serial ports
+  through TOS's BIOS").
 - **Mega ST** (2026-12-24): the ST's chips (`ST_ST_CHIPS()`: the ST's
   video, palette, no DMA sound or joypad ports) with the blitter (TOS
   1.02's and 1.04's Options menu: Blitter, ticked) and the RP5C15; TOS
   1.02 (its own) or 1.04, 1, 2 or 4 MB (the Mega 1, 2 and 4); last in
   `st_model_t` before the 68030 machines (`ST_030()` counts from the TT).
+- **Modem 1 on every model** (2026-12-24, `mfp.c`): the MFP's USART, the
+  TT builds' alone before (their "The MFPs' USARTs" says how it works),
+  is every model's: the ST's serial port, BIOS device 1 (AUX) and 6.
+  `st_mfp_tx()`, `st_mfp_receive()` and `st_modem1_carrier()` (st.h,
+  io.c; they were `st_tt_*`): sdlste puts it on TCP port 2330 as sdltt
+  does, the boards on nothing (its bytes go out at the line's rate to no
+  one; DCD and CTS off). `mfp_sync()` steps it only with something to do
+  (a byte waiting or going out, one received): stepped at every sync it
+  cost the STE's desktop ~1% of the host's time, now none (the lean
+  build, six runs each); the MaTouch's internal RAM 68 bytes more (its
+  state and receive queue). Checked with a host harness that takes the
+  CPU over at frame 900 and calls the BIOS (the scratch `mfp_test.c`):
+  "Hi" sent on device 1 and "ok" typed in read back through its
+  interrupts on the ST (TOS 1.00, 1.02, 1.04), Mega ST (1.04), STE (1.62,
+  2.06), Mega STE (2.05, 2.06) and the TT (devices 1 and 6, as before);
+  "H" and "i" 8636 and 8132 bus cycles apart (9600 baud 8N1: 8356, a
+  line's sync either way); sdlste headless, an AUTO program echoing
+  device 1 on an STE with TOS 1.62 sent back what a client wrote on 2330.
+  Every model's pictures and end states at frame 1500 as before (the
+  Mega STE's as after its 16 MHz waits).
 - **The Megas' clock** (`mega_rtc.c`, 2026-12-24): a Ricoh RP5C15 at
   $FFFC21-$FFFC3F (odd bytes, register n at $FFFC21 + 2n, 4 bits).
   TOS 1.02, 1.04 and 2.0x find it by writing $A and 5 into bank 1's alarm
@@ -476,7 +547,12 @@ original code, not a rewritten one.
   2026-12-23, $FF on a read: System V writes the system interrupt mask
   as a word at $FF8E00; that mask passes VBL and HBL on, bits 4 and 2,
   `st_update_irq()`: TOS writes $14, System V $EA and has no VBL
-  handler); the configuration switches at $FF9200
+  handler; its VME mask, $FF8E0D, passes level 6, both MFPs, by bit 6
+  and level 5, the SCC and the LAN card, by bit 5, as Hatari's and the
+  Mega STE's, since 2026-12-24: they had passed whatever it said. TOS
+  3.06 writes $40, then $60, before it relies on them; TOS 3.06's,
+  System V's and NetBSD's runs the same picture and end state as before,
+  `ST_TIME` fixed for NetBSD); the configuration switches at $FF9200
   (TOS 3's `_SWI`: $BF since 2026-12-17, switch 7 on: a 1.44 MB drive, as
   Hatari's; $FF before, a 720 KB one); the SCC ($FF8C81-$FF8C87, since 2026-12-17
   esp32emu's Z8530: PCLK 8 MHz, RTxC 3.672 MHz, timed by the bus clock,
@@ -506,8 +582,9 @@ original code, not a rewritten one.
   and the last 3 in the residue, the pointer 10 on, control $40, GPIP 2
   low; "DMA out!" sent whole by DMA (control $41); a pointer at $F00000
   control $81, then $01 once read, GPIP 2 low then high. **The
-  MFPs' USARTs** (2026-12-17, `mfp.c` under `ST_TT`: the ST's build keeps
-  its stub): the ST-MFP's is Modem 1 (BIOS device 6), the TT-MFP's
+  MFPs' USARTs** (2026-12-17, `mfp.c`, under `ST_TT` until 2026-12-24:
+  every model's Modem 1 since, "Modem 1" in Models): the ST-MFP's is
+  Modem 1 (BIOS device 6), the TT-MFP's
   Serial 1 (device 8, three wires: no handshake inputs). Each is clocked
   by its own Timer D's output as on the board (TDO into TC and RC: the
   underflow rate / 2, / 16 with UCR bit 7; a stopped Timer D gives 9600
@@ -520,9 +597,9 @@ original code, not a rewritten one.
   set and its buffer is empty (held, never an overrun: buffer full,
   channel 12; a UDR read empties it). Both step at every sync (a register
   access, a line's end: a byte's callback up to a line late, its timing
-  exact). The front end's: `st_tt_mfp_tx()`, `st_tt_mfp_receive()`,
-  `st_tt_modem1_carrier()` (DCD and CTS, GPIP 1 and 2, low = on: the
-  ST's RS-232 receivers invert). Checked with an AUTO probe
+  exact). The front end's: `st_mfp_tx()`, `st_mfp_receive()`,
+  `st_modem1_carrier()` (DCD and CTS, GPIP 1 and 2, low = on: the ST's
+  RS-232 receivers invert; `st_tt_*` until 2026-12-24, io.c's since). Checked with an AUTO probe
   (`ST_MFP_IN=<line>:<frame>:<text>`, `ST_MODEM1_CARRIER=1`, what's sent
   printed with its bus cycle): TOS's BIOS sent "Hi" on device 6 and "S1"
   on 8, took "ok" on 6 and "s1" on 8; "H" and "i" 8482 bus cycles apart
@@ -701,7 +778,14 @@ original code, not a rewritten one.
   the logical address, bit fields' bytes). System V's first boot finds
   no tape drive (TP), so mUNIX builds a kernel without its driver and
   reboots (`/stand/unix created`); its loader waits at `Boot:
-  hd(0,0)unix` for Return each time. **Its network** (the same day, the
+  hd(0,0)unix` for Return each time. With the LAN card at its jumper
+  setting (since the same day's network work) a fresh copy's first boot
+  rebuilds its kernel again and reboots to that prompt. The loader takes
+  a scripted Return at some moments only (2026-12-24, a fresh copy in
+  tt_host: Returns at frames 1000 and 4900 load the kernel, 2000, 5000,
+  7000 ... don't, and 2178310, the commit that first booted it, does the
+  same): when a script sticks at the prompt, try other frames before
+  suspecting the emulator. **Its network** (the same day, the
   user's request): its la driver finds the LAN card at Riebl's other
   jumper setting, $C0FFF0/$C10000 (`vme.c` answers at both), reads
   the address from the card's battery-backed RAM (Riebl's magic at
@@ -855,7 +939,8 @@ original code, not a rewritten one.
   one; `ST_NET_LOG=1` prints each frame's kind, addresses and ports),
   `ST_SLIP=<modem1|serial1|modem2|serial2>[:<port>:<the TT's port>,...]`
   (that serial line as a SLIP link into a usernet of its own, the same
-  addresses; Modem 1's carrier on), `ST_PCLOG` prints A0-A6 too. Its
+  addresses; Modem 1's carrier on; the ST build's too since 2026-12-24,
+  with `ST_MFP_IN` and `ST_MODEM1_CARRIER`), `ST_PCLOG` prints A0-A6 too. Its
   bus error log gives the 68030's 32-bit addresses (a TT-RAM PC came out
   as its low 24 bits: $1050700 read as $050700, in freed ST-RAM). The
   Makefile has the TT objects depend on esp32emu's chips' headers too: a
@@ -1327,6 +1412,21 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   its window; bash, ifconfig, route and ping run from mint.cnf (`exec
   u:/bin/bash /root/net.sh`, its output into a file read back with
   mtools); Hatari runs the same script but its TT has no LAN card.
+- **Its serial ports through TOS's BIOS** (2026-12-24): TOS 4.04 copies
+  a three-entry Bconmap table (device 6 the MFP's USART, 7 SCC B, 8 SCC
+  A) and keeps all three only if `$FF8E09`, the Mega STE's and TT's SCU,
+  answers ($E02CC8-$E02CEC under a bus error handler); the Falcon has no
+  SCU, so the table keeps device 6 alone while the current AUX device is
+  7: Bconout(7) and AUX send nothing, Bconin(1) never returns. The Atari
+  Compendium (XBIOS, Bconmap) gives every Falcon TOS, 4.00 to 4.04, a bug
+  that keeps the BIOS from the extra devices, and Atari's FPATCH2.PRG
+  mends it; Hatari 2.6.1's Falcon ends with the same table (size 1,
+  current 7, its RAM at VBL 1500). Device 6, the MFP's USART (whose pins a
+  real Falcon leaves unconnected; sdltt gives the Falcon no Modem 1 port),
+  sends "Hi" and reads "ok" through the BIOS (the scratch `mfp_test.c`).
+  Programs that drive the SCC themselves (HSMODEM's, FreeMiNT's drivers)
+  aren't touched by it. It had been an open item ("sent nothing through
+  Bconout(7), stalled in Bconout(6)").
 - **What TOS 4 does that mattered**: (1) its 4-colour modes go through
   $FF8260 = 1 (the ST palette), its ST High through SPSHIFT $400 (the
   Falcon palette), ST Low and Medium through $FF8260; (2) its Setscreen
@@ -2503,7 +2603,11 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   `mouse -285 -78 0` and a double click (A:), 4600 `mouse 160 -23 0`,
   4640 `mouse 8 110 0` and a click (Options -> Blitter), 4700 `mouse 62
   -17 0` and a double click (GB608B31.PRG), 5100 `mouse -97 -93 0`, 5145
-  `mouse 27 32 0` and a click (Test -> All Tests), the result at 30000. In
+  `mouse 27 32 0` and a click (Test -> All Tests), the result at 30000
+  (the Mega STE's at 16 MHz too, 2026-12-24, 147%; with an AUTO folder on
+  the disk, its icon first, 5640 `mouse 137 -17 0` and 6120 `mouse -172
+  -93 0`; at 8 MHz the result by 45000: "The Mega STE at 16 MHz" above
+  for the real sets). In
   high resolution (TOS 1.62) it says 107% both before and after (see
   Lessons). Its timer is emulated time:
   a slower board gives the same scores, only later. On the board: a 720 KB
@@ -2874,17 +2978,12 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
 
 - The models (2026-12-16): the Mega STE's FPU socket; at 16 MHz its
   cached instructions to their own time (Musashi's M68K_BUS_SLOTS rounds
-  each to 4 cycles: a runtime grid, an esp32emu change), the ACIA's
-  E-clock wait in the CPU's cycles (Hatari's, cached), the slot waits
-  inside an instruction, its low memory's accesses, and its cost on the
-  Tab5 (the lean host build 67% more for the 16 MHz Mega STE);
-  a ping from the Mega STE's FreeMiNT (a 68000 build with MiNT-Net's
-  tools to find); the TT's SCU VME mask for the MFPs and the SCC (Hatari gates
-  them, as the Mega STE's now; the TT passes them whatever the mask, and
-  TOS 3.06, System V and NetBSD run so); the ST builds' MFP USART (Modem 1: the
-  TT builds' alone, the ST's objects kept as they were); the Falcon's
-  BIOS and its SCC (TOS 4.04 sent nothing through Bconout(7) and stalled
-  in Bconout(6) in the SCC harness: device numbers or a handshake line); the ST's own video timing (an
+  each to 4 cycles: a runtime grid, an esp32emu change; GEMBench's real
+  sets leave it 0-1% in the CPU tests), the slot waits inside an
+  instruction (trap + rte 93 against Hatari's 100 without the cache), and
+  its cost on the Tab5 (the lean host build 60% more for the 16 MHz Mega
+  STE);
+  the ST's own video timing (an
   STE's here); sdlste's TT and Falcon (its TODO.md).
 
 - A Pasti image's titles at real speed only (a TOS-loaded
@@ -2917,7 +3016,9 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
   choice there; checked identical to a capture on 2026-10-17; the old
   `setup-cpu.png` with a MaTouch CPU row is gone), `gembench.png` (8 MHz,
   host, TOS 2.06 medium: 99%), `gembench-16mhz.png` (16 MHz, host: 189%;
-  both 2026-11-29, with the blitter's turns),
+  both 2026-11-29, with the blitter's turns; an STE with its CPU at 16
+  MHz, no longer shown), `gembench-megaste-16mhz.png` (the Mega STE at 16
+  MHz with its cache, host: 147%, 2026-12-24, shown in its place),
   `tab5-setup.png`, `tab5-desktop.png` (the Tab5's whole 1280x720 picture).
 - The floppy is Auto by default: a program's own loader at a real
   drive's speed (Highly Side's load ~66 s, as on Hatari, not 15), TOS's

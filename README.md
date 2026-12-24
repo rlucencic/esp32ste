@@ -23,11 +23,12 @@
   <img src="docs/images/setup.png" width="49%" alt="Setup screen: TOS and memory choice, WiFi, Bluetooth and floppy buttons">
   <img src="docs/images/gembench.png" width="49%" alt="GEMBench 6.31 at 8 MHz: 99% of a real STE">
   <br>
-  <img src="docs/images/gembench-16mhz.png" width="49%" alt="GEMBench 6.31 with the 68000 at 16 MHz: 189% of a real STE">
+  <img src="docs/images/gembench-megaste-16mhz.png" width="49%" alt="GEMBench 6.31 on the Mega STE at 16 MHz with its cache: 147% of a real STE">
   <br>
   <sub>GEMBench 6.31 against its reference STE (TOS 2.06, medium resolution, blitter on,
-  1 MB): 99% at 8 MHz, the 68000 and the blitter timed as on a real ST, and 189% at 16 MHz
-  (the Tab5 runs both in real time).</sub>
+  1 MB): 99% at 8 MHz, the 68000 and the blitter timed as on a real ST, and the Mega STE
+  at 16 MHz with its cache 147%, every test within 3% of the real Mega STE in GEMBench's
+  own reference sets.</sub>
 </p>
 
 esp32ste turns the Makerfabs MaTouch ESP32-S3 Parallel TFT with Touch 7", or an
@@ -76,7 +77,9 @@ all are built on the shared runtime
   16 MHz runs the CPU faster while the rest of the machine keeps the STE's
   timing: with its 16 KB cache, code and data it holds run at 16 MHz,
   while writes and what it misses wait for the 8 MHz bus, as on a real
-  one. The MaTouch has no time to spare for it and stays at 8 MHz
+  one (GEMBench within 3% of a real Mega STE's at 8 MHz and at 16 MHz,
+  with and without the cache). The MaTouch has no time to spare for it
+  and stays at 8 MHz
 - Real-time speed at 8 MHz: 100% on the Tab5, about 80–85% on the MaTouch
 - Low, medium and high resolution on one screen, like a multisync monitor;
   Set Preferences offers all three, and the last one is remembered
@@ -325,20 +328,23 @@ and the lessons learned along the way.
 ## Limitations
 
 - The M5Stack Tab5 port is new: GEMBench runs there in real time at 8 and
-  16 MHz, but sound, touch, Bluetooth and the Tab5 Keyboard have not been
+  16 MHz (16 MHz measured before the Mega STE's bus and cache timing,
+  which costs more time), but sound, touch, Bluetooth and the Tab5 Keyboard have not been
   tried on it by hand yet.
 - A `.STX` (Pasti) image takes written sectors (kept in a hidden file
   beside it) but can't be formatted.
 - No FPU or MIDI; of the Mega STE's own hardware only its control
   registers, its clock, its serial chip and its 16 MHz bus and cache. Its VME
   network card is sdlste's only (the boards have no network for it).
-  The serial chip's ports aren't connected to anything on the boards.
+  The serial ports (every model's Modem 1, the Mega STE's serial chip's
+  two) aren't connected to anything on the boards.
 - The Megas' clock is the machine's one clock (the keyboard's too): it
   follows the board's time, and a time set on the Mega stays set as long
   as the emulator runs.
 - On the MaTouch, about 50% of real speed on the high-resolution desktop
   and less in colour, so games and demos run slow there; it stays at
-  8 MHz. The Tab5 keeps 100% at 8 and 16 MHz.
+  8 MHz. The Tab5 keeps 100% at 8 MHz; at 16 MHz it did before the Mega
+  STE's bus and cache timing, not measured since.
 - The Mega STE's 16 MHz (Tab5) changes a program's timing as on a real
   one: games and demos that count on an 8 MHz 68000 can misbehave.
 - The ST model has the STE's video timing (its borders open as an STE's).

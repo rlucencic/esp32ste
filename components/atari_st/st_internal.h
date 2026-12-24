@@ -159,6 +159,8 @@ void st_line_length(int bus_cycles); /* the current line's length (the GLUE's de
 void st_want_cpu_speed(unsigned speed); /* from the next line (the Mega STE's $FF8E21) */
 void st_timer_b_due(void);          /* an MFP read: this line's Timer B step first if it came */
 int st_e_wait(int fixed);           /* a 6800-style access's wait: fixed, then to E's edge */
+void st_e_wait_own(int fixed);      /* the 16 MHz Mega STE's: in its own cycles, spent */
+int st_cpu_cycle_in_line(void);     /* (buspos.c) the CPU's own cycles into the line */
 bool st_supervisor(void);
 
 /* mem.c: ST memory access for the emulator itself (no side effects; writes
@@ -244,10 +246,8 @@ uint64_t mfp_next_event(void);          /* the next interrupt's underflow (bus t
 void mfp_timer_event(int timer);
 bool mfp_irq(void);
 int mfp_ack(void);
-#ifdef ST_TT
-void mfp_usart_hook(void (*out)(uint8_t byte));    /* the USART's bytes out (TT: Modem 1) */
+void mfp_usart_hook(void (*out)(uint8_t byte));    /* the USART's bytes out (Modem 1) */
 bool mfp_usart_receive(uint8_t byte);   /* one in; false: its queue full */
-#endif
 
 /* video.c */
 void video_reset(void);

@@ -182,7 +182,11 @@ void st_io_wait(uint32_t a)
         return;
     }
     if (in_range(a, 0xFFFC00, 0xFFFC07)) {
-        st_cpu_wait(st_e_wait(6));
+        if (st.megaste16) {
+            st_e_wait_own(6);               /* (the 16 MHz Mega STE's own E clock: st.c) */
+        } else {
+            st_cpu_wait(st_e_wait(6));
+        }
     } else if (in_range(a, 0xFF8800, 0xFF88FF)) {
         st_cpu_wait(1);
     } else if (in_range(a, 0xFFFA00, 0xFFFA3F) || in_range(a, 0xFF8604, 0xFF8605)) {
@@ -389,4 +393,50 @@ void st_io_write8(uint32_t a, uint8_t v)
         return;
     }
     st_bus_error(a, true);
+}
+
+/* ---- Modem 1 and the TT's Serial 1: the MFPs' USARTs (mfp.c) ---- */
+
+static void (*s_mfp_out)(int line, uint8_t byte);
+
+static void modem1_out(uint8_t byte)
+{
+    if (s_mfp_out) {
+        s_mfp_out(0, byte);
+    }
+}
+
+#ifdef ST_TT
+static void serial1_out(uint8_t byte)
+{
+    if (s_mfp_out) {
+        s_mfp_out(1, byte);
+    }
+}
+#endif
+
+void st_mfp_tx(void (*tx)(int line, uint8_t byte))
+{
+    s_mfp_out = tx;
+    mfp_usart_hook(modem1_out);
+#ifdef ST_TT
+    ttmfp_usart_hook(serial1_out);
+#endif
+}
+
+bool st_mfp_receive(int line, uint8_t byte)
+{
+#ifdef ST_TT
+    if (line == 1) {
+        return st.model == ST_MODEL_TT && ttmfp_usart_receive(byte);
+    }
+#endif
+    return line == 0 && mfp_usart_receive(byte);
+}
+
+/* (the ST's RS-232 receivers invert: an active line reads 0) */
+void st_modem1_carrier(bool on)
+{
+    mfp_set_gpip(1, !on);                   /* DCD */
+    mfp_set_gpip(2, !on);                   /* CTS */
 }

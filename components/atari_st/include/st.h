@@ -527,18 +527,21 @@ void st_tt_set_clock_offset(int64_t seconds);
 void st_scc_tx(void (*tx)(int channel, uint8_t byte));
 bool st_scc_receive(int channel, uint8_t byte);
 
-#ifdef ST_TT
-/* ---- The TT's MFP lines (0: Modem 1, the ST-MFP's USART; 1: Serial 1,
- * the TT-MFP's) ----
+/* ---- The MFPs' lines (0: Modem 1, the MFP's USART, every model's; 1:
+ * the TT's Serial 1, the TT-MFP's) ----
  *
  * As the SCC's: bytes out through tx as their last bit goes, in through
- * st_tt_mfp_receive() (false: its queue is full; they land at the line's
- * rate). st_tt_modem1_carrier() sets Modem 1's DCD and CTS inputs (GPIP 1
- * and 2): on while something is connected (Serial 1 has no such lines).
+ * st_mfp_receive() (false: its queue is full, or no such line; they land
+ * at the line's rate). st_modem1_carrier() sets Modem 1's DCD and CTS
+ * inputs (GPIP 1 and 2): on while something is connected (Serial 1 has
+ * no such lines). They were the TT builds' alone, st_tt_mfp_*() and
+ * st_tt_modem1_carrier(), until 2026-12-24
  */
-void st_tt_mfp_tx(void (*tx)(int line, uint8_t byte));
-bool st_tt_mfp_receive(int line, uint8_t byte);
-void st_tt_modem1_carrier(bool on);
+void st_mfp_tx(void (*tx)(int line, uint8_t byte));
+bool st_mfp_receive(int line, uint8_t byte);
+void st_modem1_carrier(bool on);
+
+#ifdef ST_TT
 /* MIDI (the ACIA at $FFFC04, 31250 baud: a byte each 320 us either way):
  * st_tt_midi_tx() gives what the machine sends (each byte as its last bit
  * goes), st_tt_midi_receive() queues one for it (false: its queue is full;
