@@ -162,26 +162,37 @@ void m68k_host_halted(void)
 
 void st_update_irq(void)
 {
+    /* The Mega STE's SCU passes a request on while its masks have the
+     * level's bit (io.c): the system mask ($FF8E01) 1 the software
+     * interrupt, 2 HBL, 4 VBL; the VME mask ($FF8E0D) 5 the SCC, 6 the
+     * MFP. Every other model's masks all open
+     */
+    bool megaste = st.model == ST_MODEL_MEGA_STE;
+    uint8_t sys = megaste ? st.scu[0] : 0xFF, vme = megaste ? st.scu[6] : 0xFF;
+    bool megaste_scc = megaste && (vme & 0x20) && scc_irq();
+    bool soft = st.scu_soft && (sys & 0x02);
 #ifdef ST_TT
     bool tt = st.model == ST_MODEL_TT;
-    bool mfp_level = mfp_irq() || (tt && ttmfp_irq()) ||   /* (both MFPs at 6) */
+    bool mfp_level = (mfp_irq() && (vme & 0x40)) || (tt && ttmfp_irq()) ||   /* (both MFPs at 6) */
                      (ST_FALCON() && falcon_dsp_irq());   /* (the Falcon's DSP at 6 too) */
     /* The TT's SCU passes VBL and HBL on only while its system interrupt
      * mask has their levels' bits, 4 and 2 (TOS 3.06 writes $14; UniSoft's
      * System V kernel $EA, and has no VBL handler: "unexpected kernel trap")
      */
-    bool vbl = st.vbl_pending && (!tt || tt_scu_sys_mask(4));
-    bool hbl = st.hbl_pending && (!tt || tt_scu_sys_mask(2));
+    bool vbl = st.vbl_pending && (!tt || tt_scu_sys_mask(4)) && (sys & 0x10);
+    bool hbl = st.hbl_pending && (!tt || tt_scu_sys_mask(2)) && (sys & 0x04);
     int level = mfp_level ? ST_IRQ_MFP :
-                ST_030() && (scc_irq() || (tt && tt_vme_irq())) ? ST_IRQ_SCC :   /* (the SCC at 5; the TT's
-                                                                 VME card's IRQ 5) */
+                (ST_030() && (scc_irq() || (tt && tt_vme_irq()))) || megaste_scc ? ST_IRQ_SCC :
+                                                                /* (the SCC at 5; the TT's VME card's IRQ 5) */
                 vbl ? ST_IRQ_VBL :
-                hbl ? ST_IRQ_HBL : 0;
+                hbl ? ST_IRQ_HBL :
+                soft ? ST_IRQ_SOFT : 0;
 #else
-    int level = mfp_irq() ? ST_IRQ_MFP :
-                st.model == ST_MODEL_MEGA_STE && scc_irq() ? ST_IRQ_SCC :   /* (the Mega STE's SCC at 5) */
-                st.vbl_pending ? ST_IRQ_VBL :
-                st.hbl_pending ? ST_IRQ_HBL : 0;
+    int level = mfp_irq() && (vme & 0x40) ? ST_IRQ_MFP :
+                megaste_scc ? ST_IRQ_SCC :                  /* (the Mega STE's SCC at 5) */
+                st.vbl_pending && (sys & 0x10) ? ST_IRQ_VBL :
+                st.hbl_pending && (sys & 0x04) ? ST_IRQ_HBL :
+                soft ? ST_IRQ_SOFT : 0;
 #endif
     if (level != st.irq_level) {
         bool raised = level > st.irq_level;
@@ -320,6 +331,9 @@ static int int_ack(int level)
             st.hbl_acked_next = true;
         }
         st_cpu_wait(vpa_ack_wait());
+        break;
+    case ST_IRQ_SOFT:
+        st_cpu_wait(vpa_ack_wait());        /* (the SCU's: autovectored, the request held) */
         break;
     case ST_IRQ_SCC: {
 #ifdef ST_TT
@@ -961,4 +975,7 @@ void st_get_status(st_status_t *status)
     status->mmu_config = st.mmu_config;
     status->rom_base = st.rom_base;
     status->rom_size = st.rom_size;
+    bool megaste = st.model == ST_MODEL_MEGA_STE;
+    status->scu_sys_mask = megaste ? st.scu[0] : 0xFF;
+    status->scu_vme_mask = megaste ? st.scu[6] : 0xFF;
 }

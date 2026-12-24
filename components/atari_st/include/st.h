@@ -178,6 +178,8 @@ typedef struct {
     uint8_t mmu_config;     /* $FF8001: bank 0 in bits 3-2, bank 1 in 1-0 */
     uint32_t rom_base;      /* TOS: $FC0000 (192 KB) or $E00000 (256 KB) */
     uint32_t rom_size;
+    uint8_t scu_sys_mask;   /* the Mega STE's SCU masks ($FF8E01: 2 HBL, 4 VBL; $FF8E0D: 5 the */
+    uint8_t scu_vme_mask;   /* SCC, 6 the MFP); $FF, all open, on the other models */
 } st_status_t;
 
 /* Set up the machine and cold-reset it. False if the TOS image is unusable. */

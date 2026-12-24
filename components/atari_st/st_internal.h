@@ -35,7 +35,9 @@ bool ahdi_partition_space(const diskspace_disk_t *disk, uint64_t base, uint64_t 
 #define ST_MFP_HZ           2457600
 #define ST_OP_SYNC_CLOCK    0x000F      /* native call from the TOS timer */
 
-/* Interrupt levels from the GLUE */
+/* Interrupt levels from the GLUE (and the Mega STE's SCU: its software
+ * interrupt at 1) */
+#define ST_IRQ_SOFT         1
 #define ST_IRQ_HBL          2
 #define ST_IRQ_VBL          4
 #define ST_IRQ_MFP          6
@@ -99,6 +101,7 @@ typedef struct {
     st_model_t model;
     uint8_t megaste_ctrl;           /* the Mega STE's $FF8E21: bit 1 16 MHz, bit 0 the cache */
     uint8_t scu[8];                 /* the Mega STE's SCU, $FF8E01-$FF8E0F (odd bytes) */
+    bool scu_soft;                  /* its software interrupt requested ($FF8E05 bit 0) */
     int start_resolution;
     uint32_t rez_report_pc;         /* native calls in the patched AES routine */
     uint32_t rez_adjust_pc;

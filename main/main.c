@@ -866,8 +866,21 @@ static void status_rows(emu_json_t *j)
     st_mfp_status_t m;
     st_get_mfp_status(&m);
     unsigned ipl = (s.sr >> 8) & 7;
-    n = snprintf(text, sizeof(text), "Mask %u (%s); MFP:", ipl,
-                 ipl < 2 ? "HBL, VBL, MFP on" : ipl < 4 ? "VBL, MFP on" : ipl < 6 ? "MFP on" : "all off");
+    /* What passes the 68000's mask and (the Mega STE's) the SCU's */
+    bool scc = model == ST_MODEL_MEGA_STE;
+    bool on_hbl = ipl < 2 && (s.scu_sys_mask & 0x04), on_vbl = ipl < 4 && (s.scu_sys_mask & 0x10);
+    bool on_scc = scc && ipl < 5 && (s.scu_vme_mask & 0x20), on_mfp = ipl < 6 && (s.scu_vme_mask & 0x40);
+    char scu[40] = "", on[32] = "";
+    if (scc) {
+        snprintf(scu, sizeof(scu), ", the SCU's $%02X and $%02X", s.scu_sys_mask, s.scu_vme_mask);
+    }
+    const char *names[4] = { on_hbl ? "HBL" : NULL, on_vbl ? "VBL" : NULL, on_scc ? "SCC" : NULL, on_mfp ? "MFP" : NULL };
+    for (int i = 0, k = 0; i < 4; i++) {
+        if (names[i]) {
+            k += snprintf(on + k, sizeof(on) - k, "%s%s", k ? ", " : "", names[i]);
+        }
+    }
+    n = snprintf(text, sizeof(text), "Mask %u%s (%s%s); MFP:", ipl, scu, on, on[0] ? " on" : "all off");
     int listed = 0;
     for (int ch = 0; ch < 16 && n < sizeof(text); ch++) {
         if (!(m.enabled & (1u << ch))) {

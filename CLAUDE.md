@@ -220,7 +220,29 @@ have it):
   host's RAM dumps, the STE's $00010000) and never write $FF8E21: it starts
   at 16 MHz with the cache (the user's call; Hatari starts it at 8 MHz).
   The RP5C15 clock (below, since 2026-12-24) and the SCC (below). Not
-  there: VME, an FPU, the cache's timing, the SCU's interrupt masks.
+  there: VME, an FPU, the cache's timing.
+- **The Mega STE's SCU masks** (`io.c`, `st_update_irq()`, 2026-12-24,
+  Hatari's SCU and the TT030 Hardware Reference Manual): the system mask
+  ($FF8E01) passes the software interrupt (bit 1: $FF8E05 bit 0, level 1,
+  autovectored, held until written 0), HBL (2) and VBL (4); the VME mask
+  ($FF8E0D) the SCC (5) and the MFP (6), which are wired through the VME
+  bus's lines. Both 0 after a reset; TOS 2.05 and 2.06 write $14 and $60
+  before they rely on an interrupt. The states read the requests before
+  the masks ($FF8E03: 1 software, 2 HBL, 4 VBL; $FF8E0F: 5 the SCC, 6 the
+  MFP). Reading or writing the system mask clears its pending requests
+  (Hatari's); the MFP's and the SCC's are lines, held while their chips
+  hold them (Hatari clears its latch for those too). Other models' masks
+  all open (`st_status_t`'s `scu_*_mask` $FF): their paths as before. The
+  status page's Interrupts row shows what passes both masks ("Mask 3, the
+  SCU's $14 and $60 (VBL, SCC, MFP on)"). Checked with the scratch
+  `scu_test.c` (TOS 2.06 and 2.05: the CPU taken over at frame 900): the
+  system mask 0 for 40 ticks of `_hz_200`, no VBL (`_frclock` still, VBL
+  pending in $FF8E03); the VME mask 0 for 8 VBLs, `_hz_200` still (the
+  MFP's request in $FF8E0F); both open, 26 ticks in 8 VBLs (60 Hz); the
+  software interrupt taken once with bit 1, not without. The Mega STE's
+  pictures, PC, `_hz_200` and `_vbclock` at frame 1500 as before (with and
+  without a hard disk), the SCC and clock tests pass, the TT's and the
+  Falcon's pictures and end states the same.
 - **The SCC** (`scc.c`, 2026-12-24, the Mega STE's; the TT's and the
   Falcon's moved there from `tt.c`, which keeps the TT's DMA controller
   for channel A): esp32emu's Z8530 at $FF8C80-$FF8C87 (odd bytes, A's
@@ -2766,8 +2788,10 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
 
 ## Open items
 
-- The models (2026-12-16): the Mega STE's VME bus, FPU socket, cache
-  timing and SCU interrupt masks; the ST builds' MFP USART (Modem 1: the
+- The models (2026-12-16): the Mega STE's VME bus, FPU socket and cache
+  timing; the TT's SCU VME mask for the MFPs and the SCC (Hatari gates
+  them, as the Mega STE's now; the TT passes them whatever the mask, and
+  TOS 3.06, System V and NetBSD run so); the ST builds' MFP USART (Modem 1: the
   TT builds' alone, the ST's objects kept as they were); the Falcon's
   BIOS and its SCC (TOS 4.04 sent nothing through Bconout(7) and stalled
   in Bconout(6) in the SCC harness: device numbers or a handshake line); the ST's own video timing (an

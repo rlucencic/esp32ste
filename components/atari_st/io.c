@@ -20,15 +20,31 @@ static bool in_range(uint32_t a, uint32_t start, uint32_t end)
  * $FF8E01 system interrupt mask, $FF8E03 system interrupt state (read
  * only), $FF8E05 system interrupter, $FF8E07 VME interrupter, $FF8E09 and
  * $FF8E0B general purpose registers 1 and 2, $FF8E0D VME interrupt mask,
- * $FF8E0F VME interrupt state (read only): kept, their masks not applied
- * (TOS 2.0x enables what it uses: $14 HBL and VBL, $60 the MFP and the
- * SCC). TOS 2.0x tells a Mega STE by $FF8E09 answering, and crashes unless
- * it reads 1 (Hatari's SCU_Reset). $FF8E20, $FF8E22 and $FF8E23 answer
- * without a register; the rest of $FF8E00-$FF8E3F faults
+ * $FF8E0F VME interrupt state (read only). The masks gate the CPU's
+ * interrupts (st_update_irq(), since 2026-12-24, Hatari's SCU and the
+ * TT030 Hardware Reference Manual): the system mask's bit 1 the software
+ * interrupt ($FF8E05 bit 0, level 1, autovectored), 2 HBL, 4 VBL; the
+ * VME mask's 5 the SCC and 6 the MFP, wired through the VME bus's lines.
+ * Both are 0 after a reset; TOS 2.0x writes $14 and $60. The states read
+ * the requests before the masks (system: 1 software, 2 HBL, 4 VBL; VME: 5
+ * the SCC, 6 the MFP), and reading or writing the system mask clears its
+ * pending requests (HBL, VBL, the software one: Hatari's; the MFP's and
+ * the SCC's are lines, held while their chips hold them). $FF8E07 (a VME
+ * level 3 request) is kept, no VME bus behind it. TOS 2.0x tells a Mega
+ * STE by $FF8E09 answering, and crashes unless it reads 1 (Hatari's
+ * SCU_Reset). $FF8E20, $FF8E22 and $FF8E23 answer without a register; the
+ * rest of $FF8E00-$FF8E3F faults
  */
+#define SCU_SYS_MASK    0                   /* (st.scu's indexes) */
+#define SCU_SYS_STATE   1
+#define SCU_SOFT        2
+#define SCU_VME_MASK    6
+#define SCU_VME_STATE   7
+
 void st_megaste_reset(void)
 {
     memset(st.scu, 0, sizeof(st.scu));
+    st.scu_soft = false;
     st.scu[(0xFF8E09 - 0xFF8E01) >> 1] = 0x01;
     st.megaste_ctrl = 0;
     if (st.model == ST_MODEL_MEGA_STE) {
@@ -39,6 +55,15 @@ void st_megaste_reset(void)
         st.megaste_ctrl = 0x03;
         st_want_cpu_speed(2 * ST_CPU_SPEED_8MHZ);
     }
+}
+
+/* Reading or writing the system mask: its pending requests gone */
+static void scu_clear_requests(void)
+{
+    st.vbl_pending = false;
+    st.hbl_pending = false;
+    st.scu_soft = false;
+    st_update_irq();
 }
 
 /* $FF8E21: bit 1 16 MHz, bit 0 the cache (cleared at 8 MHz: $FD reads
@@ -61,7 +86,17 @@ static bool megaste_read(uint32_t a, uint8_t *v)
         return true;
     }
     if ((a & 1) && a <= 0xFF8E0F) {
-        *v = a == 0xFF8E03 || a == 0xFF8E0F ? 0x00 : st.scu[(a - 0xFF8E01) >> 1];
+        int r = (a - 0xFF8E01) >> 1;
+        if (r == SCU_SYS_STATE) {
+            *v = (st.scu_soft ? 0x02 : 0) | (st.hbl_pending ? 0x04 : 0) | (st.vbl_pending ? 0x10 : 0);
+        } else if (r == SCU_VME_STATE) {
+            *v = (scc_irq() ? 0x20 : 0) | (mfp_irq() ? 0x40 : 0);
+        } else {
+            *v = st.scu[r];
+            if (r == SCU_SYS_MASK) {
+                scu_clear_requests();
+            }
+        }
         return true;
     }
     if (a == 0xFF8E20 || a == 0xFF8E22 || a == 0xFF8E23) {
@@ -78,9 +113,16 @@ static bool megaste_write(uint32_t a, uint8_t v)
         return true;
     }
     if ((a & 1) && a <= 0xFF8E0F) {
-        if (a != 0xFF8E03 && a != 0xFF8E0F) {
-            st.scu[(a - 0xFF8E01) >> 1] = v;
+        int r = (a - 0xFF8E01) >> 1;
+        if (r != SCU_SYS_STATE && r != SCU_VME_STATE) {
+            st.scu[r] = v;
         }
+        if (r == SCU_SYS_MASK) {
+            scu_clear_requests();
+        } else if (r == SCU_SOFT) {
+            st.scu_soft = v & 1;
+        }
+        st_update_irq();
         return true;
     }
     return a == 0xFF8E20 || a == 0xFF8E22 || a == 0xFF8E23;
