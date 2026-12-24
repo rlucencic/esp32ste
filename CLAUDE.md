@@ -577,12 +577,23 @@ original code, not a rewritten one.
   `exec mwm` never runs), its root menu's New Window an xterm that runs
   `uname -a`, telnet in beside it; in sdltt too (its Monitor row).
   NetBSD finds the card (le0) and takes 192.0.2.15 by DHCP (ping,
-  ntpdate); its X (XFree86 3.3.6a's XF68_FBDev, no XF86Config) on the
-  monochrome monitor: `startx` gives twm, xclock and the xterms, which
-  run what's typed. On the multisync monitor it boots in ST High and X
-  takes TT Medium (`iplan2p4`) and dies of signal 11, a NULL read in its
-  own code (`cmpl (a0),d0`, a0 a NULL field at offset 100 of one of its
-  structures; stripped, no names): not looked into further. The site's "ultimate +
+  ntpdate); its X (XFree86 3.3.6a's XF68_FBDev, NetBSD's own fbdev
+  server on `/dev/viewNN`, `fbdev_netbsd.c` in NetBSD's xsrc;
+  `/usr/X11R6/lib/X11/XF86Config`) on the monochrome monitor: `startx`
+  gives twm, xclock and the xterms, which run what's typed. On the
+  multisync monitor (the console in ST High) the image's XF86Config
+  fails it, as it would on a real TT (2026-12-24): its Display
+  subsection is `Depth 1` with "1280x960" first, the kernel has no TT
+  High on a colour monitor and gives the nearest size, TT Medium
+  (640x480, 4 planes), and the server starts its iplan2p4 code with
+  depth 1's pixmap formats alone. `iplInitVisuals()` then finds no
+  visual (`xalloc(0)` is NULL), `fbdev_netbsd.c` ignores the failed
+  screen init, and `iplCreateDefColormap()` reads the NULL visuals list:
+  signal 11 at `cmpl (a0),d0`, `a0` the ScreenRec's `visuals` (offset
+  100). With `Depth 4` and `Modes "640x480"` in that subsection (the
+  file's commented-out ones have them) X runs on the multisync monitor:
+  twm, xclock and xterms in TT Medium's colours, typing in the xterm,
+  `xdpyinfo` 640x480, 4 planes, PseudoColor by default. The site's "ultimate +
   SP1" System V image (gcc 3.3.6, X11 applications) boots to its login and
   root's shell runs. Its kernel is made for a NetUSBee (no `la`), so with
   the card its first boot rebuilds it once ("No driver for LA board 0 at
