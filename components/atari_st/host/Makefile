@@ -3,9 +3,10 @@ ROOT      := ../../..
 MUSASHI   := ../../../../esp32emu/components/musashi
 EMUDBG    := ../../../../esp32emu/components/emudbg
 DISKSPACE := ../../../../esp32emu/components/diskspace
+Z8530     := ../../../../esp32emu/components/z8530
 ST        := ..
 BUILD     := build
-CFLAGS    := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_PREFETCH -DM68K_BUS_SLOTS -DM68K_DIVIDE_TIMING -DM68K_FAULT_ADDRESS -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include
+CFLAGS    := -O2 -g -Wall -DM68K_INSTRUCTION_HOOK=2 -DM68K_PREFETCH -DM68K_BUS_SLOTS -DM68K_DIVIDE_TIMING -DM68K_FAULT_ADDRESS -I$(ST)/include -I$(ST) -I$(MUSASHI) -I$(MUSASHI)/musashi -I$(MUSASHI)/generated -I$(EMUDBG)/include -I$(DISKSPACE)/include -I$(Z8530)/include
 TOS       ?= $(ROOT)/roms/tos162.img
 FRAMES    ?= 600
 RAM_KB    ?= 1024
@@ -19,12 +20,12 @@ ST_OBJS   := $(patsubst $(ST)/%.c,$(BUILD)/st/%.o,$(ST_SRCS))
 M68K_OBJS := $(patsubst $(MUSASHI)/%.c,$(BUILD)/m68k/%.o,$(M68K_SRCS)) \
              $(BUILD)/emudbg.o $(BUILD)/emudbg_posix.o
 DS_OBJS   := $(BUILD)/diskspace_fat.o
+CHIP_OBJS := $(BUILD)/z8530.o           # (the Mega STE's SCC: scc.c)
 
 # The TT030 (ST_TT, a 68030: sdltt's build): build-tt/tt_host <tos306.img> ...,
 # its own objects (no 68000 bus slots, prefetch or fault address there)
 TT_BUILD  := build-tt
 SCSI      := ../../../../esp32emu/components/scsi
-Z8530     := ../../../../esp32emu/components/z8530
 DSP56K    := ../../../../esp32emu/components/dsp56k
 AM7990    := ../../../../esp32emu/components/am7990
 USERNET   := ../../../../esp32emu/components/usernet
@@ -85,10 +86,14 @@ run: $(BUILD)/st_host
 	./$(BUILD)/st_host $(TOS) $(FRAMES) $(BUILD)/screen.ppm $(RAM_KB) $(MONITOR)
 	sips -s format png $(BUILD)/screen.ppm --out $(BUILD)/screen.png >/dev/null
 
-$(BUILD)/st_host: host_main.c $(ST_OBJS) $(M68K_OBJS) $(DS_OBJS)
+$(BUILD)/st_host: host_main.c $(ST_OBJS) $(M68K_OBJS) $(DS_OBJS) $(CHIP_OBJS)
 	$(CC) $(CFLAGS) $^ -lm -lpthread -o $@
 
-$(BUILD)/st/%.o: $(ST)/%.c $(wildcard $(ST)/*.h $(ST)/include/*.h)
+$(BUILD)/st/%.o: $(ST)/%.c $(wildcard $(ST)/*.h $(ST)/include/*.h) $(Z8530)/include/z8530.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/z8530.o: $(Z8530)/z8530.c $(Z8530)/include/z8530.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -129,7 +134,7 @@ test: $(BUILD)/blit_test $(BUILD)/msa_test $(BUILD)/stx_test
 TOS_IMAGES ?= $(ROOT)/roms/tos162.img $(ROOT)/roms/tos206.img
 AHDI       ?= $(ROOT)/roms/ahdi.img
 
-$(BUILD)/clock_test: clock_test.c $(ST_OBJS) $(M68K_OBJS) $(DS_OBJS)
+$(BUILD)/clock_test: clock_test.c $(ST_OBJS) $(M68K_OBJS) $(DS_OBJS) $(CHIP_OBJS)
 	$(CC) $(CFLAGS) $^ -lm -lpthread -Wl,--wrap=time -Wl,--wrap=clock_gettime -o $@
 
 clock-test: $(BUILD)/clock_test

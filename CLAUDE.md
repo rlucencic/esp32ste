@@ -219,9 +219,30 @@ have it):
   answering. TOS 2.05 and 2.06 find it by $FF8E09 (`_MCH` $00010010 in the
   host's RAM dumps, the STE's $00010000) and never write $FF8E21: it starts
   at 16 MHz with the cache (the user's call; Hatari starts it at 8 MHz).
-  The RP5C15 clock (below, since 2026-12-24). Not there: the SCC (TOS
-  probes $FF8C83 and goes on), VME, an FPU, the cache's timing, the SCU's
-  interrupt masks.
+  The RP5C15 clock (below, since 2026-12-24) and the SCC (below). Not
+  there: VME, an FPU, the cache's timing, the SCU's interrupt masks.
+- **The SCC** (`scc.c`, 2026-12-24, the Mega STE's; the TT's and the
+  Falcon's moved there from `tt.c`, which keeps the TT's DMA controller
+  for channel A): esp32emu's Z8530 at $FF8C80-$FF8C87 (odd bytes, A's
+  control and data, then B's; the even bytes $FF), PCLK 8 MHz, the RTxC
+  pins 3.672 MHz (both channels' in the Mega STE and the Falcon, Hatari's
+  notes; the TT's B has the TT-MFP's Timer C there, not followed), the
+  CPU's level 5, vectored (`scc_ack()`); A Serial 2 / LAN, B Modem 2.
+  `st_scc_tx()` and `st_scc_receive()` (st.h, every build: they were
+  `st_tt_scc_*`). TOS 2.0x probed $FF8C83 and took the bus error before
+  (one bus error fewer at boot now). Checked with a host harness that
+  takes the CPU over at frame 900 and calls the BIOS (the scratch
+  `scc_test.c`): TOS 2.06 and 2.05 on the Mega STE sent "Hi" on device 7
+  (Modem 2, SCC B) and "A" on device 8 (Serial 2, SCC A) and read "ok"
+  typed into SCC B through its interrupts; the TT the same (device 9 its
+  Serial 2) before and after the move; sdlste's TCP lines (its CLAUDE.md)
+  echoed through an AUTO program on both. The pictures at frame 1500 of
+  every model, with and without a hard disk image, byte for byte as
+  before; sdlemu's smoke tests pass. The z8530 component is in internal
+  RAM on the boards (its linker fragment, for esp32sun's console): 3.4 KB
+  on the MaTouch, 3.9 KB on the Tab5. The Falcon's TOS 4.04 sent nothing
+  through Bconout(7) and stalled in Bconout(6) in the harness, before the
+  move too (an open item).
 - **Mega ST** (2026-12-24): the ST's chips (`ST_ST_CHIPS()`: the ST's
   video, palette, no DMA sound or joypad ports) with the blitter (TOS
   1.02's and 1.04's Options menu: Blitter, ticked) and the RP5C15; TOS
@@ -357,7 +378,7 @@ original code, not a rewritten one.
   synced each line; its interrupt the 68030's level 5, between the MFPs'
   6 and the VBL's 4, vectored: `z8530_vector()` in the acknowledge, the
   autovector if WR9 says no vector; its lines the front end's,
-  `st_tt_scc_tx()` and `st_tt_scc_receive()`; checked with an AUTO probe:
+  `st_scc_tx()` and `st_scc_receive()` (scc.c since 2026-12-24); checked with an AUTO probe:
   TOS's BIOS sent "Hi" on device 7, Modem 2 = SCC B, and "A" on 9, Serial
   2 = SCC A, and took "ok" typed into SCC B through its receive
   interrupts; the host's `ST_SCC_IN=<channel>:<frame>:<text>` types,
@@ -2745,8 +2766,11 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
 
 ## Open items
 
-- The models (2026-12-16): the Mega STE's SCC, VME bus, FPU socket,
-  cache timing and SCU interrupt masks; the ST's own video timing (an
+- The models (2026-12-16): the Mega STE's VME bus, FPU socket, cache
+  timing and SCU interrupt masks; the ST builds' MFP USART (Modem 1: the
+  TT builds' alone, the ST's objects kept as they were); the Falcon's
+  BIOS and its SCC (TOS 4.04 sent nothing through Bconout(7) and stalled
+  in Bconout(6) in the SCC harness: device numbers or a handshake line); the ST's own video timing (an
   STE's here); sdlste's TT and Falcon (its TODO.md).
 
 - A Pasti image's titles at real speed only (a TOS-loaded
@@ -2769,7 +2793,9 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
   counter's accesses still take an
   instruction's first data access (`st_access_cycle_in_line()`), right
   for the `move.b Dn,(An)` and `move.b (An),...` forms demos use.
-- No FPU, no MIDI; of the Mega STE's own only the SCU, $FF8E21 and the clock.
+- No FPU, no MIDI; of the Mega STE's own only the SCU, $FF8E21, the clock
+  and the SCC (on the boards its lines lead nowhere: sdlste has them on
+  TCP ports).
 - ACSI images on the boards: up to 2 GB - 512 bytes (4194303 sectors,
   "2047 MB"; `off_t` has 32 bits there), larger ones refused ("ACSI's
   2 GB" above); the host build takes up to 2^32 sectors.

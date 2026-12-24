@@ -202,6 +202,12 @@ bool st_io_byte_read_faults(uint32_t address);  /* a byte read there a bus error
  */
 #define ST_ST_CHIPS()   (st.model == ST_MODEL_ST || st.model == ST_MODEL_MEGA_ST)
 #define ST_MEGA()       (st.model == ST_MODEL_MEGA_ST || st.model == ST_MODEL_MEGA_STE)
+/* The machines with an SCC (scc.c): the Mega STE, the TT and the Falcon */
+#ifdef ST_TT
+#define ST_SCC()        (st.model == ST_MODEL_MEGA_STE || st.model >= ST_MODEL_TT)
+#else
+#define ST_SCC()        (st.model == ST_MODEL_MEGA_STE)
+#endif
 
 /* mega_rtc.c: the Mega ST's and Mega STE's RP5C15, $FFFC21-$FFFC3F */
 void mega_rtc_init(void);           /* power-on: 24 hours, running */
@@ -209,6 +215,16 @@ void mega_rtc_reset(void);
 void mega_rtc_frame(void);          /* each frame's end: written digits settle */
 uint8_t mega_rtc_read(uint32_t address);
 void mega_rtc_write(uint32_t address, uint8_t value);
+
+/* scc.c: the SCC (esp32emu's Z8530) at $FF8C80-$FF8C87, level 5 (ST_SCC()
+ * machines; scc_chip(), a z8530_t *, declared where z8530.h is: tt.c) */
+#define ST_IRQ_SCC          5
+void scc_reset(void);
+void scc_line(uint64_t bus_now);            /* each line: its characters' times */
+bool scc_irq(void);
+int scc_ack(void);                          /* the vector, -1: the autovector */
+uint8_t scc_read(uint32_t address);
+void scc_write(uint32_t address, uint8_t value);
 void st_count_accesses(bool on);    /* mem.c: every 68000 access through blitter_cpu_access() */
 
 /* mfp.c */
@@ -432,12 +448,9 @@ time_t tt_rtc_now(void);                    /* the clock's time: the TT's wall c
 #endif
 
 #ifdef ST_TT
-/* tt.c's SCC (esp32emu's Z8530): level 5 */
-#define ST_IRQ_SCC          5
-void tt_scc_reset(void);
-void tt_scc_line(uint64_t bus_now);
-bool tt_scc_irq(void);
-int tt_scc_ack(void);                       /* the vector, -1: the autovector */
+/* tt.c: the SCC's DMA controller (the TT's) */
+void tt_scc_dma_reset(void);
+void tt_scc_dma_line(uint64_t bus_now);
 bool tt_scu_vme_mask(int level);            /* the SCU's VME interrupt mask ($FF8E0D) lets the level through */
 bool tt_scu_sys_mask(int level);            /* its system interrupt mask ($FF8E01) has the level's bit */
 /* tt_vme.c: the VME bus and its LAN card ($FE000000-$FEFFFFFF; false:

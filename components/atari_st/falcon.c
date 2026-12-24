@@ -592,7 +592,8 @@ bool falcon_io_read8(uint32_t a, uint8_t *v)
         return true;
     }
     if (a >= 0xFF8C80 && a <= 0xFF8C87) {
-        return tt_io_read8(a, v);           /* (the SCC: tt.c's) */
+        *v = scc_read(a);                   /* (the SCC: scc.c) */
+        return true;
     }
     if (a == 0xFF9200) {
         *v = 0xBF;                          /* the switches: the AJAX floppy controller, DMA sound */
@@ -637,7 +638,8 @@ bool falcon_io_write8(uint32_t a, uint8_t v)
         return true;
     }
     if (a >= 0xFF8C80 && a <= 0xFF8C87) {
-        return tt_io_write8(a, v);
+        scc_write(a, v);
+        return true;
     }
     if (a >= 0xFFA200 && a <= 0xFFA207) {
         falcon_dsp_write(a, v);

@@ -70,7 +70,8 @@ all are built on the shared runtime
   - **STE**: TOS 1.62 or 2.06, 512 KB, 1 MB or 4 MB
   - **Mega STE**: TOS 2.05 or 2.06, 1, 2 or 4 MB; its 68000 at **16 MHz**
     (8 MHz when a program asks for it through its control register); the
-    battery clock too
+    battery clock too, and its second serial chip (two more serial ports
+    for TOS and programs, with nothing connected on the boards)
 - 68000 ([Musashi](https://github.com/kstenerud/Musashi) core) at **8 MHz**. The Mega STE's
   16 MHz runs the CPU faster while the rest of the machine keeps the STE's
   timing. The MaTouch has no time to spare for it and stays at 8 MHz
@@ -327,7 +328,8 @@ and the lessons learned along the way.
 - A `.STX` (Pasti) image takes written sectors (kept in a hidden file
   beside it) but can't be formatted.
 - No FPU or MIDI; of the Mega STE's own hardware only its control
-  registers and its clock (no second serial port, VME bus or cache timing).
+  registers, its clock and its serial chip (no VME bus or cache timing).
+  The serial chip's ports aren't connected to anything on the boards.
 - The Megas' clock is the machine's one clock (the keyboard's too): it
   follows the board's time, and a time set on the Mega stays set as long
   as the emulator runs.

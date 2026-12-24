@@ -456,13 +456,17 @@ static void drain_audio(void)
 enum { SLIP_NONE, SLIP_MFP, SLIP_SCC };
 static usernet_t *s_slip;
 static int s_slip_kind, s_slip_channel;
+#endif
 
+/* The SCC's (the Mega STE's, the TT's, the Falcon's) */
 static void scc_out(int channel, uint8_t byte)
 {
+#ifdef ST_TT
     if (s_slip && s_slip_kind == SLIP_SCC && channel == s_slip_channel) {
         usernet_slip_from_guest(s_slip, byte);
         return;
     }
+#endif
     printf("SCC %c out: $%02x '%c'\n", channel ? 'B' : 'A', byte, byte >= 32 && byte < 127 ? byte : '.');
 }
 
@@ -480,12 +484,13 @@ static void scc_in(uint32_t frame)
     }
     if (channel >= 0 && frame == at && text) {
         for (const char *p = text; *p; p++) {
-            st_tt_scc_receive(channel, (uint8_t)*p);
+            st_scc_receive(channel, (uint8_t)*p);
         }
         text = NULL;
     }
 }
 
+#ifdef ST_TT
 static void mfp_out(int line, uint8_t byte)
 {
     extern uint64_t st_bus_now(void);       /* (the core's: when the last bit went) */
@@ -626,7 +631,7 @@ static void net_frame(uint32_t frame)
         usernet_poll(s_slip, frame * 20u);
         while ((b = usernet_slip_peek(s_slip)) >= 0 &&
                (s_slip_kind == SLIP_MFP ? st_tt_mfp_receive(s_slip_channel, (uint8_t)b)
-                                        : st_tt_scc_receive(s_slip_channel, (uint8_t)b))) {
+                                        : st_scc_receive(s_slip_channel, (uint8_t)b))) {
             usernet_slip_pop(s_slip);
         }
         if (s_slip_kind == SLIP_MFP && s_slip_channel == 0) {
@@ -729,6 +734,10 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    /* The SCC's lines: what the machine sends printed; ST_SCC_IN=<channel
+     * 0 A, 1 B>:<frame>:<text> typed into one at that frame
+     */
+    st_scc_tx(scc_out);
 #ifdef ST_TT
     /* ST_NEWHD=<path>:<MB>: a new bootable AHDI disk from roms/ahdi.img (or
      * ST_AHDI=<template>); ST_SCSI0..6=<image>: the TT's SCSI disks
@@ -747,10 +756,6 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    /* The SCC's lines: what the TT sends printed; ST_SCC_IN=<channel 0 A,
-     * 1 B>:<frame>:<text> typed into one at that frame
-     */
-    st_tt_scc_tx(scc_out);
     /* The MFPs' lines likewise: ST_MFP_IN=<line 0 Modem 1, 1 Serial 1>:
      * <frame>:<text>; ST_MODEM1_CARRIER=1 sets Modem 1's DCD and CTS
      */
@@ -906,8 +911,8 @@ int main(int argc, char **argv)
             st_ikbd_key(0x39, false);
         }
         run_script(i);
-#ifdef ST_TT
         scc_in((uint32_t)i);
+#ifdef ST_TT
         mfp_in((uint32_t)i);
         net_frame((uint32_t)i);
         if (getenv("ST_MODEM1_CARRIER")) {

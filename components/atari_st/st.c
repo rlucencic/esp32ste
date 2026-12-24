@@ -173,12 +173,13 @@ void st_update_irq(void)
     bool vbl = st.vbl_pending && (!tt || tt_scu_sys_mask(4));
     bool hbl = st.hbl_pending && (!tt || tt_scu_sys_mask(2));
     int level = mfp_level ? ST_IRQ_MFP :
-                ST_030() && (tt_scc_irq() || (tt && tt_vme_irq())) ? ST_IRQ_SCC :   /* (the SCC at 5; the TT's
-                                                                    VME card's IRQ 5) */
+                ST_030() && (scc_irq() || (tt && tt_vme_irq())) ? ST_IRQ_SCC :   /* (the SCC at 5; the TT's
+                                                                 VME card's IRQ 5) */
                 vbl ? ST_IRQ_VBL :
                 hbl ? ST_IRQ_HBL : 0;
 #else
     int level = mfp_irq() ? ST_IRQ_MFP :
+                st.model == ST_MODEL_MEGA_STE && scc_irq() ? ST_IRQ_SCC :   /* (the Mega STE's SCC at 5) */
                 st.vbl_pending ? ST_IRQ_VBL :
                 st.hbl_pending ? ST_IRQ_HBL : 0;
 #endif
@@ -320,13 +321,15 @@ static int int_ack(int level)
         }
         st_cpu_wait(vpa_ack_wait());
         break;
-#ifdef ST_TT
     case ST_IRQ_SCC: {
-        int v = tt_scc_irq() || st.model != ST_MODEL_TT ? tt_scc_ack() : tt_vme_ack();  /* (the SCC first) */
+#ifdef ST_TT
+        int v = scc_irq() || st.model != ST_MODEL_TT ? scc_ack() : tt_vme_ack();  /* (the SCC first) */
+#else
+        int v = scc_ack();
+#endif
         vector = v >= 0 ? v : (int)M68K_INT_ACK_AUTOVECTOR;
         break;
     }
-#endif
     default:
         vector = M68K_INT_ACK_SPURIOUS;
         break;
@@ -916,9 +919,14 @@ void st_run_frame(void)
         }
         if (ST_030()) {
             tt_rtc_line(st.line_bus);
-            tt_scc_line(st.line_bus);
         }
+#endif
+        if (ST_SCC()) {
+            scc_line(st.line_bus);
+        }
+#ifdef ST_TT
         if (st.model == ST_MODEL_TT) {
+            tt_scc_dma_line(st.line_bus);
             tt_vme_line(st.line_bus);
         }
         if (ST_FALCON()) {

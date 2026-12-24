@@ -14,7 +14,8 @@
  *   $FF8960-$FF8963  the MC146818 clock: tt_rtc.c
  *   $FF8C00-$FF8C1F  the SCC's DMA controller (below)
  *   $FF8C80-$FF8C87  the SCC (odd bytes): esp32emu's Z8530, level 5,
- *                    vectored; its lines the front end's (st.h)
+ *                    vectored (scc.c, shared with the Mega STE and the
+ *                    Falcon); its lines the front end's (st.h)
  *   $FF8E01-$FF8E0F  the SCU (odd bytes; general purpose register 1 reads 1
  *                    after a reset, as the Mega STE's; the even bytes answer,
  *                    reading $FF: System V's kernel writes the system
@@ -33,7 +34,9 @@
 #include "st_internal.h"
 
 #ifdef ST_TT
-#include "z8530.h"
+#include "z8530.h"                  /* (the SCC's DMA reaches into channel A: scc.c's chip) */
+
+z8530_t *scc_chip(void);
 
 #define TT_MODE_ST_LOW      0
 #define TT_MODE_ST_MED      1
@@ -305,41 +308,6 @@ static void shifter_write(uint32_t a, uint8_t v)
     tt.changes++;
 }
 
-/* ---- The SCC: esp32emu's Z8530 (channel 0 A, 1 B), PCLK 8 MHz, the RTxC
- * pins 3.672 MHz, timed by the bus clock; its interrupt the 68030's level
- * 5, vectored (tt_scc_ack()); characters out through the front end's
- * callback, in through st_tt_scc_receive() ---- */
-
-static z8530_t s_scc;
-static bool s_scc_ready, s_scc_irq;
-static void (*s_scc_out)(int channel, uint8_t byte);
-
-static void scc_tx(void *ctx, int channel, uint8_t byte)
-{
-    (void)ctx;
-    if (s_scc_out) {
-        s_scc_out(channel, byte);
-    }
-}
-
-static void scc_irq(void *ctx, bool on)
-{
-    (void)ctx;
-    s_scc_irq = on;
-    st_update_irq();
-}
-
-static void scc_ready(void)
-{
-    if (!s_scc_ready) {
-        static const z8530_config_t cfg = {
-            .pclk = 8000000, .rtxc = 3672000, .time_hz = ST_CPU_HZ, .tx = scc_tx, .irq = scc_irq,
-        };
-        z8530_init(&s_scc, &cfg);
-        s_scc_ready = true;
-    }
-}
-
 /* ---- The SCC's DMA controller ($FF8C01-$FF8C15: the SCSI one's chip
  * strapped for the SCC, the TT030 Hardware Reference Manual's 11.6.1):
  * a 32-bit pointer ($FF8C01-$FF8C07, the odd bytes, the highest first), a
@@ -393,7 +361,8 @@ static void scc_dma_run(uint64_t now)
     if (st.model != ST_MODEL_TT || !(sd.ctrl & SD_ON)) {
         return;
     }
-    z8530_channel_t *c = &s_scc.ch[Z8530_A];
+    z8530_t *scc = scc_chip();
+    z8530_channel_t *c = &scc->ch[Z8530_A];
     while (sd.count > 0 && (sd.ctrl & SD_ON) && (c->wr[1] & 0xC0) == 0xC0) {
         if (sd.ctrl & SD_OUT) {
             if ((c->wr[1] & 0x20) || c->tx_full || !(c->wr[5] & 0x08)) {
@@ -405,13 +374,13 @@ static void scc_dma_run(uint64_t now)
             }
             uint8_t b;
             st_ram_read(sd.addr, &b, 1);
-            z8530_write(&s_scc, Z8530_A, true, b, now);
+            z8530_write(scc, Z8530_A, true, b, now);
         } else {
             if (!(c->wr[1] & 0x20) || c->rx_n == 0 || !(c->wr[3] & 0x01)) {
                 break;
             }
             int lane = sd.addr & 3;
-            sd.residue[lane] = z8530_read(&s_scc, Z8530_A, true, now);
+            sd.residue[lane] = z8530_read(scc, Z8530_A, true, now);
             sd.lanes |= 1 << lane;
             if (lane == 3) {
                 uint32_t base = sd.addr & ~3u;
@@ -488,25 +457,16 @@ static void scc_dma_write(uint32_t a, uint8_t v)
     sd_irq_update();
 }
 
-void tt_scc_reset(void)
+/* The DMA controller's reset (the SCC's own: scc.c) */
+void tt_scc_dma_reset(void)
 {
-    scc_ready();
-    z8530_reset(&s_scc, st_bus_now());
     memset(&sd, 0, sizeof(sd));
     sd_irq_update();
 }
 
-void tt_scc_line(uint64_t bus_now)
+void tt_scc_dma_line(uint64_t bus_now)
 {
-    if (s_scc_ready) {
-        z8530_sync(&s_scc, bus_now);
-        scc_dma_run(bus_now);
-    }
-}
-
-bool tt_scc_irq(void)
-{
-    return s_scc_irq;
+    scc_dma_run(bus_now);
 }
 
 bool tt_scu_vme_mask(int level)
@@ -517,27 +477,6 @@ bool tt_scu_vme_mask(int level)
 bool tt_scu_sys_mask(int level)
 {
     return (tt.scu[0] >> level) & 1;        /* ($FF8E01) */
-}
-
-/* The interrupt acknowledge: the SCC's vector (status in it as WR9 asks),
- * the autovector if WR9 says no vector
- */
-int tt_scc_ack(void)
-{
-    bool none;
-    uint8_t v = z8530_vector(&s_scc, &none);
-    return none ? -1 : v;
-}
-
-void st_tt_scc_tx(void (*tx)(int channel, uint8_t byte))
-{
-    s_scc_out = tx;
-}
-
-bool st_tt_scc_receive(int channel, uint8_t byte)
-{
-    scc_ready();
-    return z8530_receive(&s_scc, channel & 1, byte, st_bus_now());
 }
 
 /* ---- Modem 1 and Serial 1: the two MFPs' USARTs (mfp.c) ---- */
@@ -601,8 +540,7 @@ bool tt_io_read8(uint32_t a, uint8_t *v)
         return true;
     }
     if (a >= 0xFF8C80 && a <= 0xFF8C87) {
-        scc_ready();
-        *v = (a & 1) ? z8530_read(&s_scc, (a >> 2) & 1, (a & 2) != 0, st_access_now()) : 0xFF;
+        *v = scc_read(a);                   /* (scc.c) */
         scc_dma_run(st_access_now());
         return true;
     }
@@ -661,9 +599,8 @@ bool tt_io_write8(uint32_t a, uint8_t v)
         return true;
     }
     if (a >= 0xFF8C80 && a <= 0xFF8C87) {
-        scc_ready();
+        scc_write(a, v);
         if (a & 1) {
-            z8530_write(&s_scc, (a >> 2) & 1, (a & 2) != 0, v, st_access_now());
             scc_dma_run(st_access_now());
         }
         return true;

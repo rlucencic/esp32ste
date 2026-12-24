@@ -730,7 +730,7 @@ static void status_rows(emu_json_t *j)
              model == ST_MODEL_MEGA_STE ? "Mega STE" : "STE",
              mhz, mhz > 8.5f ? " (8 MHz bus)" : "", ram,
              model == ST_MODEL_ST ? "YM2149" : model == ST_MODEL_MEGA_ST ? "blitter, YM2149, clock" :
-             model == ST_MODEL_MEGA_STE ? "blitter, YM2149, DMA sound, clock" : "blitter, YM2149, DMA sound");
+             model == ST_MODEL_MEGA_STE ? "blitter, YM2149, DMA sound, clock, SCC" : "blitter, YM2149, DMA sound");
     emu_json_row(j, "System", text);
 
     /* TOS's header: os_date $MMDDYYYY at $18, os_conf (country << 1 | PAL) at $1C */

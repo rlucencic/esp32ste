@@ -3,8 +3,9 @@
  * TOS relies on to detect what hardware is present (Mega STE cache/VME,
  * RTC, ...). The ST and the Mega STE (st.h's st_model_t) as Hatari's
  * machine types have them: the ST without the STE's blitter, DMA sound and
- * joypad ports, the Mega STE with its SCU and cache/speed register; the
- * Mega ST an ST with the blitter; both Megas the RP5C15 clock (mega_rtc.c).
+ * joypad ports, the Mega STE with its SCU and cache/speed register and
+ * the SCC (scc.c); the Mega ST an ST with the blitter; both Megas the
+ * RP5C15 clock (mega_rtc.c).
  */
 #include <string.h>
 #include "st_internal.h"
@@ -93,7 +94,7 @@ void st_io_reset(void)
         ttmfp_reset();
         tt_scsi_reset();
         tt_rtc_reset();
-        tt_scc_reset();
+        tt_scc_dma_reset();
         tt_vme_reset();
     }
     if (ST_FALCON()) {
@@ -102,9 +103,11 @@ void st_io_reset(void)
         falcon_ide_reset();
         tt_scsi_reset();                    /* (the 5380 behind its DMA chip) */
         tt_rtc_reset();
-        tt_scc_reset();
     }
 #endif
+    if (ST_SCC()) {
+        scc_reset();
+    }
     audio_reset();
     blitter_reset();
     video_reset();
@@ -179,6 +182,9 @@ uint8_t st_io_read8(uint32_t a)
     }
     if (st.blitter && in_range(a, 0xFF8A00, 0xFF8A3F)) {
         return blitter_read(a);
+    }
+    if (st.model == ST_MODEL_MEGA_STE && in_range(a, 0xFF8C80, 0xFF8C87)) {
+        return scc_read(a);
     }
     if (st.model == ST_MODEL_MEGA_STE && in_range(a, 0xFF8E00, 0xFF8E3F)) {
         uint8_t v;
@@ -302,6 +308,10 @@ void st_io_write8(uint32_t a, uint8_t v)
     }
     if (st.blitter && in_range(a, 0xFF8A00, 0xFF8A3F)) {
         blitter_write(a, v);
+        return;
+    }
+    if (st.model == ST_MODEL_MEGA_STE && in_range(a, 0xFF8C80, 0xFF8C87)) {
+        scc_write(a, v);
         return;
     }
     if (st.model == ST_MODEL_MEGA_STE && in_range(a, 0xFF8E00, 0xFF8E3F) && megaste_write(a, v)) {

@@ -508,17 +508,16 @@ int64_t st_tt_clock_offset(void);
 void st_tt_set_clock_offset(int64_t seconds);
 #endif
 
-#ifdef ST_TT
-/* ---- The TT's SCC lines (channel 0 A: Serial 2 / LAN, 1 B: Modem 2) ----
+/* ---- The SCC's lines (the Mega STE, the TT and the Falcon; channel 0 A:
+ * Serial 2 / LAN, 1 B: Modem 2) ----
  *
- * Characters the TT sends come out through tx (on the emulation task, as
- * their last bit goes); st_tt_scc_receive() queues one for a channel's
+ * Characters the machine sends come out through tx (on the emulation task,
+ * as their last bit goes); st_scc_receive() queues one for a channel's
  * receiver (it lands at the line's rate): call it between frames. False if
  * the queue is full.
  */
-void st_tt_scc_tx(void (*tx)(int channel, uint8_t byte));
-bool st_tt_scc_receive(int channel, uint8_t byte);
-#endif
+void st_scc_tx(void (*tx)(int channel, uint8_t byte));
+bool st_scc_receive(int channel, uint8_t byte);
 
 #ifdef ST_TT
 /* ---- The TT's MFP lines (0: Modem 1, the ST-MFP's USART; 1: Serial 1,
