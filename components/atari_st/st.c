@@ -833,6 +833,7 @@ void st_timer_b_due(void)
  * the next frame for good
  */
 #define VBL_DELAY   64
+#define VBL_DELAY_ST 60             /* the ST's GLUE: 4 cycles sooner (Hatari's STF, its handler from 120) */
 
 /* The line's length in bus cycles (video_line_length(): the GLUE's, from
  * the frequency at its cycles 44 and 48), set as the line begins and again
@@ -892,8 +893,9 @@ static void run_line(void)
 #endif
     st_line_length(video_line_length());
     if (st.line == 0) {
-        run_to(VBL_DELAY);
-        video_frame_lines(VBL_DELAY);
+        int vbl = ST_ST_CHIPS() ? VBL_DELAY_ST : VBL_DELAY;
+        run_to(vbl);
+        video_frame_lines(vbl);
         if (st.monitor != ST_MONITOR_MONO) {
             /* (line 0's length goes with the frame's: 508 when it's 60 Hz
              * at cycle 64, Hatari's; tools/lenprobe.py pulse50)

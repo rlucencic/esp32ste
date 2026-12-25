@@ -56,6 +56,7 @@ void st_megaste_reset(void)
         st.megaste_ctrl = 0x03;
         st_want_cpu_speed(2 * ST_CPU_SPEED_8MHZ);
     }
+    st_megaste_cache_update();
 }
 
 /* Reading or writing the system mask: its pending requests gone */
@@ -79,6 +80,7 @@ static void megaste_ctrl_write(uint8_t v)
         st_megaste_cache_flush();           /* (off: its lines gone, mem.c) */
     }
     st.megaste_ctrl = v;
+    st_megaste_cache_update();
     st_want_cpu_speed(v & 0x02 ? 2 * ST_CPU_SPEED_8MHZ : ST_CPU_SPEED_8MHZ);
 }
 
@@ -194,6 +196,31 @@ void st_io_wait(uint32_t a)
     }
 }
 
+/* What an ST's bus doesn't answer though an STE's does (Hatari's plain ST,
+ * tools/ioprobe.py's sweep, 2026-12-24). Hatari raises a bus error only
+ * when every byte of an access is such a byte, so these fault whole (any
+ * access): the MMU's block's words past its register, $FF9000; and these
+ * as bytes alone, their word's other byte a register
+ * (st_st_byte_faults()): $FF8000, the video block's even bytes but the
+ * sync register, the DMA chip's even bytes past its registers (Life's a
+ * Bitch writes the video base as a long at $FF8200)
+ */
+static bool st_faults(uint32_t a)
+{
+    return in_range(a, 0xFF8002, 0xFF800F) || in_range(a, 0xFF9000, 0xFF9001);
+}
+
+static bool st_st_byte_faults(uint32_t a)
+{
+    return !(a & 1) && (a == 0xFF8000 || (in_range(a, 0xFF8200, 0xFF820F) && a != 0xFF820A) ||
+                        in_range(a, 0xFF8608, 0xFF860F));
+}
+
+bool st_io_byte_write_faults(uint32_t a)
+{
+    return ST_ST_CHIPS() && st_st_byte_faults(a);
+}
+
 uint8_t st_io_read8(uint32_t a)
 {
 #ifdef ST_TT
@@ -210,6 +237,10 @@ uint8_t st_io_read8(uint32_t a)
         }
     }
 #endif
+    if (ST_ST_CHIPS() && st_faults(a)) {
+        st_bus_error(a, false);
+        return 0xFF;
+    }
     /* The MMU's block answers in full, $ff without a register (as Hatari's
      * STE: tools/ioprobe.py; Utopos reads $ff8007, the Falcon's, and stopped
      * on the bus error)
@@ -291,7 +322,8 @@ bool st_io_byte_read_faults(uint32_t a)
     }
 #endif
     return in_range(a, 0xFF8600, 0xFF8607) || a == 0xFF9200 ||
-           (in_range(a, 0xFFFA00, 0xFFFA3F) && !(a & 1));
+           (in_range(a, 0xFFFA00, 0xFFFA3F) && !(a & 1)) ||
+           (ST_ST_CHIPS() && st_st_byte_faults(a));
 }
 
 void st_io_write16(uint32_t a, uint16_t v)
@@ -337,6 +369,10 @@ void st_io_write8(uint32_t a, uint8_t v)
         }
     }
 #endif
+    if (ST_ST_CHIPS() && st_faults(a)) {
+        st_bus_error(a, true);
+        return;
+    }
     if (in_range(a, 0xFF8000, 0xFF800F)) {
         if (a == 0xFF8001) {
             st.mmu_config = v;

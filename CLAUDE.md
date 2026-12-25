@@ -154,7 +154,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `tools/vcprobe.py` | A floppy whose AUTO program records the video counter's low byte every 12 cycles after a demo-style sync (50 and 60 Hz, fine scroll, line offset, after HBL), and its records beside a reference's (see Testing, "The video counter") |
 | `tools/mwprobe.py` | A floppy whose AUTO program reads the Microwire's mask and data registers during a transfer, and its reads beside a reference's (see Testing, "The Microwire") |
 | `tools/ovprobe.py` | A floppy whose AUTO program switches 60 Hz or high resolution for 8-16 cycles at a sweep of positions in a line and records each line's fetch (left and right borders, see Testing, "The borders") |
-| `tools/vbprobe.py` | The same for the top and bottom borders: 60 Hz at a line and cycle, the counter at each line around them (`step`: lines begun at 60 Hz; `start34`: the top border's first line's counter; `v60`: 60 Hz frames' borders; `mid50`: 60 Hz at a 50 Hz frame's lines 62 and 233; `len`, `len2`: whether a pulse changes a line's length) |
+| `tools/vbprobe.py` | The same for the top and bottom borders: 60 Hz at a line and cycle, the counter at each line around them (`step`: lines begun at 60 Hz; `start34`: the top border's first line's counter; `v60`: 60 Hz frames' borders; `mid50`: 60 Hz at a 50 Hz frame's lines 62 and 233; `len`, `len2`: whether a pulse changes a line's length; `fine4`: the decision at 4-cycle steps) |
 | `tools/tbprobe.py` | A floppy whose Timer B handler (event count) records the counter into the next line: when the interrupt comes. Kinds for TODO 13: `poll` (a poll on event-count steps from 12 starts), `delay`, `step`, `late`, `irq` (The Overscan Demos' delay-mode chain, its first and 118th steps, its interrupt from STOP), `acia`, `acia2` (that chain over a keyboard ACIA poll, 60 frames: the handler's entry and exit) |
 | `tools/mfpprobe.py` | A floppy that reads a running MFP timer's count at a sweep of cycles after its start, and times its interrupt against an `addq` count |
 | `tools/acprobe.py` | A floppy that takes a Timer A interrupt while polling the keyboard's ACIA (E clock), 20 frames: where the handler begins, by the video counter (`show` matches a reference at the best rotation: the phase it starts at follows TOS's boot time) |
@@ -208,11 +208,55 @@ have it):
 
 - **ST** (`io.c`, `video.c`): no blitter, DMA sound and Microwire
   ($FF8900-$FF893F) or joypad ports ($FF9200-$FF923F): bus errors;
-  $FF820D, $FF820F and $FF8262-$FF827F read $FF and take no writes, the
-  video counter takes none; the palette 0x777 (its unused bits read 0,
-  Hatari's at random from RAM code), shown with 7 the full level (bit 2
-  into the STE's low bit). The STE's GLUE and video timing otherwise: its
-  borders open as an STE's.
+  $FF820B, $FF820D, $FF820F and $FF8262-$FF827F read $FF and take no
+  writes, the video counter takes none, $FF8260 and $FF8261 read the mode
+  with the other bits 1; the palette 0x777 (its unused bits read 0,
+  Hatari's at random: its byte read takes the word at the odd address and
+  writes random bits back into the palette), shown with 7 the full level
+  (bit 2 into the STE's low bit). Its bus answers less (2026-12-24,
+  Hatari's plain ST, which the Mega ST shares; `ioprobe.py`'s sweep 1344
+  of 1372, the rest values that move and those palette reads): any access
+  to $FF8002-$FF800F and $FF9000-$FF9001 is a bus error, and a byte access
+  (read or write) to $FF8000, the video block's even bytes but the sync
+  register's and $FF8608-$FF860E's even bytes; a word or long there
+  doesn't fault, since Hatari faults only when every byte of an access
+  does (Life's a Bitch writes the video base as a long at $FF8200: faulted
+  whole, it crashed at its boot). **Its own GLUE** (2026-12-24, `video.c`,
+  Hatari's STF in its default wakeup state, WS3; before, the STE's
+  timing): no preload, so it decides later. In our cycles (a write's
+  access cycle; Hatari's `--trace video_sync,video_res,video_border_h`
+  gives its own write cycle, 8 later for these probes' `move.b Dn,(An)`):
+  high resolution at the line before's -16 (the STE's -20) empties the
+  line; at -4 opens the left border from 4 (186 bytes), the counter
+  reading 2 bytes fewer after that line's fetch (Hatari's `NbBytes -= 2`
+  for an open left border, both machines); held at 20 or 48 blanks the
+  line; 60 Hz at 44 (the STE's 28) starts it at 52, a switch to 60 Hz at
+  48 (the STE's 32) blanks it; a line is 508 cycles when it's 60 Hz at 44
+  (the STE's 44 and 48: Hatari's Line_Set_Pal 55 against 56); the right
+  side, high resolution's end and the vertical decisions as the STE's;
+  the VBL 4 cycles sooner (60 into line 0: Hatari's STF 64 against 68, its
+  handler from 116, Hatari's from 120 reported 4 later). Checked against
+  Hatari's `--machine st` (TOS 1.04) with the probes: `ovprobe.py` every
+  row (its full sweep's first line too, which the STE misses), `vbprobe.py`
+  as the STE's (the same 10 open-item rows), `lenprobe.py`'s len, fine,
+  frame and pulse kinds all, `tbprobe.py`'s default, poll, delay, step,
+  late and irq kinds all, its acia2 kind all 60 frames with the E clock
+  at phase 4 at power-on (`ST_EPHASE=4`: TOS 1.04's boot here takes a
+  number of cycles that differs from Hatari's modulo 10; with 8, 0 of 60,
+  the same rows rotated). 15 demos of 1989-1991 on the ST (TOS 1.04 with
+  os_conf's PAL bit, 1 MB, a picture every 1000 frames to 6000, against
+  Hatari's ST and the build before): 13 as before, The Overscan Demos'
+  last picture now Hatari's (17% of pixels apart, 87% before), Dark Side
+  of the Spoon's loader screen without its top border, its loader the
+  ULM one that fails on our STE too (Testing, "The video counter"): its
+  pass at $268c takes 48 cycles less than Hatari's, so its routine at
+  line 33 writes 50 Hz back at our 492, at the vertical decision (492
+  since the same day; Hatari's write comes at 504-524). Hatari's ST
+  crashes in the Cuddly Demos (four bombs) and shows nothing in Mindbomb;
+  ours runs both. Not modelled: the other wakeup states (WS1, WS2, WS4,
+  Hatari's choice too), Hatari's 224-cycle lines (`lenprobe.py hpulse50`,
+  its ST positions), the counter's restart at line 310's cycle 56 (the
+  STE's 60).
 - **Mega STE**: the SCU ($FF8E01-$FF8E0F, odd bytes: general purpose
   register 1 reads 1 after a reset, or TOS 2 crashes, Hatari's), $FF8E21
   (bit 1 16 MHz, bit 0 the cache, cleared at 8 MHz), $FF8E20/22/23
@@ -272,8 +316,23 @@ have it):
   without the signal mask) 1.25 -> 2.0 s for 6000 frames of TOS 2.06's
   desktop (all cache hits from the ROM: the worst case), the probe +31%
   (cache) and +44% (none); the STE's and every other model's time the
-  same. Not measured on the Tab5 (GEMBench at 16 MHz had core 1 up to 93%
-  before). Every other model's pictures and end states at frame 1500 as
+  same. **On the Tab5** (2026-12-24, TOS 2.06, 4 MB, its low resolution
+  desktop): 78-80% of real time, core 1 flat out (100% before the bus
+  timing, GEMBench's core 1 up to 93%); a profile gave slow_read16() 32%
+  and slow_write16() 11%, each access missing both fast paths and walking
+  the slow paths' ranges. So the 16 MHz Mega STE has timed spans of its
+  own (`st.timed_span`, `timed_rom_span` and their 32-bit forms, set by
+  `st_count_accesses()` when it runs and isn't counting), checked in the
+  callbacks after the fast paths (the ROM first), so the other models pay
+  nothing on a hit and two compares on a miss; on the Tab5 the timed
+  paths inlined there and the tags in internal RAM, `s_mste_cache` (the
+  tags while $FF8E21 has the cache on, `st_megaste_cache_update()`) and
+  the generation's bits precomputed; only built where 16 MHz runs (the
+  Tab5 and the host: `MSTE_TIMED`, the MaTouch's internal RAM 291 bytes
+  less without). The lean host build 2.11 -> 1.66 s; the Tab5 90% with the
+  spans, 94-96% inlined, then 98-102% (core 1 still at its limit: no time
+  to spare on the desktop, the worst case); the Mega STE's pictures and end
+  states and `cpuprobe.py` at MSTE=2 and 3 byte for byte as before. Every other model's pictures and end states at frame 1500 as
   before, the Mega STE's pictures the same (its end state a few ticks
   later: the waits); the SCC, SCU (its software interrupt case opened
   HBL with it: TOS's HBL handler raised the mask, which the faster cached
@@ -1845,7 +1904,9 @@ pictures through tt.c's functions, which hand them on: `ST_030()` and
   50 Hz low/medium at 32 blanks it; high resolution at 156 ends it at
   164, 60 Hz at 364 at 372, 50 Hz at 368 at 376, else at 464 (the right
   border open, 44 bytes more): a demo's fullscreen line, 230 bytes.
-  Vertically, at cycle 488 of a line for the next, by the frequency then:
+  Vertically, at cycle 492 of a line for the next (488 until 2026-12-24:
+  `vbprobe.py fine4`'s 4-cycle steps, Hatari's STE's and ST's alike; the
+  8-cycle sweeps hadn't told them apart), by the frequency then:
   60 Hz at line 33 starts the display at 34 (a 50 Hz frame's top border
   open), else it starts at 63 (a 50 Hz frame's only if 50 Hz at 62: none
   that frame otherwise); 60 Hz at line 233 ends it there (a 50 Hz frame's
@@ -2152,7 +2213,8 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   50 Hz line), not the line's end. Raster colours still looked right (the
   palette was taken at the line's end too), but Life's a Bitch, which
   switches to 60 Hz from its Timer B handler to open the bottom border,
-  switched at line 263, cycle 28: past the GLUE's decision at 262:488.
+  switched at line 263, cycle 28: past the GLUE's decision at 262:488
+  (492 since 2026-12-24).
   `tools/tbprobe.py` timed the handler against Hatari's (568 against 456).
 
 - **A write that changes nothing still has its place in its
@@ -2447,7 +2509,10 @@ buffers, screen dumps, the serial port) are in `../esp32emu/CLAUDE.md`.
   saving 4 KB, 16 KB or 1 KB from $60000): every line sweep the same as
   Hatari's but the full sweep's first line (184 against 186: a line
   after 60 Hz over 340-348 and the left border; not modelled); the
-  vertical fine sweep all 47 the same; the coarse one's 128 cycles of
+  vertical fine sweep all 47 the same (`fine4`, 2026-12-24: 8 cycles of
+  60 Hz at every 4th cycle of 468-508 at lines 33 and 262, all 22 the
+  same once the decision moved to 492; 4 differed at 488); the coarse
+  one's 128 cycles of
   60 Hz from a line's start: 8 of its 12 differences were those lines'
   length (508 in Hatari, right since 2026-11-30), the other 4 a counter
   read while 60 Hz is set (Open items); Timer B's handler at cycle 456 as Hatari's (the
@@ -2981,10 +3046,11 @@ tick later (25 ms). Before: 1.02 19 values wrong (11 on the Mega ST),
   each to 4 cycles: a runtime grid, an esp32emu change; GEMBench's real
   sets leave it 0-1% in the CPU tests), the slot waits inside an
   instruction (trap + rte 93 against Hatari's 100 without the cache), and
-  its cost on the Tab5 (the lean host build 60% more for the 16 MHz Mega
-  STE);
-  the ST's own video timing (an
-  STE's here); sdlste's TT and Falcon (its TODO.md).
+  the Tab5's core 1 at its limit at 16 MHz (98-102% on TOS 2.06's
+  desktop). The ST's own GLUE (since 2026-12-24) in one wakeup state. The
+  TT and the Falcon are sdltt's (its TODO.md, all done but the macOS
+  mouse fix tried on another machine; sdlste's TODO.md the plan as it
+  moved there).
 
 - A Pasti image's titles at real speed only (a TOS-loaded
   game's files load as on a real drive). Among the 45 Pasti titles

@@ -16,6 +16,7 @@ bool ahdi_partition_space(const diskspace_disk_t *disk, uint64_t base, uint64_t 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #define ST_HOT              IRAM_ATTR
+#include "sdkconfig.h"
 /* Tables that needn't be in the (MaTouch's tight) internal RAM */
 #define ST_PSRAM_CALLOC(n)  heap_caps_calloc(1, (n), MALLOC_CAP_SPIRAM)
 #define ST_PSRAM_REALLOC(p, n) heap_caps_realloc((p), (n), MALLOC_CAP_SPIRAM)
@@ -79,6 +80,7 @@ typedef struct {
     uint32_t fast_span;             /* the RAM the fast paths take, past low memory (mem.c) */
     uint32_t fast_span32;           /* (the same for a long: 2 less) */
     uint32_t rom_span, rom_span32;  /* the ROM the fast paths read (0 while counting) */
+    uint32_t timed_span, timed_span32, timed_rom_span, timed_rom_span32; /* the same, timed: the 16 MHz Mega STE's */
     bool counting;                  /* the 68000's accesses counted: a shared blit (blitter.c) */
     uint8_t *rom;
     uint32_t rom_base;
@@ -203,6 +205,7 @@ void st_io_reset(void);
 void st_megaste_reset(void);        /* the SCU and $FF8E21 as at power-on */
 void st_io_wait(uint32_t address);  /* the wait states of an access there */
 bool st_io_byte_read_faults(uint32_t address);  /* a byte read there a bus error (a word's not) */
+bool st_io_byte_write_faults(uint32_t address); /* a byte write there a bus error (the ST's) */
 
 /* The models' chips (st.h's st_model_t): an ST's (the ST and the Mega ST:
  * no STE video, DMA sound or joypad ports), and the Megas' clock
@@ -235,6 +238,7 @@ void scc_write(uint32_t address, uint8_t value);
 void st_count_accesses(bool on);    /* mem.c: every 68000 access through blitter_cpu_access() */
 void st_megaste16_update(void);     /* mem.c: the Mega STE's speed changed (its bus and cache timing) */
 void st_megaste_cache_flush(void);  /* its cache flushed (off, a reset, the DMA's or blitter's turn, a bus error) */
+void st_megaste_cache_update(void); /* $FF8E21's cache bit written (io.c) */
 
 /* mfp.c */
 void mfp_reset(void);

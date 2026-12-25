@@ -65,7 +65,8 @@ all are built on the shared runtime
 **The machine**
 - Four models, chosen on the setup screen with the TOS and memory each came with:
   - **ST**: TOS 1.00, 1.02 or 1.04, 512 KB or 1 MB; no blitter, DMA sound
-    or STE video registers, 3-bit colours
+    or STE video registers, 3-bit colours, and the ST's own video timing:
+    its borders open where an ST's do, not an STE's
   - **Mega ST**: TOS 1.02 or 1.04, 1, 2 or 4 MB; the ST with the blitter and
     a battery clock, which TOS reads at boot and sets with the time
   - **STE**: TOS 1.62 or 2.06, 512 KB, 1 MB or 4 MB
@@ -327,10 +328,10 @@ and the lessons learned along the way.
 
 ## Limitations
 
-- The M5Stack Tab5 port is new: GEMBench runs there in real time at 8 and
-  16 MHz (16 MHz measured before the Mega STE's bus and cache timing,
-  which costs more time), but sound, touch, Bluetooth and the Tab5 Keyboard have not been
-  tried on it by hand yet.
+- The M5Stack Tab5 port is new: GEMBench runs there in real time at 8 MHz,
+  and the Mega STE at 16 MHz keeps real time on TOS 2.06's desktop with
+  no time to spare; sound, touch, Bluetooth and the Tab5 Keyboard have
+  not been tried on it by hand yet.
 - A `.STX` (Pasti) image takes written sectors (kept in a hidden file
   beside it) but can't be formatted.
 - No FPU or MIDI; of the Mega STE's own hardware only its control
@@ -343,11 +344,13 @@ and the lessons learned along the way.
   as the emulator runs.
 - On the MaTouch, about 50% of real speed on the high-resolution desktop
   and less in colour, so games and demos run slow there; it stays at
-  8 MHz. The Tab5 keeps 100% at 8 MHz; at 16 MHz it did before the Mega
-  STE's bus and cache timing, not measured since.
+  8 MHz. The Tab5 keeps 100% at 8 MHz, and at 16 MHz 98-102% on the
+  desktop.
 - The Mega STE's 16 MHz (Tab5) changes a program's timing as on a real
   one: games and demos that count on an 8 MHz 68000 can misbehave.
-- The ST model has the STE's video timing (its borders open as an STE's).
+- The ST and Mega ST have one of a real ST's four video timings (the
+  wakeup state Hatari uses by default): a demo that only works in another
+  one won't open its borders here either.
 - TOS 1.00 can't start Atari's AHDI 6.061 from a hard disk image: the
   driver puts memory it adds for TOS 1.00 over its own boot loader and
   crashes. Use TOS 1.02 or later with that driver.

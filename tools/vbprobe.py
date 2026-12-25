@@ -5,7 +5,7 @@ one position a frame, and records the video counter (middle and low bytes)
 at cycle 300 of each line around the border, for comparing an emulator
 with a reference (Hatari, cycle exact) or a real STE.
 
-  vbprobe.py make out.st [coarse|fine|step|start34|v60|mid50|len|len2]
+  vbprobe.py make out.st [coarse|fine|fine4|step|start34|v60|mid50|len|len2]
                                  a 720 KB floppy, AUTO\\VBPROBE.PRG
   vbprobe.py show dump.bin [ref.bin]
                                  each position's first and last line that
@@ -103,6 +103,14 @@ def tests(kind):
         for y in (16, 24, 32):
             for r in range(max(y + 8, 64), 96, 4):
                 out.append(('34:%d read %d' % (y, r + 12), 1, (33, 456), 56 + y, [(34, r)]))
+    elif kind == 'fine4':
+        # 60 Hz for 8 cycles at every 4th cycle around the decision (cycle
+        # 488 of lines 33 and 262: the ST's GLUE decides 4 cycles later than
+        # the STE's)
+        for cycle in range(468, 512, 4):
+            out.append(('top 33:%d' % cycle, 1, (33, cycle), 8, list(range(25, 71))))
+        for cycle in range(468, 512, 4):
+            out.append(('bottom 262:%d' % cycle, 0, (262, cycle), 8, list(range(250, 313))))
     elif kind == 'step':
         for y in range(16, 48, 4):
             out.append(('top 34:%d' % y, 1, (33, 456), 56 + y, list(range(25, 71))))

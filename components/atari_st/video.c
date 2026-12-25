@@ -141,6 +141,17 @@ static int line_stride(void)
  *                            border open: 44 bytes more)
  * So a demo's fullscreen line (high resolution over cycles -4 to 4, 60 Hz
  * over 368) fetches 230 bytes. Monochrome lines: 0 to 160.
+ *
+ * The ST's GLUE (the ST and the Mega ST, 2026-12-24: Hatari's STF in its
+ * default wakeup state, WS3, its trace of the probes' writes) has no
+ * preload, so it decides later; its right side is the STE's:
+ *   -16 (the line before's)  high resolution: the line stays blank
+ *   -4                       high resolution: the left border opens, from
+ *                            cycle 4 (26 bytes more; the counter reads 2
+ *                            bytes fewer after the fetch's end, Hatari's)
+ *   20                       high resolution: blank
+ *   44                       60 Hz: from 52 (2 bytes more)
+ *   48                       50 Hz (low or medium): from 56; else blank
  */
 #define MAX_WRITES  16
 #define BOTTOM_LAST     308         /* (the vertical display, below) */
@@ -153,7 +164,7 @@ static struct {
     } w[MAX_WRITES];                        /* this line's writes to $FF820A and $FF8260 */
     int n;
     uint8_t sync0, mode0;                   /* the two as the line began */
-    bool hi_m20, hi_m8, hi_m4;              /* high resolution at the line before's -20, -8, -4 */
+    bool hi_m20, hi_m16, hi_m8, hi_m4;      /* high resolution at the line before's -20, -16, -8, -4 */
     uint32_t addr;                          /* the line's first fetch (the counter between lines) */
     bool vde;                               /* vertical display enable: the line fetches */
     uint8_t vstate;                         /* 0 before the frame's display, 1 in it, 2 after */
@@ -209,10 +220,22 @@ static de_t line_de(int upto)
         return (de_t){ 0, 160 };
     }
     de_t d = { 56, 376 };
-    if (glue.hi_m20) {
+    if (ST_ST_CHIPS()) {
+        if (glue.hi_m16) {
+            return (de_t){ 0, 0 };
+        }
+        if (glue.hi_m4) {
+            d.start = 4;
+        } else if (upto >= 20 && hi_at(20)) {
+            return (de_t){ 0, 0 };
+        } else if (upto >= 44 && !hi_at(44) && hz60_at(44)) {
+            d.start = 52;
+        } else if (upto >= 48 && (hi_at(48) || hz60_at(48))) {
+            return (de_t){ 0, 0 };
+        }
+    } else if (glue.hi_m20) {
         return (de_t){ 0, 0 };
-    }
-    if (glue.hi_m4) {
+    } else if (glue.hi_m4) {
         d.start = hi_at(0) ? 4 : 8;
     } else if (glue.hi_m8) {
         d.start = 16;
@@ -256,7 +279,9 @@ static int scroll_extra(void)
 }
 
 /* The display vertically (tools/vbprobe.py's sweeps, as Hatari has it):
- * decided at cycle 488 of a line for the next, by the frequency then.
+ * decided at cycle 492 of a line for the next, by the frequency then
+ * (488 until 2026-12-24: `vbprobe.py fine4`'s 4-cycle steps, the STE's and
+ * the ST's alike; the 8-cycle sweeps hadn't told them apart).
  * It begins at line 34 when it's 60 Hz at line 33's decision (in a 50 Hz
  * frame: the top border open), else at 63: in a 60 Hz frame whatever the
  * frequency at 62, in a 50 Hz frame only if it's 50 Hz there (else no
@@ -268,7 +293,7 @@ static int scroll_extra(void)
  * Hz from line 233 has lines of 512 cycles in Hatari: not modelled (a
  * frame's lines here are one length).
  */
-#define VDE_DECISION    488
+#define VDE_DECISION    492
 #define START_60        33          /* (the decisions' lines, the display from the next) */
 #define START_50        62
 #define END_60          233
@@ -433,6 +458,7 @@ bool video_hline_end(void)
     colours_end(row);
     vertical(st.line);
     glue.hi_m20 = hi_at(lc - 20);
+    glue.hi_m16 = hi_at(lc - 16);
     glue.hi_m8 = hi_at(lc - 8);
     glue.hi_m4 = hi_at(lc - 4);
     uint8_t sync0, mode0;
@@ -486,7 +512,8 @@ int video_de_end(void)
 }
 
 /* A line's length (tools/lenprobe.py's sweeps, as Hatari has it): 508
- * cycles when it's 60 Hz at both cycle 44 and 48, else 512. A 50 Hz frame
+ * cycles when it's 60 Hz at both cycle 44 and 48, else 512 (the ST's GLUE:
+ * 60 Hz at 44, a write at 48 too late there; Hatari's STF). A 50 Hz frame
  * switched to 60 Hz has lines of 508 from there on, a 60 Hz frame switched
  * to 50 Hz lines of 512 (Syntax Terror's loader times its key so), the
  * frame's count of lines staying as it began; 60 Hz for 8 cycles changes
@@ -498,6 +525,9 @@ int video_line_length(void)
 {
     if (st.monitor == ST_MONITOR_MONO) {
         return st.line_cycles;
+    }
+    if (ST_ST_CHIPS()) {
+        return hz60_at(LEN_LAST - 4) ? 508 : 512;  /* (the ST's GLUE decides at 44: Hatari's STF 55) */
     }
     return hz60_at(LEN_LAST - 4) && hz60_at(LEN_LAST) ? 508 : 512;
 }
@@ -613,6 +643,9 @@ static uint32_t video_counter(void)
     int start = d.start - extra * 2;
     int bytes = (d.end - d.start) / 2 + extra;
     int fetched = c < start ? 0 : (c - start) / 4 * 2;     /* (none in its first 4 cycles) */
+    if (fetched >= bytes && ST_ST_CHIPS() && d.start == 4) {
+        return glue.addr + bytes - 2;   /* the ST's open left border: 2 bytes fewer after (Hatari's) */
+    }
     return fetched >= bytes ? glue.addr + bytes + vid.frame_line_offset * 2 : glue.addr + fetched;
 }
 
@@ -622,8 +655,13 @@ uint8_t video_read(uint32_t a)
         uint16_t c = vid.palette[(a - 0xFF8240) >> 1];
         return (a & 1) ? (c & 0xFF) : (c >> 8);
     }
-    if (ST_ST_CHIPS() && (a == 0xFF820D || a == 0xFF820F || a >= 0xFF8262)) {
-        return 0xFF;    /* (an ST: nothing there, no bus error: Hatari's ST) */
+    if (ST_ST_CHIPS()) {
+        if (a == 0xFF8260 || a == 0xFF8261) {
+            return vid.shift_mode | 0xFC;   /* (an ST: its unused bits 1, Hatari's ST) */
+        }
+        if (a == 0xFF820B || a == 0xFF820D || a == 0xFF820F || a >= 0xFF8262) {
+            return 0xFF;    /* (an ST: nothing there, no bus error: Hatari's ST) */
+        }
     }
     switch (a) {
     case 0xFF8201: return vid.base_hi;

@@ -137,13 +137,15 @@ static inline int64_t tt_address(uint32_t a, uint8_t **mem, bool write)
  * STE takes its 8 MHz time for the ROM test at 16 MHz without the cache
  * (Hatari's ROM runs at the CPU's speed: its cached display tests then
  * 30-50% faster than the real machine's). The tags in
- * PSRAM, each with a generation (a flush a count, not a 16 KB clear: GEM
+ * PSRAM (the Tab5's internal RAM), each with a generation (a flush a count, not a 16 KB clear: GEM
  * blits for every line of text)
  */
 #define MSTE_LINES      8192
 extern int m68ki_initial_cycles;            /* (m68kcpu.c's, not in its header) */
 static uint16_t *s_mste_tags;               /* the generation (bits 15-10), the tag (9-0) */
+static uint16_t *s_mste_cache;              /* the tags while the cache is on, else NULL */
 static uint16_t s_mste_gen = 1;
+static uint16_t s_mste_genbits = 1 << 10;   /* (the generation where a tag has it) */
 static int s_mste_mark;                     /* Musashi's cycles left after our last bus access */
 static uint32_t s_mste_fetch;               /* the last instruction word read */
 
@@ -155,6 +157,13 @@ void st_megaste_cache_flush(void)
             memset(s_mste_tags, 0, MSTE_LINES * sizeof(uint16_t));
         }
     }
+    s_mste_genbits = (uint16_t)(s_mste_gen << 10);
+}
+
+/* $FF8E21's cache bit or the tags changed (io.c, below) */
+void st_megaste_cache_update(void)
+{
+    s_mste_cache = (st.megaste_ctrl & 1) ? s_mste_tags : NULL;
 }
 
 /* The Mega STE runs at 16 MHz (st.c, as its speed changes) */
@@ -162,11 +171,18 @@ void st_megaste16_update(void)
 {
     bool on = st.model == ST_MODEL_MEGA_STE && st.cpu_speed == 2 * ST_CPU_SPEED_8MHZ;
     if (on && s_mste_tags == NULL) {
-        s_mste_tags = ST_PSRAM_CALLOC(MSTE_LINES * sizeof(uint16_t));
+#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32P4
+        /* (the Tab5's internal RAM: read at every access, and it has room) */
+        s_mste_tags = heap_caps_calloc(1, MSTE_LINES * sizeof(uint16_t), MALLOC_CAP_INTERNAL);
+#endif
+        if (s_mste_tags == NULL) {
+            s_mste_tags = ST_PSRAM_CALLOC(MSTE_LINES * sizeof(uint16_t));
+        }
         if (s_mste_tags == NULL) {
             ST_LOGW("Mega STE: no room for its cache's tags (every access on the bus)");
         }
     }
+    st_megaste_cache_update();
     if (on != st.megaste16) {
         st.megaste16 = on;
         st_count_accesses(st.counting);     /* (its fast paths off) */
@@ -199,9 +215,9 @@ static inline void mste_read(uint32_t a, bool cacheable, bool word)
         bus = a != s_mste_fetch + 2 ? 4 : 2;
         s_mste_fetch = a;
     }
-    if (cacheable && (st.megaste_ctrl & 1) && s_mste_tags) {
-        uint16_t *line = &s_mste_tags[(a >> 1) & (MSTE_LINES - 1)];
-        uint16_t tag = (uint16_t)(s_mste_gen << 10 | ((a >> 14) & 0x3FF));
+    if (cacheable && s_mste_cache) {
+        uint16_t *line = &s_mste_cache[(a >> 1) & (MSTE_LINES - 1)];
+        uint16_t tag = (uint16_t)(s_mste_genbits | ((a >> 14) & 0x3FF));
         if (*line == tag) {
             return;                         /* a hit: at the CPU's speed */
         }
@@ -212,8 +228,8 @@ static inline void mste_read(uint32_t a, bool cacheable, bool word)
 
 static inline void mste_write(uint32_t a, bool word)
 {
-    if (word && (st.megaste_ctrl & 1) && s_mste_tags && a < 0x400000) {
-        s_mste_tags[(a >> 1) & (MSTE_LINES - 1)] = (uint16_t)(s_mste_gen << 10 | ((a >> 14) & 0x3FF));
+    if (word && s_mste_cache && a < 0x400000) {
+        s_mste_cache[(a >> 1) & (MSTE_LINES - 1)] = (uint16_t)(s_mste_genbits | ((a >> 14) & 0x3FF));
     }
     mste_bus(2);
 }
@@ -455,6 +471,10 @@ static void slow_write8(uint32_t a, uint8_t v)
         if (!st_supervisor()) {
             st_bus_error(a, true);
         }
+        if (ST_ST_CHIPS() && st_io_byte_write_faults(a)) {
+            st_bus_error(a, true);
+            return;
+        }
         if (st_cpu_reads_first()) {
             st_io_wait(a);                  /* (CLR's read: its wait, its side effects) */
             (void)st_io_read8(a);
@@ -574,7 +594,68 @@ void st_count_accesses(bool on)
     st.fast_span32 = slow ? 0 : st.ram_size - LOW_MEM_END - 2;
     st.rom_span = slow ? 0 : st.rom_size;
     st.rom_span32 = slow || st.rom_size < 2 ? 0 : st.rom_size - 2;
+    bool timed = st.megaste16 && !on;
+    st.timed_span = timed ? st.ram_size - LOW_MEM_END : 0;
+    st.timed_span32 = timed ? st.ram_size - LOW_MEM_END - 2 : 0;
+    st.timed_rom_span = timed ? st.rom_size : 0;
+    st.timed_rom_span32 = timed && st.rom_size >= 2 ? st.rom_size - 2 : 0;
 }
+
+/* The 16 MHz Mega STE's RAM above low memory and its ROM, timed (its RAM
+ * at most 4 MB and its ROM at $E00000: all cacheable) out of the slow
+ * paths' chain of ranges: checked after the fast paths miss, so the other
+ * models pay two compares there (low memory and I/O) and nothing on a hit
+ * (2026-12-24: slow_read16() took 32% of the Tab5's core 1 at 16 MHz, the
+ * TOS 2.06 desktop at 78-80% of real time). Inlined into the callbacks on
+ * the Tab5 (its internal RAM roomy); out of line elsewhere, the MaTouch's
+ * not in its internal RAM (it runs the Mega STE at 8 MHz)
+ */
+#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32P4
+#define MSTE_PATH   static inline __attribute__((always_inline))
+#else
+#define MSTE_PATH   static __attribute__((noinline))
+#endif
+/* (only where the Mega STE runs at 16 MHz: the Tab5 and the host builds;
+ * the MaTouch's internal RAM 291 bytes less without the checks) */
+#if !defined(ESP_PLATFORM) || CONFIG_IDF_TARGET_ESP32P4
+#define MSTE_TIMED  1
+#else
+#define MSTE_TIMED  0
+#endif
+
+#if MSTE_TIMED
+MSTE_PATH unsigned int mste_ram16(uint32_t a)
+{
+    mste_read(a, true, true);
+    return rd16(st.ram, a);
+}
+
+MSTE_PATH unsigned int mste_rom16(uint32_t a)
+{
+    mste_read(a, true, true);
+    return rd16(st.rom, a - st.rom_base);
+}
+
+MSTE_PATH unsigned int mste_read8(uint32_t a, const uint8_t *mem, uint32_t r)
+{
+    mste_read(a, true, false);
+    return mem[r ^ 1];
+}
+
+MSTE_PATH void mste_ram_write16(uint32_t a, unsigned int v)
+{
+    mste_write(a, true);
+    wr16(st.ram, a, v);
+    video_wrote(a);
+}
+
+MSTE_PATH void mste_ram_write8(uint32_t a, unsigned int v)
+{
+    mste_write(a, false);
+    st.ram[a ^ 1] = v;
+    video_wrote(a);
+}
+#endif
 
 /* ---- Musashi callbacks: fast paths for plain RAM and the ROM ----
  *
@@ -592,6 +673,14 @@ unsigned int ST_HOT m68k_read_memory_8(unsigned int a)
     if (a - st.rom_base < st.rom_span) {
         return st.rom[(a - st.rom_base) ^ 1];
     }
+#if MSTE_TIMED
+    if (a - st.rom_base < st.timed_rom_span) {
+        return mste_read8(a, st.rom, a - st.rom_base);
+    }
+    if (a - LOW_MEM_END < st.timed_span) {
+        return mste_read8(a, st.ram, a);
+    }
+#endif
     return slow_read8(a);
 }
 
@@ -608,6 +697,14 @@ unsigned int ST_HOT m68k_read_memory_16(unsigned int a)
     if (a - st.rom_base < st.rom_span) {
         return rd16(st.rom, a - st.rom_base);
     }
+#if MSTE_TIMED
+    if (a - st.rom_base < st.timed_rom_span) {
+        return mste_rom16(a);       /* (the ROM first: TOS's code, the most read) */
+    }
+    if (a - LOW_MEM_END < st.timed_span) {
+        return mste_ram16(a);
+    }
+#endif
     return slow_read16(a);
 }
 
@@ -625,6 +722,16 @@ unsigned int ST_HOT m68k_read_memory_32(unsigned int a)
         uint32_t r = a - st.rom_base;
         return ((uint32_t)rd16(st.rom, r) << 16) | rd16(st.rom, r + 2);
     }
+#if MSTE_TIMED
+    if (a - st.rom_base < st.timed_rom_span32) {
+        uint32_t hi = mste_rom16(a);
+        return (hi << 16) | mste_rom16(a + 2);
+    }
+    if (a - LOW_MEM_END < st.timed_span32) {
+        uint32_t hi = mste_ram16(a);
+        return (hi << 16) | mste_ram16(a + 2);
+    }
+#endif
     uint32_t hi = slow_read16(a);
     return (hi << 16) | slow_read16(ADDR_NEXT(a + 2));
 }
@@ -636,6 +743,12 @@ void ST_HOT m68k_write_memory_8(unsigned int a, unsigned int v)
         video_wrote(a);
         return;
     }
+#if MSTE_TIMED
+    if (a - LOW_MEM_END < st.timed_span) {
+        mste_ram_write8(a, v);
+        return;
+    }
+#endif
     slow_write8(a, v);
 }
 
@@ -653,6 +766,12 @@ void ST_HOT m68k_write_memory_16(unsigned int a, unsigned int v)
         video_wrote(a);
         return;
     }
+#if MSTE_TIMED
+    if (a - LOW_MEM_END < st.timed_span) {
+        mste_ram_write16(a, v);
+        return;
+    }
+#endif
     slow_write16(a, v);
 }
 
@@ -672,6 +791,13 @@ void ST_HOT m68k_write_memory_32(unsigned int a, unsigned int v)
         video_wrote(a + 2);
         return;
     }
+#if MSTE_TIMED
+    if (a - LOW_MEM_END < st.timed_span32) {
+        mste_ram_write16(a, v >> 16);
+        mste_ram_write16(a + 2, v & 0xFFFF);
+        return;
+    }
+#endif
     slow_write16(a, v >> 16);
     slow_write16(ADDR_NEXT(a + 2), v & 0xFFFF);
 }
